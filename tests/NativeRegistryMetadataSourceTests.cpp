@@ -108,6 +108,8 @@ project-target = "core"
         assert(parsed.valid() && parsed.value);
         const Version version{1, 2, 3, std::nullopt};
         releases.push_back({identity, version, "sha256:" + std::string(64, 'b'), std::move(*parsed.value)});
+        assert(registry_observation_content_digest(identity, 1, releases) ==
+          "sha256:37067150a2e6f21d139c43680d47aa94d61ae28ceb8713a1f11d1a830bdb012f");
         packages.emplace_back(identity.publisher, identity.name,
           registry_observation_content_digest(identity, 1, releases));
       }

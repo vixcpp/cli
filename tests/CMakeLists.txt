@@ -1053,6 +1053,32 @@ endif()
 add_test(NAME vix_cli_native_package_publication_tests
   COMMAND vix_cli_native_package_publication_tests)
 
+# The protocol reference is deliberately a Linux-only test fixture. It uses a
+# disposable HTTPS authority and the actual vix CLI executable; it is not a
+# production Registry service or runtime dependency.
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(Python3 3.11 COMPONENTS Interpreter REQUIRED)
+  find_program(VIX_REGISTRY_REFERENCE_OPENSSL openssl REQUIRED)
+  add_executable(vix_cli_registry_reference_signer RegistryReferenceSigner.cpp)
+  target_link_libraries(vix_cli_registry_reference_signer PRIVATE vix::crypto)
+  if (COMMAND vix_enable_cli_warnings)
+    vix_enable_cli_warnings(vix_cli_registry_reference_signer)
+  elseif (TARGET vix_warnings)
+    target_link_libraries(vix_cli_registry_reference_signer PRIVATE vix_warnings)
+  endif()
+  add_test(NAME vix_cli_registry_reference_authority_tests
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/RegistryReferenceAuthority.py
+      --unit-only --signer $<TARGET_FILE:vix_cli_registry_reference_signer>)
+  add_test(NAME vix_cli_registry_publish_consume_e2e
+    COMMAND ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/RegistryReferenceAuthority.py
+      --cli $<TARGET_FILE:vix_cli>
+      --signer $<TARGET_FILE:vix_cli_registry_reference_signer>
+      --openssl ${VIX_REGISTRY_REFERENCE_OPENSSL})
+  set_tests_properties(vix_cli_registry_publish_consume_e2e PROPERTIES TIMEOUT 240)
+endif()
+
 add_executable(vix_cli_distribution_foundation_tests
   DistributionTests.cpp
   ../src/distribution/Distribution.cpp

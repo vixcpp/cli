@@ -1,19 +1,43 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
 VIX_BIN="${1:?vix binary required}"
 ROOT="$(mktemp -d)"
-trap 'rm -rf "$ROOT"' EXIT
+SCENARIO=setup
+OWNER_PID=$BASHPID
+on_error() {
+  printf 'scenario=%s line=%s status=%s assertion=%s\n' "$SCENARIO" "$2" "$1" "$3" >>"$ROOT/failure.txt"
+}
+finish() {
+  local status=$?
+  [[ "$BASHPID" == "$OWNER_PID" ]] || return "$status"
+  if [[ "$status" == 0 ]]; then
+    rm -rf "$ROOT"
+  else
+    printf 'Sanitizer fixture failed: scenario=%s status=%s artifacts=%s\n' "$SCENARIO" "$status" "$ROOT" >&2
+    for capture in "$ROOT/failure.txt" "$ROOT/"*.status "$ROOT/"*.stdout "$ROOT/"*.stderr; do
+      [[ -f "$capture" ]] || continue
+      printf '\n--- %s (last 65536 bytes) ---\n' "$capture" >&2
+      tail -c 65536 "$capture" >&2
+    done
+    # Retain full local evidence. Do not upload child reports automatically.
+  fi
+}
+trap 'on_error "$?" "$LINENO" "$BASH_COMMAND"' ERR
+trap finish EXIT
 mkdir -p "$ROOT/home"
 mkdir -p "$ROOT/cache" "$ROOT/config" "$ROOT/data"
 
 run_isolated()
 {
+  local child_status=0
   env HOME="$ROOT/home" \
     XDG_CACHE_HOME="$ROOT/cache" \
     XDG_CONFIG_HOME="$ROOT/config" \
     XDG_DATA_HOME="$ROOT/data" \
-    "$VIX_BIN" run "$@"
+    "$VIX_BIN" run "$@" || child_status=$?
+  printf '%s\n' "$child_status" >"$ROOT/$SCENARIO.status"
+  return "$child_status"
 }
 
 cat >"$ROOT/healthy.cpp" <<'CPP'
@@ -25,6 +49,7 @@ int main() {
 }
 CPP
 
+SCENARIO=healthy
 if ! (
   cd "$ROOT"
   run_isolated healthy.cpp
@@ -56,6 +81,7 @@ int main() {
   return 7;
 }
 CPP
+SCENARIO=fake-sanitizer
 if (
   cd "$ROOT"
   NO_COLOR=1 run_isolated fake_sanitizer.cpp
@@ -87,6 +113,7 @@ int main() {
 }
 CPP
 
+SCENARIO=use-after-free
 if (
   cd "$ROOT"
   run_isolated use_after_free.cpp
@@ -134,6 +161,7 @@ int main() {
   std::printf("recovered %d %d\n", first, second);
 }
 CPP
+SCENARIO=recovering
 (
   cd "$ROOT"
   CXX="$ROOT/recovering-cxx" UBSAN_OPTIONS=halt_on_error=0:print_stacktrace=1 NO_COLOR=1 run_isolated recovering.cpp --ubsan
@@ -157,6 +185,7 @@ int main(int argc, char **argv) {
 }
 CPP
 mkdir -p "$ROOT/runtime"
+SCENARIO=ownership
 (
   cd "$ROOT"
   printf 'owned-input\n' | run_isolated ownership.cpp --cwd "$ROOT/runtime" -- 'argument $HOME ; with spaces'
@@ -181,6 +210,7 @@ CMAKE
 for fixture in use_after_free fake_sanitizer ownership; do
   { printf '#include <fixture/dep.hpp>\n'; cat "$ROOT/$fixture.cpp"; } >"$FALLBACK/$fixture.cpp"
 done
+SCENARIO=fallback-ownership
 (
   cd "$FALLBACK"
   printf 'owned-input\n' | run_isolated ownership.cpp --cwd "$ROOT/runtime" -- 'argument $HOME ; with spaces'
@@ -189,6 +219,7 @@ grep -Fq '2|argument $HOME ; with spaces|owned-input|runtime' "$ROOT/fallback.st
 grep -Fq 'owned-stderr' "$ROOT/fallback.stderr"
 ! grep -Fq 'owned-stderr' "$ROOT/fallback.stdout"
 for fixture in use_after_free fake_sanitizer; do
+  SCENARIO="fallback-$fixture"
   if (cd "$FALLBACK"; NO_COLOR=1 run_isolated "$fixture.cpp") \
       >"$ROOT/fallback-$fixture.stdout" 2>"$ROOT/fallback-$fixture.stderr"; then
     echo "CMake-backed $fixture unexpectedly succeeded" >&2; exit 1
@@ -208,6 +239,7 @@ for fixture in use_after_free fake_sanitizer; do
 done
 
 ! grep -Eq 'ERROR: AddressSanitizer|Shadow bytes|SUMMARY: AddressSanitizer' "$ROOT/uaf.stderr"
+SCENARIO=verbose-use-after-free
 if (cd "$ROOT"; run_isolated use_after_free.cpp --verbose) >"$ROOT/verbose.stdout" 2>"$ROOT/verbose.stderr"; then
   echo 'verbose UAF unexpectedly succeeded' >&2; exit 1
 fi
@@ -216,6 +248,7 @@ grep -Fq 'ERROR: AddressSanitizer' "$ROOT/verbose.stderr"
 
 # Native projects must use the same owned-child evidence and presentation path.
 for fixture in use_after_free fake_sanitizer recovering ownership; do
+  SCENARIO="native-$fixture"
   NATIVE="$ROOT/native-$fixture"
   mkdir -p "$NATIVE"
   cp "$ROOT/$fixture.cpp" "$NATIVE/main.cpp"

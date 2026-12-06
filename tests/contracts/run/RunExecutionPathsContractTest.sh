@@ -14,6 +14,7 @@ cat >"$PROJECT/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 3.20)
 project(run_project_contract LANGUAGES CXX)
 add_executable(run_project main.cpp)
+target_compile_features(run_project PRIVATE cxx_std_20)
 CMAKE
 cat >"$PROJECT/main.cpp" <<'CPP'
 #include <cstdlib>

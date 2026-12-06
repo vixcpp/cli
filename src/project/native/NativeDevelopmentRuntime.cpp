@@ -457,7 +457,11 @@ namespace vix::cli::project::native
           command.environment.emplace_back("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1:color=never");
         if (diagnosticMode == vix::engine::SanitizerMode::Address ||
             diagnosticMode == vix::engine::SanitizerMode::AddressUndefined)
-          command.environment.emplace_back("ASAN_OPTIONS", "abort_on_error=1:detect_leaks=1:symbolize=1:allocator_may_return_null=1:fast_unwind_on_malloc=0:strict_init_order=1:check_initialization_order=1:color=never:quiet=1");
+          command.environment.emplace_back("ASAN_OPTIONS", "abort_on_error=1:"
+#ifndef __APPLE__
+            "detect_leaks=1:"
+#endif
+            "symbolize=1:allocator_may_return_null=1:fast_unwind_on_malloc=0:strict_init_order=1:check_initialization_order=1:color=never:quiet=1");
       }
       return vix::engine::process::execute(command);
     }

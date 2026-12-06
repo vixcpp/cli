@@ -1202,7 +1202,9 @@ namespace vix::commands::RunCommand::detail
                  "abort_on_error=1:"
                  "halt_on_error=1:"
                  "print_stacktrace=1:"
+#ifndef __APPLE__
                  "detect_leaks=1:"
+#endif
                  "symbolize=1:"
                  "fast_unwind_on_malloc=0:"
                  "strict_init_order=1:"

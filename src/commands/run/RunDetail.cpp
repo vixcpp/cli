@@ -156,7 +156,9 @@ namespace vix::commands::RunCommand::detail
       ::setenv(
           "ASAN_OPTIONS",
           "abort_on_error=1:"
+#ifndef __APPLE__
           "detect_leaks=1:"
+#endif
           "symbolize=1:"
           "allocator_may_return_null=1:"
           "fast_unwind_on_malloc=0:"

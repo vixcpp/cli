@@ -24,6 +24,11 @@ if(NOT cmake_presentation_count EQUAL 1)
 endif()
 
 # The Windows runtime adapter delegates process/pipe ownership to Engine.
+file(READ "${CLI_SOURCE_DIR}/src/CLI.cpp" cli_entry)
+if(cli_entry MATCHES "std::cerr[ \t\r\n]*<<|util::(err_line|tip_line)[(]")
+  message(FATAL_ERROR "Top-level CLI validation regained independent presentation")
+endif()
+
 file(READ "${CLI_SOURCE_DIR}/src/commands/run/RunProcess.cpp" runtime_process)
 if(runtime_process MATCHES "CreatePipe[(]|CreateProcess[AW][(]|ReadFile[(]")
   message(FATAL_ERROR "CLI runtime regained an independent Windows capture provider")

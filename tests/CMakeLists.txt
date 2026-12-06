@@ -883,6 +883,10 @@ add_test(
   COMMAND vix_cli_runtime_diagnostics_tests
 )
 
+add_test(NAME vix_cli_argument_diagnostics
+  COMMAND ${CMAKE_COMMAND} -DVIX_BIN=$<TARGET_FILE:vix_cli>
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/ArgumentDiagnosticsTest.cmake)
+
 add_executable(vix_cli_package_hash_tests
   PackageHashTests.cpp
   ../src/util/Hash.cpp

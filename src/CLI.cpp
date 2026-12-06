@@ -13,6 +13,8 @@
  */
 
 #include <vix/cli/CLI.hpp>
+#include <vix/cli/diagnostics/Diagnostic.hpp>
+#include <vix/cli/diagnostics/Presentation.hpp>
 #include <vix/cli/commands/Dispatch.hpp>
 #include <vix/env/Legacy.hpp>
 #include <vix/cli/Style.hpp>
@@ -29,6 +31,7 @@
 #include <cctype>
 #include <filesystem>
 #include <functional>
+#include <utility>
 #include <climits>
 
 namespace vix
@@ -66,50 +69,27 @@ namespace vix
       return std::nullopt;
     }
 
-    static void print_invalid_log_level_error(
-        const std::string &source,
-        const std::string &value)
+    void present_argument_error(std::string message, std::vector<std::string> helps = {},
+                                std::vector<std::string> notes = {})
     {
-      std::cerr << PAD
-                << RED
-                << BOLD
-                << "✖ Invalid log level"
-                << RESET
-                << "\n\n";
+      vix::cli::diagnostics::Diagnostic diagnostic;
+      diagnostic.identity = "arguments.unrecognized";
+      diagnostic.origin = "CLI validation";
+      diagnostic.basis = vix::cli::diagnostics::ClaimBasis::observed;
+      diagnostic.title = std::move(message);
+      diagnostic.helps = std::move(helps);
+      diagnostic.notes = std::move(notes);
+      vix::cli::diagnostics::present_diagnostic(
+          diagnostic, vix::cli::diagnostics::Category::arguments, std::cerr);
+    }
 
-      std::cerr << PAD
-                << CYAN
-                << "source:"
-                << RESET
-                << "\n"
-                << "    "
-                << source
-                << "\n\n";
-
-      std::cerr << PAD
-                << CYAN
-                << "value:"
-                << RESET
-                << "\n"
-                << "    "
-                << value
-                << "\n\n";
-
-      std::cerr << PAD
-                << CYAN
-                << "expected:"
-                << RESET
-                << "\n"
-                << "    trace, debug, info, warn, error, critical"
-                << "\n\n";
-
-      std::cerr << PAD
-                << YELLOW
-                << "hint:"
-                << RESET
-                << "\n";
-
-      std::cerr << "    Example: VIX_LOG_LEVEL=debug vix build --verbose\n";
+    static void print_invalid_log_level_error(
+        const std::string &source, const std::string &value)
+    {
+      present_argument_error("Invalid log level",
+          {"Expected: trace, debug, info, warn, error, critical",
+           "Example: VIX_LOG_LEVEL=debug vix build --verbose"},
+          {"source: " + source, "value: " + value});
     }
 
     static std::size_t levenshtein_distance(const std::string &a, const std::string &b)
@@ -254,7 +234,7 @@ namespace vix
 
     if (globalVerbose && globalQuiet)
     {
-      vix::cli::util::err_line(std::cerr, "--verbose and --quiet cannot be used together");
+      present_argument_error("--verbose and --quiet cannot be used together");
       return 2;
     }
 
@@ -295,13 +275,13 @@ namespace vix
     }
     if (oppositeCommandVerbosity)
     {
-      vix::cli::util::err_line(std::cerr, "--verbose and --quiet cannot be used together");
+      present_argument_error("--verbose and --quiet cannot be used together");
       return 2;
     }
 
     if (std::filesystem::path{cmd}.extension() == ".cpp")
     {
-      vix::cli::util::err_line(std::cerr,
+      present_argument_error(
           "a source file must be used with an explicit command: vix build <file.cpp> or vix run <file.cpp>");
       return 2;
     }
@@ -313,18 +293,10 @@ namespace vix
     {
       if (!dispatcher.has(cmd))
       {
-        vix::cli::util::err_line(
-            std::cerr,
-            "unrecognized subcommand " + vix::cli::util::quote(cmd));
-
-        auto suggestion = find_closest_command(cmd, dispatcher.entries());
-
-        if (suggestion.has_value())
-        {
-          vix::cli::util::tip_line(
-              std::cerr,
-              "A similar command exists: " + vix::cli::util::quote(suggestion.value()));
-        }
+        const auto suggestion = find_closest_command(cmd, dispatcher.entries());
+        present_argument_error("unrecognized subcommand " + vix::cli::util::quote(cmd),
+            suggestion ? std::vector<std::string>{"A similar command exists: " +
+                vix::cli::util::quote(*suggestion)} : std::vector<std::string>{});
 
         return 1;
       }
@@ -333,18 +305,10 @@ namespace vix
 
     if (!dispatcher.has(cmd))
     {
-      vix::cli::util::err_line(
-          std::cerr,
-          "unrecognized subcommand " + vix::cli::util::quote(cmd));
-
-      auto suggestion = find_closest_command(cmd, dispatcher.entries());
-
-      if (suggestion.has_value())
-      {
-        vix::cli::util::tip_line(
-            std::cerr,
-            "A similar command exists: " + vix::cli::util::quote(suggestion.value()));
-      }
+      const auto suggestion = find_closest_command(cmd, dispatcher.entries());
+      present_argument_error("unrecognized subcommand " + vix::cli::util::quote(cmd),
+          suggestion ? std::vector<std::string>{"A similar command exists: " +
+              vix::cli::util::quote(*suggestion)} : std::vector<std::string>{});
 
       return 1;
     }
@@ -355,8 +319,13 @@ namespace vix
     }
     catch (const std::exception &ex)
     {
-      logger.logModule("CLI", Logger::Level::Error,
-                       "Command '{}' failed: {}", cmd, ex.what());
+      vix::cli::diagnostics::Diagnostic diagnostic;
+      diagnostic.identity = "runtime.unrecognized";
+      diagnostic.origin = "CLI command execution";
+      diagnostic.title = "Command failed: " + cmd;
+      diagnostic.notes = {ex.what()};
+      vix::cli::diagnostics::present_diagnostic(
+          diagnostic, vix::cli::diagnostics::Category::runtime, std::cerr);
       return 1;
     }
   }
@@ -371,8 +340,7 @@ namespace vix
       if (vix::cli::dispatch::global().has(cmd))
         return vix::cli::dispatch::global().help(cmd);
 
-      vix::cli::util::err_line(
-          std::cerr,
+      present_argument_error(
           "unknown help topic " + vix::cli::util::quote(cmd));
 
       return 1;

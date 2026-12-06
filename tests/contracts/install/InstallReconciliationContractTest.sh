@@ -33,7 +33,7 @@ cp "$APP/vix.app" "$LEGACY_ONLY/vix.app"
 if output="$(cd "$LEGACY_ONLY" && "$VIX_BIN" install 2>&1)"; then
   fail 'install accepted legacy vix.app without vix.toml'
 fi
-grep -Fq -- 'native-project-required (vix.toml not found)' <<<"$output" || {
+grep -Fq -- 'error[M0002]: native project requires vix.toml' <<<"$output" || {
   fail 'legacy-only project rejection did not identify missing native authority'
 }
 

@@ -23,6 +23,12 @@ namespace vix::cli
   class ErrorHandler
   {
   public:
+    // Returns true only when a bounded compiler/linker finding was presented.
+    // Other build and operational failures retain their existing owner.
+    static bool printCompilerOrLinkerErrors(const std::string &buildLog,
+                                            bool verbose = false);
+    static bool printCompilerWarnings(const std::string &buildLog,
+                                      bool verbose = false);
     static bool printBuildErrors(
         const std::string &buildLog,
         const fs::path &sourceFile,

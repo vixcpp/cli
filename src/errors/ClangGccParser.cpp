@@ -25,15 +25,26 @@
 #endif
 
 #include <cctype>
+#include <charconv>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vix::cli::errors
 {
   namespace
   {
+    int positive_int(std::string_view digits) noexcept
+    {
+      int value = 0;
+      const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+      return parsed.ec == std::errc{} && parsed.ptr == digits.data() + digits.size() &&
+        value > 0 ? value : 0;
+    }
+
     std::string trim_copy(std::string text)
     {
       while (!text.empty() &&
@@ -227,8 +238,8 @@ namespace vix::cli::errors
         if (std::regex_search(line, match, re_required_location()))
         {
           const std::string file = trim_copy(match[1].str());
-          const int lineNumber = std::stoi(match[2].str());
-          const int columnNumber = std::stoi(match[3].str());
+          const int lineNumber = positive_int(match[2].str());
+          const int columnNumber = positive_int(match[3].str());
 
           if (!is_user_source_location(file))
             continue;
@@ -251,8 +262,8 @@ namespace vix::cli::errors
         if (std::regex_search(line, match, re_diag_with_col()))
         {
           const std::string file = trim_copy(match[1].str());
-          const int lineNumber = std::stoi(match[2].str());
-          const int columnNumber = std::stoi(match[3].str());
+          const int lineNumber = positive_int(match[2].str());
+          const int columnNumber = positive_int(match[3].str());
           const std::string severity = trim_copy(match[4].str());
           const std::string message = trim_copy(match[5].str());
 
@@ -279,7 +290,7 @@ namespace vix::cli::errors
         if (std::regex_search(line, match, re_diag_no_col()))
         {
           const std::string file = trim_copy(match[1].str());
-          const int lineNumber = std::stoi(match[2].str());
+          const int lineNumber = positive_int(match[2].str());
           const std::string severity = trim_copy(match[3].str());
           const std::string message = trim_copy(match[4].str());
 
@@ -306,7 +317,7 @@ namespace vix::cli::errors
         if (std::regex_search(line, match, re_include_from()))
         {
           const std::string file = trim_copy(match[1].str());
-          const int lineNumber = std::stoi(match[2].str());
+          const int lineNumber = positive_int(match[2].str());
 
           if (!is_user_source_location(file))
             continue;
@@ -385,7 +396,7 @@ namespace vix::cli::errors
       }
 
       const std::size_t width = end - caret;
-      return width == 0 ? std::nullopt :
+      return width == 0 || width > static_cast<std::size_t>(std::numeric_limits<int>::max()) ? std::nullopt :
                           std::optional<int>(static_cast<int>(width));
     }
 
@@ -580,12 +591,12 @@ namespace vix::cli::errors
       CompilerError err;
       err.file = trim_copy(file);
       err.line = line;
-      err.column = column > 0 ? column : 1;
+      err.column = column;
       /*
        * CompilerError::message contains only the useful compiler
        * message. The output layer owns labels such as "error:".
        */
-      (void)severity;
+      err.severity = severity;
       err.message = trim_copy(message);
       err.raw = raw;
 
@@ -599,10 +610,11 @@ namespace vix::cli::errors
     }
   } // namespace
 
-  std::vector<CompilerError> ClangGccParser::parse(
-      const std::string &buildLog)
+  static BoundedParseResult parse_impl(
+      const std::string &buildLog, const BoundedParseLimits *limits)
   {
-    std::vector<CompilerError> out;
+    BoundedParseResult result;
+    auto &out = result.errors;
 
     PendingError pending;
     std::vector<IncludeFrame> includeStack;
@@ -651,7 +663,7 @@ namespace vix::cli::errors
       CompilerError err;
       err.file = trim_copy(file);
       err.line = lineNumber;
-      err.column = columnNumber > 0 ? columnNumber : 1;
+      err.column = columnNumber > 0 ? columnNumber : (limits ? 0 : 1);
       err.message = message;
       err.raw = pending.raw + "\n" + rawLine;
 
@@ -668,12 +680,51 @@ namespace vix::cli::errors
       return true;
     };
 
-    std::istringstream input(buildLog);
+    const std::size_t inputSize = limits ? std::min(buildLog.size(), limits->inputBytes) : buildLog.size();
+    if (limits && inputSize != buildLog.size()) result.complete = false;
+    std::istringstream input(buildLog.substr(0, inputSize));
     std::string line;
     std::vector<std::string> recentLines;
 
+    auto limit_last = [&]()
+    {
+      if (!limits || out.empty()) return;
+      auto &last = out.back();
+      if (last.message.size() > limits->messageBytes)
+      {
+        last.message = "Compiler message exceeded diagnostic limit; consult raw evidence";
+        result.complete = false;
+      }
+      if (last.raw.size() > limits->rawBytes)
+      {
+        last.raw.resize(limits->rawBytes);
+        result.complete = false;
+      }
+      if (last.relatedNotes.size() > limits->relatedNotes)
+      {
+        last.relatedNotes.resize(limits->relatedNotes);
+        result.complete = false;
+      }
+      if (out.size() > limits->findings)
+      {
+        out.resize(limits->findings);
+        result.complete = false;
+      }
+    };
+
     while (std::getline(input, line))
     {
+      limit_last();
+      if (limits && out.size() >= limits->findings)
+      {
+        result.complete = false;
+        break;
+      }
+      if (limits && line.size() > limits->lineBytes)
+      {
+        result.complete = false;
+        continue;
+      }
       const std::string rawLine = strip_ansi(line);
       line = trim_copy(rawLine);
 
@@ -684,7 +735,8 @@ namespace vix::cli::errors
         continue;
 
       if (const auto width = underline_width(rawLine);
-          width && !out.empty() && out.back().endColumn == 0)
+          width && !out.empty() && out.back().endColumn == 0 && out.back().column > 0 &&
+          *width <= std::numeric_limits<int>::max() - out.back().column + 1)
       {
         CompilerError &last = out.back();
         last.endColumn = last.column + *width - 1;
@@ -705,10 +757,14 @@ namespace vix::cli::errors
       {
         IncludeFrame frame;
         frame.file = trim_copy(match[1].str());
-        frame.line = std::stoi(match[2].str());
+        frame.line = positive_int(match[2].str());
 
         if (!frame.file.empty() && frame.line > 0)
-          includeStack.push_back(std::move(frame));
+        {
+          if (!limits || includeStack.size() < limits->includeFrames)
+            includeStack.push_back(std::move(frame));
+          else result.complete = false;
+        }
 
         continue;
       }
@@ -729,8 +785,10 @@ namespace vix::cli::errors
       if (std::regex_search(line, match, re_diag_with_col()))
       {
         const std::string file = trim_copy(match[1].str());
-        const int lineNumber = std::stoi(match[2].str());
-        const int columnNumber = std::stoi(match[3].str());
+        const int lineNumber = positive_int(match[2].str());
+        const int columnNumber = positive_int(match[3].str());
+        if (lineNumber == 0 || columnNumber == 0)
+        { if (limits) result.complete = false; continue; }
         const std::string severity = trim_copy(match[4].str());
         const std::string message = trim_copy(match[5].str());
 
@@ -749,6 +807,14 @@ namespace vix::cli::errors
 
         if (is_note_severity(severity))
         {
+          if (limits && limits->includeRelatedNotes && !out.empty() &&
+              is_real_file_location(file))
+          {
+            if (out.back().relatedNotes.size() < limits->relatedNotes &&
+                message.size() <= limits->messageBytes)
+              out.back().relatedNotes.push_back({file, lineNumber, columnNumber, message});
+            else result.complete = false;
+          }
           if (!out.empty() &&
               (looks_like_template_or_instantiation_note(message) ||
                looks_like_macro_note(message)))
@@ -759,7 +825,8 @@ namespace vix::cli::errors
           continue;
         }
 
-        if (!is_error_severity(severity))
+        if (!is_error_severity(severity) &&
+            !(limits && limits->includeWarnings && severity == "warning"))
         {
           includeStack.clear();
           continue;
@@ -787,7 +854,9 @@ namespace vix::cli::errors
       if (std::regex_search(line, match, re_diag_no_col()))
       {
         const std::string file = trim_copy(match[1].str());
-        const int lineNumber = std::stoi(match[2].str());
+        const int lineNumber = positive_int(match[2].str());
+        if (lineNumber == 0)
+        { if (limits) result.complete = false; continue; }
         const std::string severity = trim_copy(match[3].str());
         const std::string message = trim_copy(match[4].str());
 
@@ -796,7 +865,7 @@ namespace vix::cli::errors
           if (resolve_pending_with_note(
                   file,
                   lineNumber,
-                  1,
+                  limits ? 0 : 1,
                   message,
                   line))
           {
@@ -806,6 +875,14 @@ namespace vix::cli::errors
 
         if (is_note_severity(severity))
         {
+          if (limits && limits->includeRelatedNotes && !out.empty() &&
+              is_real_file_location(file))
+          {
+            if (out.back().relatedNotes.size() < limits->relatedNotes &&
+                message.size() <= limits->messageBytes)
+              out.back().relatedNotes.push_back({file, lineNumber, 0, message});
+            else result.complete = false;
+          }
           if (!out.empty() &&
               (looks_like_template_or_instantiation_note(message) ||
                looks_like_macro_note(message)))
@@ -816,7 +893,8 @@ namespace vix::cli::errors
           continue;
         }
 
-        if (!is_error_severity(severity))
+        if (!is_error_severity(severity) &&
+            !(limits && limits->includeWarnings && severity == "warning"))
         {
           includeStack.clear();
           continue;
@@ -831,7 +909,7 @@ namespace vix::cli::errors
             make_error(
                 file,
                 lineNumber,
-                1,
+                limits ? 0 : 1,
                 severity,
                 message,
                 join_recent_lines(recentLines),
@@ -853,8 +931,17 @@ namespace vix::cli::errors
 
     discard_pending();
 
+    limit_last();
+
     reanchor_system_header_errors(out);
 
-    return out;
+    return result;
   }
+
+  std::vector<CompilerError> ClangGccParser::parse(const std::string &buildLog)
+  { return parse_impl(buildLog, nullptr).errors; }
+
+  BoundedParseResult ClangGccParser::parse_bounded(
+    const std::string &buildLog, BoundedParseLimits limits)
+  { return parse_impl(buildLog, &limits); }
 } // namespace vix::cli::errors

@@ -67,6 +67,46 @@ target_include_directories(vix_cli_clang_gcc_parser_tests PRIVATE
 )
 add_test(NAME vix_cli_clang_gcc_parser_tests COMMAND vix_cli_clang_gcc_parser_tests)
 
+add_executable(vix_cli_diagnostic_foundations_tests
+  DiagnosticFoundationsTests.cpp
+  ../src/diagnostics/Diagnostic.cpp
+  ../src/diagnostics/Catalog.cpp
+  ../src/diagnostics/Presentation.cpp
+  ../src/errors/ClangGccParser.cpp
+)
+target_include_directories(vix_cli_diagnostic_foundations_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+)
+if (TARGET vix_warnings)
+  target_link_libraries(vix_cli_diagnostic_foundations_tests PRIVATE vix_warnings)
+endif()
+if (COMMAND vix_enable_sanitizers)
+  vix_enable_sanitizers(vix_cli_diagnostic_foundations_tests)
+elseif (VIX_ENABLE_SANITIZERS AND TARGET vix_sanitizers)
+  target_link_libraries(vix_cli_diagnostic_foundations_tests PRIVATE vix_sanitizers)
+endif()
+add_test(NAME vix_cli_diagnostic_foundations_tests
+  COMMAND vix_cli_diagnostic_foundations_tests)
+
+add_executable(vix_cli_sanitizer_evidence_tests
+  SanitizerEvidenceTests.cpp
+  ../src/diagnostics/SanitizerEvidence.cpp
+)
+target_include_directories(vix_cli_sanitizer_evidence_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+)
+target_link_libraries(vix_cli_sanitizer_evidence_tests PRIVATE vix::engine)
+if (TARGET vix_warnings)
+  target_link_libraries(vix_cli_sanitizer_evidence_tests PRIVATE vix_warnings)
+endif()
+if (COMMAND vix_enable_sanitizers)
+  vix_enable_sanitizers(vix_cli_sanitizer_evidence_tests)
+elseif (VIX_ENABLE_SANITIZERS AND TARGET vix_sanitizers)
+  target_link_libraries(vix_cli_sanitizer_evidence_tests PRIVATE vix_sanitizers)
+endif()
+add_test(NAME vix_cli_sanitizer_evidence_tests
+  COMMAND vix_cli_sanitizer_evidence_tests)
+
 add_executable(vix_cli_compiler_diagnostic_presentation_tests
   CompilerDiagnosticPresentationTests.cpp
 )
@@ -282,6 +322,10 @@ add_test(NAME vix_cli_native_metadata_acquisition_tests COMMAND vix_cli_native_m
 
 add_executable(vix_cli_native_package_command_runtime_tests
   NativePackageCommandRuntimeTests.cpp
+  ../src/diagnostics/IssueAdapters.cpp
+  ../src/diagnostics/Diagnostic.cpp
+  ../src/diagnostics/Catalog.cpp
+  ../src/diagnostics/Presentation.cpp
   ../src/project/native/PackageCommandRuntime.cpp
   ../src/project/native/NativeDependencyMutation.cpp
   ../src/project/native/MetadataAcquisition.cpp

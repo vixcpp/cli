@@ -5,6 +5,9 @@
 #include <vix/cli/project/native/PackageCommandRuntime.hpp>
 #include <vix/cli/project/native/RegistryContentTransport.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
+#include <vix/cli/diagnostics/Catalog.hpp>
+#include <vix/cli/diagnostics/IssueAdapters.hpp>
+#include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <cstdlib>
 #include <exception>
@@ -20,6 +23,20 @@ namespace vix::cli::project::native
 
   namespace
   {
+    void present_issue(diagnostics::Diagnostic issue, diagnostics::Category category)
+    {
+      diagnostics::present_diagnostic(issue, category, std::cerr);
+    }
+
+    void present_simple(std::string identity, std::string message,
+                        diagnostics::Category category)
+    {
+      diagnostics::Diagnostic issue;
+      issue.identity = std::move(identity);
+      issue.title = std::move(message);
+      present_issue(std::move(issue), category);
+    }
+
     class OfflineRegistryContentSource final : public RegistryPackageContentSource
     {
     public:
@@ -62,7 +79,8 @@ namespace vix::cli::project::native
     const auto parsedArguments = parse_native_install_arguments(arguments);
     if (!parsedArguments.valid)
     {
-      std::cerr << "vix: " << parsedArguments.diagnostic << '\n';
+      present_simple("arguments.unrecognized", parsedArguments.diagnostic,
+                     diagnostics::Category::arguments);
       return 2;
     }
     const AcquisitionMode acquisitionMode = parsedArguments.offline
@@ -71,14 +89,18 @@ namespace vix::cli::project::native
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
     {
-      std::cerr << "vix: native-project-required (vix.toml not found)\n";
+      present_simple("manifest.missing", "native project requires vix.toml",
+                     diagnostics::Category::manifest);
       return 1;
     }
     const auto project = parse_native_manifest_file(manifest);
     if (!project.valid())
     {
-      std::cerr << "vix: invalid vix.toml: " <<
-        (project.issues.empty() ? "invalid project" : project.issues.front().message) << '\n';
+      if (!project.issues.empty())
+        present_issue(diagnostics::from_parse_issue(project.issues.front()),
+                      diagnostics::Category::manifest);
+      else present_simple("manifest.unrecognized", "invalid project",
+                          diagnostics::Category::manifest);
       return 1;
     }
     const auto lockPath = workingDirectory / "vix.lock";
@@ -88,9 +110,11 @@ namespace vix::cli::project::native
       const auto parsedLock = parse_lockfile_file(lockPath);
       if (!parsedLock.valid())
       {
-        std::cerr << "vix: install error " << static_cast<int>(NativePackageInstallIssueCode::lock_invalid)
-          << " [" << lockPath.string() << "]: " <<
-          (parsedLock.issues.empty() ? "vix.lock is invalid" : parsedLock.issues.front().message) << '\n';
+        if (!parsedLock.issues.empty())
+          present_issue(diagnostics::from_parse_issue(parsedLock.issues.front()),
+                        diagnostics::Category::manifest);
+        else present_simple("manifest.unrecognized", "vix.lock is invalid",
+                            diagnostics::Category::manifest);
         return 1;
       }
       lock = *parsedLock.value;
@@ -105,8 +129,10 @@ namespace vix::cli::project::native
         lockStatus.state == ProjectLockState::unnecessary ? NativePackageInstallIssueCode::lock_unnecessary :
         NativePackageInstallIssueCode::lock_invalid;
       const auto detail = lockStatus.issues.empty() ? std::string{} : ": " + lockStatus.issues.front().message;
-      std::cerr << "vix: install error " << static_cast<int>(code) << " [" << lockPath.string() << "]: "
-        << "install requires a valid current lock; lock state is " << static_cast<int>(lockStatus.state) << detail << '\n';
+      present_issue(diagnostics::from_package_issue({code, lockPath.string(),
+        "install requires a valid current lock; lock state is " +
+        std::to_string(static_cast<int>(lockStatus.state)) + detail}),
+        diagnostics::Category::package);
       return 1;
     }
 
@@ -122,7 +148,9 @@ namespace vix::cli::project::native
       const auto configuration = load_registry_runtime_configuration(configPath);
       if (!configuration.valid())
       {
-        std::cerr << "vix: invalid Registry runtime configuration: " << configuration.diagnostic << '\n';
+        present_simple("registry.unrecognized",
+                       "invalid Registry runtime configuration: " + configuration.diagnostic,
+                       diagnostics::Category::registry);
         return 1;
       }
       auto definitions = configuration.configuration->registries;
@@ -133,16 +161,20 @@ namespace vix::cli::project::native
     }
     if (!registryBuild.valid())
     {
-      const std::string diagnostic = registryBuild.issues.empty() ? "invalid Registry content directory" :
-        registryBuild.issues.front().message;
-      std::cerr << "vix: invalid Registry content configuration: " << diagnostic << '\n';
+      if (!registryBuild.issues.empty())
+        present_issue(diagnostics::from_registry_issue(registryBuild.issues.front()),
+                      diagnostics::Category::registry);
+      else present_simple("registry.unrecognized", "invalid Registry content directory",
+                          diagnostics::Category::registry);
       return 1;
     }
 
     const auto storePath = package_content_store_path();
     if (storePath.empty())
     {
-      std::cerr << "vix: cannot determine package content store path; set HOME or XDG_CACHE_HOME\n";
+      present_simple("package.unrecognized",
+                     "cannot determine package content store path; set HOME or XDG_CACHE_HOME",
+                     diagnostics::Category::package);
       return 1;
     }
     try
@@ -171,8 +203,8 @@ namespace vix::cli::project::native
       if (!result.valid())
       {
         const auto &issue = result.issues.front();
-        std::cerr << "vix: install error " << static_cast<int>(issue.code) << " [" << issue.subject << "]: "
-          << issue.message << '\n';
+        present_issue(diagnostics::from_package_issue(issue),
+                      diagnostics::Category::package);
         return 1;
       }
       std::cout << "locked packages installed\n";
@@ -180,7 +212,9 @@ namespace vix::cli::project::native
     }
     catch (const std::exception &error)
     {
-      std::cerr << "vix: install runtime failure: " << error.what() << '\n';
+      present_simple("package.unrecognized",
+                     "install runtime failure: " + std::string(error.what()),
+                     diagnostics::Category::package);
       return 1;
     }
   }

@@ -1,0 +1,267 @@
+#include <vix/cli/diagnostics/Catalog.hpp>
+#include <vix/cli/diagnostics/Diagnostic.hpp>
+#include <vix/cli/diagnostics/Presentation.hpp>
+#include <vix/cli/errors/ClangGccParser.hpp>
+
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
+namespace d = vix::cli::diagnostics;
+namespace e = vix::cli::errors;
+
+static void require(bool condition, const char *message)
+{ if (!condition) throw std::runtime_error(message); }
+
+int main()
+{
+  try
+  {
+    require(d::catalog_is_unique(), "catalog duplicate or incomplete entry");
+    const auto projectRoot = std::filesystem::path(__FILE__).parent_path()
+      .parent_path().parent_path().parent_path();
+    for (const auto &entry : d::catalog)
+      require(std::filesystem::is_regular_file(projectRoot / entry.documentation),
+              "catalog documentation reference missing");
+    require(d::find_catalog_entry("compiler.missing_header") != nullptr, "missing catalog entry");
+    require(d::find_catalog_entry("compiler.other") == nullptr, "unexpected exact match");
+    require(d::fallback_entry(d::Category::compiler).code == "C0000", "wrong compiler fallback");
+    require(d::find_catalog_entry("compiler.type_mismatch")->code == "C0003" &&
+            d::find_catalog_entry("linker.duplicate_symbol")->code == "L0002" &&
+            d::find_catalog_entry("runtime.thread_data_race")->code == "R0003",
+            "established semantic codes changed");
+
+    d::Diagnostic diag;
+    diag.identity = "compiler.syntax";
+    diag.domainCode = "CompilerError";
+    diag.origin = "GCC";
+    diag.basis = d::ClaimBasis::backend_reported;
+    diag.title = "expected primary-expression\nbefore ';'";
+    diag.primary = d::SourceLocation{"main.cpp", 12, 9, 10,
+                                      d::ClaimBasis::backend_reported, "primary",
+                                      std::string("int x = ;"), true, {}};
+    diag.related.push_back({d::SourceLocation{"header.hpp", 4, std::nullopt,
+                                               std::nullopt, d::ClaimBasis::backend_reported,
+                                               "candidate", std::nullopt, false, {}},
+                            "candidate declared here"});
+    diag.notes.push_back("type mismatch");
+    diag.helps.push_back("check the expression");
+    diag.evidence.push_back({"build.log", 20, 80, false});
+    d::DiagnosticBatch batch;
+    require(batch.add(diag), "valid diagnostic rejected");
+    require(batch.complete && batch.findings.size() == 1, "batch state");
+    std::ostringstream plain;
+    d::present_diagnostic(diag, d::Category::compiler, plain,
+                          {d::ColorMode::never, true});
+    const std::string expected =
+      "error[C0002]: expected primary-expression\n"
+      "  before ';'\n"
+      "  --> main.cpp:12:9\n"
+      "   |\n"
+      "12 | int x = ;\n"
+      "   |         ^\n"
+      "  = related (candidate): candidate declared here\n"
+      "  --> header.hpp:4\n"
+      "  = note: type mismatch\n"
+      "  = help: check the expression\n"
+      "  = evidence: build.log @20 +80 (incomplete)\n";
+    require(plain.str() == expected, "plain renderer golden changed");
+
+    d::Diagnostic labeled = diag;
+    labeled.primary->inlineLabel = "expression\nneeds a value";
+    labeled.related[0].location.sourceLine = "int candidate();";
+    labeled.related[0].location.column = 5;
+    labeled.related[0].location.byteColumnsVerified = true;
+    labeled.related[0].location.inlineLabel = "candidate";
+    std::ostringstream labeledOutput;
+    d::present_diagnostic(labeled, d::Category::compiler, labeledOutput,
+                          {d::ColorMode::never, false});
+    const std::string labeledExpected =
+      "error[C0002]: expected primary-expression\n"
+      "  before ';'\n"
+      "  --> main.cpp:12:9\n"
+      "   |\n"
+      "12 | int x = ;\n"
+      "   |         ^  expression\n"
+      "             needs a value\n"
+      "  = related (candidate): candidate declared here\n"
+      "  --> header.hpp:4:5\n"
+      "  |\n"
+      "4 | int candidate();\n"
+      "  |     ^  candidate\n"
+      "  = note: type mismatch\n"
+      "  = help: check the expression\n";
+    require(labeledOutput.str() == labeledExpected,
+            "inline or related annotation lost");
+
+    d::Diagnostic untrusted = diag;
+    untrusted.title = "bad\033[31m title";
+    untrusted.primary->file = "bad\033[31m.cpp";
+    untrusted.primary->sourceLine = "int x = \033;";
+    untrusted.primary->inlineLabel = "bad\033label";
+    untrusted.related[0].location.role = "bad\033role";
+    untrusted.notes = {"bad\033note"};
+    untrusted.helps = {"bad\033help"};
+    untrusted.evidence[0].source = "bad\033.log";
+    std::ostringstream escaped;
+    d::present_diagnostic(untrusted, d::Category::compiler, escaped,
+                          {d::ColorMode::never, true});
+    require(escaped.str().find('\033') == std::string::npos &&
+            escaped.str().find("\\x1b") != std::string::npos,
+            "untrusted control character reached plain output");
+
+    std::ostringstream colored;
+    d::present_diagnostic(diag, d::Category::compiler, colored,
+                          {d::ColorMode::always, false});
+    const bool noColor = std::getenv("NO_COLOR") != nullptr;
+    const std::string coloredExpected =
+      "\033[1;31merror[C0002]\033[0m: expected primary-expression\n"
+      "  before ';'\n"
+      "  --> main.cpp:12:9\n"
+      "   |\n"
+      "12 | int x = ;\n"
+      "   |         ^\n"
+      "  = related (candidate): candidate declared here\n"
+      "  --> header.hpp:4\n"
+      "  = note: type mismatch\n"
+      "  = help: check the expression\n";
+    if (!noColor)
+      require(colored.str() == coloredExpected,
+              "color renderer golden changed");
+    else require(colored.str().find('\033') == std::string::npos, "NO_COLOR ignored");
+    const char *oldNoColor = std::getenv("NO_COLOR");
+    const std::optional<std::string> priorNoColor = oldNoColor ?
+      std::optional<std::string>(oldNoColor) : std::nullopt;
+#ifdef _WIN32
+    require(_putenv_s("NO_COLOR", "1") == 0, "set NO_COLOR failed");
+#else
+    require(::setenv("NO_COLOR", "1", 1) == 0, "set NO_COLOR failed");
+#endif
+    std::ostringstream suppressed;
+    d::present_diagnostic(diag, d::Category::compiler, suppressed,
+                          {d::ColorMode::always, false});
+    require(suppressed.str().find('\033') == std::string::npos,
+            "NO_COLOR did not override explicit color");
+#ifdef _WIN32
+    require(_putenv_s("NO_COLOR", priorNoColor ? priorNoColor->c_str() : "") == 0,
+            "restore NO_COLOR failed");
+#else
+    require(priorNoColor ? ::setenv("NO_COLOR", priorNoColor->c_str(), 1) == 0 :
+                           ::unsetenv("NO_COLOR") == 0, "restore NO_COLOR failed");
+#endif
+
+    d::Diagnostic unknown;
+    unknown.identity = "compiler.unknown_backend";
+    unknown.title = "backend rejected translation unit";
+    unknown.primary = d::SourceLocation{"generated.cpp", 8, std::nullopt,
+                                        std::nullopt, d::ClaimBasis::backend_reported,
+                                        "", std::nullopt, false, {}};
+    std::ostringstream fallback;
+    d::present_diagnostic(unknown, d::Category::compiler, fallback,
+                          {d::ColorMode::never, false});
+    require(fallback.str() ==
+      "error[C0000]: backend rejected translation unit\n  --> generated.cpp:8\n",
+      "unknown column gained invented precision");
+    unknown.primary->column = 99;
+    unknown.primary->basis = d::ClaimBasis::inferred;
+    unknown.primary->sourceLine = "x";
+    unknown.primary->byteColumnsVerified = true;
+    std::ostringstream inferred;
+    d::present_diagnostic(unknown, d::Category::compiler, inferred,
+                          {d::ColorMode::never, false});
+    require(inferred.str().find('^') == std::string::npos,
+            "inferred location gained a caret");
+
+    // These coordinates and lines come from the Phase 1/2 native compiler
+    // capture and original UBSan report, not from heuristic source search.
+    const std::string capturedSyntax =
+      "/tmp/main.cpp:4:3: error: expected ',' or ';' before 'return'\n"
+      "    4 |   return value;\n"
+      "      |   ^~~~~~\n";
+    const auto syntax = e::ClangGccParser::parse_bounded(capturedSyntax);
+    require(syntax.complete && syntax.errors.size()==1 &&
+            syntax.errors[0].line==4 && syntax.errors[0].column==3,
+            "captured compiler coordinate changed");
+    d::Diagnostic compilerEvidence;
+    compilerEvidence.identity="compiler.syntax";
+    compilerEvidence.title=syntax.errors[0].message;
+    compilerEvidence.primary=d::SourceLocation{"main.cpp",4,3,std::nullopt,
+      d::ClaimBasis::backend_reported,"primary",std::string("  return value;"),true,{}};
+    std::ostringstream capturedRender;
+    d::present_diagnostic(compilerEvidence,d::Category::compiler,capturedRender,
+                          {d::ColorMode::never,false});
+    require(capturedRender.str()==
+      "error[C0002]: expected ',' or ';' before 'return'\n"
+      "  --> main.cpp:4:3\n"
+      "  |\n"
+      "4 |   return value;\n"
+      "  |   ^\n", "captured compiler golden changed");
+    d::Diagnostic ubsan;
+    ubsan.identity="runtime.unrecognized";
+    ubsan.title="sanitizer reported signed integer overflow";
+    ubsan.primary=d::SourceLocation{"main.cpp",2,59,std::nullopt,
+      d::ClaimBasis::backend_reported,"primary",std::nullopt,false,{}};
+    std::ostringstream ubsanRender;
+    d::present_diagnostic(ubsan,d::Category::runtime,ubsanRender,
+                          {d::ColorMode::never,false});
+    require(ubsanRender.str()==
+      "error[R0000]: sanitizer reported signed integer overflow\n"
+      "  --> main.cpp:2:59\n", "UBSan column 59 not preserved");
+
+    d::Diagnostic longText = diag;
+    longText.title.assign(4097, 'x');
+    d::DiagnosticBatch limited;
+    require(!limited.add(longText) && !limited.complete, "oversized title accepted");
+    require(!limited.add(diag, {.findings = 0}) && limited.findings.empty(),
+            "finding cap ignored");
+
+    const std::string raw = "/tmp/a.cpp:7: error: no column\n";
+    const auto old = e::ClangGccParser::parse(raw);
+    const auto bounded = e::ClangGccParser::parse_bounded(raw);
+    require(old.size() == 1 && old[0].column == 1, "legacy parser behavior changed");
+    require(bounded.complete && bounded.errors.size() == 1 && bounded.errors[0].column == 0,
+            "bounded parser invented a column");
+
+    const std::string repeated(10000, 'x');
+    const auto oversize = e::ClangGccParser::parse_bounded(
+      "/tmp/a.cpp:1:1: error: " + repeated + "\n");
+    require(!oversize.complete && oversize.errors.empty(), "long line not rejected");
+    std::string many;
+    for (int i = 0; i < 10000; ++i)
+      many += "/tmp/a.cpp:2:3: error: problem\n";
+    const auto capped = e::ClangGccParser::parse_bounded(many);
+    require(!capped.complete && capped.errors.size() == 64,
+            "10k-error cap or completeness failed");
+    const auto shortInput = e::ClangGccParser::parse_bounded(many, {.inputBytes = 100});
+    require(!shortInput.complete, "input cap not reported");
+    const auto overflowCoordinate = e::ClangGccParser::parse_bounded(
+      "/tmp/a.cpp:999999999999999999999:3: error: bad coordinate\n");
+    require(!overflowCoordinate.complete && overflowCoordinate.errors.empty(),
+            "overflowing coordinate was accepted or threw");
+
+    e::BoundedParseLimits compilerOptions;
+    compilerOptions.includeWarnings = true;
+    compilerOptions.includeRelatedNotes = true;
+    const auto compilerBatch = e::ClangGccParser::parse_bounded(
+      "main.cpp:4:3: warning: 'unused' defined but not used\n"
+      "main.cpp:7:9: error: no matching function for call to 'f(int)'\n"
+      "header.hpp:2:5: note: candidate: void f(double)\n",
+      compilerOptions);
+    require(compilerBatch.complete && compilerBatch.errors.size() == 2 &&
+            compilerBatch.errors[0].severity == "warning" &&
+            compilerBatch.errors[1].severity == "error" &&
+            compilerBatch.errors[1].relatedNotes.size() == 1 &&
+            compilerBatch.errors[1].relatedNotes[0].file == "header.hpp" &&
+            compilerBatch.errors[1].relatedNotes[0].column == 5,
+            "bounded compiler warning or related note lost");
+  }
+  catch (const std::exception &ex)
+  {
+    std::cerr << "DiagnosticFoundationsTests: " << ex.what() << '\n';
+    return 1;
+  }
+}

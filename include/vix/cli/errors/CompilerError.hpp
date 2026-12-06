@@ -14,9 +14,18 @@
 #define VIX_COMPILER_ERROR_HPP
 
 #include <string>
+#include <vector>
 
 namespace vix::cli::errors
 {
+  struct CompilerRelatedNote
+  {
+    std::string file;
+    int line = 0;
+    int column = 0; // zero if the backend did not report one
+    std::string message;
+  };
+
   /// Represents a single compiler error extracted from the build log.
   struct CompilerError
   {
@@ -33,6 +42,8 @@ namespace vix::cli::errors
     std::string message;
     /// Raw line as seen in the compiler output (for debugging/fallbacks).
     std::string raw;
+    std::string severity{"error"};
+    std::vector<CompilerRelatedNote> relatedNotes;
   };
 } // namespace vix::cli::errors
 

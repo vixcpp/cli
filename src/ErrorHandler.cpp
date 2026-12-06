@@ -22,9 +22,13 @@
 #include <vix/cli/errors/ErrorPipeline.hpp>
 #include <vix/cli/errors/RawLogDetectors.hpp>
 #include <vix/cli/errors/build/BuildErrorDetectors.hpp>
+#include <vix/cli/diagnostics/Catalog.hpp>
+#include <vix/cli/diagnostics/Diagnostic.hpp>
+#include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <algorithm>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -253,10 +257,169 @@ namespace
 
     return std::string(view.substr(start));
   }
+
+  std::string_view compiler_identity(const vix::cli::errors::CompilerError &err)
+  {
+    const auto &message = err.message;
+    if (message.find("No such file or directory") != std::string::npos ||
+        message.find("file not found") != std::string::npos)
+      return "compiler.missing_header";
+    if (message.find("no matching function for call") != std::string::npos ||
+        message.find("no matching function") != std::string::npos)
+      return "compiler.no_matching_overload";
+    if (message.find("cannot convert") != std::string::npos ||
+        message.find("incompatible type") != std::string::npos ||
+        message.find("invalid conversion") != std::string::npos)
+      return "compiler.type_mismatch";
+    if (message.find("was not declared in this scope") != std::string::npos ||
+        message.find("use of undeclared identifier") != std::string::npos)
+      return "compiler.undeclared_name";
+    if (err.severity == "warning" &&
+        message.find("defined but not used") != std::string::npos)
+      return "compiler.unused_warning";
+    if (message.find("expected primary-expression") != std::string::npos ||
+        message.find("expected ';'") != std::string::npos ||
+        message.find("expected ‘;’") != std::string::npos ||
+        message.find("expected ',' or ';'") != std::string::npos ||
+        message.find("expected ‘,’ or ‘;’") != std::string::npos)
+      return "compiler.syntax";
+    return "compiler.unrecognized";
+  }
+
+  std::optional<std::string> reported_source_line(std::string_view log,
+                                                   const vix::cli::errors::CompilerError &err)
+  {
+    if (err.line <= 0 || err.column <= 0) return std::nullopt;
+    const std::string prefix = err.file + ":" + std::to_string(err.line) + ":";
+    const auto start = log.find(prefix);
+    if (start == std::string_view::npos) return std::nullopt;
+    const auto after = log.find('\n', start);
+    if (after == std::string_view::npos) return std::nullopt;
+    std::size_t cursor = after + 1;
+    const std::string lineNumber = std::to_string(err.line);
+    for (unsigned next = 0; next < 3 && cursor < log.size(); ++next)
+    {
+      const auto end = log.find('\n', cursor);
+      const auto line = log.substr(cursor, end == std::string_view::npos ?
+        log.size() - cursor : end - cursor);
+      const auto first = line.find_first_not_of(' ');
+      if (first != std::string_view::npos &&
+          line.substr(first).starts_with(lineNumber + " | "))
+      {
+        auto excerpt = line.substr(first + lineNumber.size() + 3);
+        if (excerpt.size() > 4096) return std::nullopt;
+        return std::string(excerpt);
+      }
+      if (end == std::string_view::npos) break;
+      cursor = end + 1;
+    }
+    return std::nullopt;
+  }
+
+  bool present_bounded_compiler_or_linker(std::string_view log, bool verbose,
+                                         bool warningsOnly = false)
+  {
+    namespace d = vix::cli::diagnostics;
+    using vix::cli::errors::ClangGccParser;
+    vix::cli::errors::BoundedParseLimits limits;
+    limits.includeWarnings = true;
+    limits.includeRelatedNotes = true;
+    const std::string boundedInput(log.substr(0, limits.inputBytes));
+    auto parsed = ClangGccParser::parse_bounded(boundedInput, limits);
+    if (log.size() > limits.inputBytes) parsed.complete = false;
+    d::DiagnosticBatch batch;
+    std::unordered_set<std::string> seen;
+    bool hasError = false;
+    for (const auto &err : parsed.errors)
+    {
+      if (warningsOnly && err.severity != "warning") continue;
+      const std::string key = err.file + "|" + std::to_string(err.line) + "|" +
+        std::to_string(err.column) + "|" + err.severity + "|" + err.message;
+      if (!seen.insert(key).second) continue;
+      d::Diagnostic finding;
+      finding.identity = compiler_identity(err);
+      finding.domainCode = "CompilerError";
+      finding.origin = "compiler";
+      finding.basis = d::ClaimBasis::backend_reported;
+      finding.severity = err.severity == "warning" ? d::Severity::warning : d::Severity::error;
+      hasError = hasError || finding.severity == d::Severity::error;
+      finding.title = err.message;
+      d::SourceLocation loc;
+      loc.file = err.file;
+      if (err.line > 0) loc.line = static_cast<std::size_t>(err.line);
+      if (err.column > 0) loc.column = static_cast<std::size_t>(err.column);
+      if (err.endColumn > err.column && err.endColumn > 0)
+        loc.endColumn = static_cast<std::size_t>(err.endColumn) + 1;
+      loc.sourceLine = reported_source_line(boundedInput, err);
+      loc.byteColumnsVerified = loc.sourceLine.has_value() &&
+        std::all_of(loc.sourceLine->begin(), loc.sourceLine->end(),
+                    [](char byte) {
+                      const auto c = static_cast<unsigned char>(byte);
+                      return c >= 32 && c <= 126;
+                    });
+      finding.primary = std::move(loc);
+      for (const auto &note : err.relatedNotes)
+      {
+        d::RelatedLocation related;
+        related.location.file = note.file;
+        if (note.line > 0) related.location.line = static_cast<std::size_t>(note.line);
+        if (note.column > 0) related.location.column = static_cast<std::size_t>(note.column);
+        related.location.role = "compiler note";
+        related.message = note.message;
+        finding.related.push_back(std::move(related));
+      }
+      const auto hint = hint_for_compiler_error(err);
+      if (!hint.empty()) finding.helps.push_back(hint);
+      if (!batch.add(std::move(finding))) break;
+    }
+    if ((warningsOnly || hasError) && !batch.findings.empty())
+    {
+      const std::size_t shown = verbose ? batch.findings.size() :
+        std::min<std::size_t>(batch.findings.size(), 3);
+      for (std::size_t i = 0; i < shown; ++i)
+        d::present_diagnostic(batch.findings[i], d::Category::compiler,
+                              std::cerr, {d::ColorMode::automatic, verbose});
+      if (!parsed.complete || !batch.complete || shown < batch.findings.size())
+        std::cerr << "  = note: compiler diagnostics are incomplete; inspect the retained build log\n";
+      return true;
+    }
+    if (warningsOnly) return false;
+    const auto marker = boundedInput.find("undefined reference to") != std::string::npos ?
+      boundedInput.find("undefined reference to") :
+      boundedInput.find("undefined symbol:");
+    if (marker != std::string::npos)
+    {
+      const auto lineStart = boundedInput.rfind('\n', marker);
+      const auto lineEnd = boundedInput.find('\n', marker);
+      auto title = boundedInput.substr(lineStart == std::string::npos ? 0 : lineStart + 1,
+        lineEnd == std::string::npos ? std::string::npos :
+        lineEnd - (lineStart == std::string::npos ? 0 : lineStart + 1));
+      d::Diagnostic finding;
+      finding.identity = "linker.unresolved_symbol";
+      finding.origin = "linker";
+      finding.basis = d::ClaimBasis::backend_reported;
+      finding.title = title.size() <= 4096 ? title :
+        "unresolved symbol (backend message exceeds presentation limit)";
+      d::present_diagnostic(finding, d::Category::linker, std::cerr,
+                            {d::ColorMode::automatic, verbose});
+      if (!parsed.complete || title.size() > 4096)
+        std::cerr << "  = note: linker diagnostics are incomplete; inspect the retained build log\n";
+      return true;
+    }
+    return false;
+  }
 } // namespace
 
 namespace vix::cli
 {
+  bool ErrorHandler::printCompilerOrLinkerErrors(const std::string &buildLog,
+                                                 bool verbose)
+  { return ::present_bounded_compiler_or_linker(buildLog, verbose); }
+
+  bool ErrorHandler::printCompilerWarnings(const std::string &buildLog,
+                                            bool verbose)
+  { return ::present_bounded_compiler_or_linker(buildLog, verbose, true); }
+
   bool ErrorHandler::printBuildErrors(
       const std::string &buildLog,
       const fs::path &sourceFile,
@@ -276,6 +439,8 @@ namespace vix::cli
       bool verbose)
   {
     using namespace vix::cli::errors;
+
+    if (printCompilerOrLinkerErrors(buildLog, verbose)) return true;
 
     const std::string cleanedLog = ::trim_build_preamble(buildLog);
     auto errors = ClangGccParser::parse(buildLog);

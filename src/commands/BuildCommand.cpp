@@ -28,6 +28,7 @@
 #include <vix/cli/build/BuildContext.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -98,6 +99,24 @@ namespace vix::commands::BuildCommand
   namespace
   {
     static constexpr std::uint64_t LOCAL_FNV_OFFSET = 1469598103934665603ull;
+    static std::string diagnostic_log_prefix(const fs::path &path)
+    {
+      // One extra byte tells the bounded parser that raw evidence on disk is
+      // longer than its 1 MiB input budget. The complete log remains on disk.
+      std::ifstream stream(path, std::ios::binary);
+      std::string result;
+      std::array<char, 8192> chunk{};
+      constexpr std::size_t limit = 1024 * 1024 + 1;
+      while (stream && result.size() < limit)
+      {
+        const auto requested = std::min(chunk.size(), limit - result.size());
+        stream.read(chunk.data(), static_cast<std::streamsize>(requested));
+        const auto count = static_cast<std::size_t>(stream.gcount());
+        result.append(chunk.data(), count);
+        if (count == 0) break;
+      }
+      return result;
+    }
     static volatile std::sig_atomic_t g_watch_stop_requested = 0;
     static constexpr const char *WATCH_PRIMARY = "\033[97m";
 
@@ -4380,8 +4399,7 @@ namespace vix::commands::BuildCommand
               liveBuild->finish(exitCode);
 
             const std::string log =
-                util::read_text_file_or_empty(
-                    plan_.configureLog);
+                diagnostic_log_prefix(plan_.configureLog);
 
             const bool handled =
                 vix::cli::ErrorHandler::printBuildErrors(
@@ -4816,8 +4834,7 @@ namespace vix::commands::BuildCommand
             }
 
             const std::string log =
-                util::read_text_file_or_empty(
-                    plan_.buildLog);
+                diagnostic_log_prefix(plan_.buildLog);
             const bool handled =
                 vix::cli::ErrorHandler::printBuildErrors(
                     log,
@@ -4889,11 +4906,10 @@ namespace vix::commands::BuildCommand
             }
           }
 
-          const std::string buildLog =
-              util::read_text_file_or_empty(plan_.buildLog);
+          const std::string buildLog = diagnostic_log_prefix(plan_.buildLog);
 
           if (!opt_.quiet)
-            print_compiler_warnings_summary(buildLog);
+            vix::cli::ErrorHandler::printCompilerWarnings(buildLog, opt_.verbose);
 
           if (!opt_.quiet)
           {
@@ -5288,7 +5304,12 @@ namespace vix::commands::BuildCommand
     {
       const auto &built = *nativeBuild;
       if (!opt.quiet && !built.output.empty()) std::cout << built.output;
-      if (!built.success()) error("native build failed: " + built.diagnostic);
+      if (!built.success())
+      {
+        if (built.code != vix::cli::project::native::NativeDevelopmentErrorCode::build_failure ||
+            !vix::cli::ErrorHandler::printCompilerOrLinkerErrors(built.diagnostic, opt.verbose))
+          error("native build failed: " + built.diagnostic);
+      }
       else if (!opt.quiet) success("Build succeeded.");
       buildCode = built.exitCode;
     }

@@ -2,6 +2,8 @@
 #include <vix/cli/project/native/NativeDependencyMutation.hpp>
 #include <vix/cli/project/native/Lockfile.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
+#include <vix/cli/diagnostics/IssueAdapters.hpp>
+#include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -11,6 +13,8 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -436,6 +440,35 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 int main()
 {
+  namespace d = vix::cli::diagnostics;
+  const ParseIssue malformed{ParseErrorCode::toml_syntax_error, "project.name",
+    "missing closing bracket", ValidationLocation{"vix.toml", 3, 7}};
+  const auto manifestDiagnostic = d::from_parse_issue(malformed);
+  if (manifestDiagnostic.identity != "manifest.toml_syntax_error" ||
+      manifestDiagnostic.domainCode != "toml_syntax_error" ||
+      !manifestDiagnostic.primary || manifestDiagnostic.primary->line != 3 ||
+      manifestDiagnostic.primary->column != 7 ||
+      manifestDiagnostic.notes != std::vector<std::string>{"field: project.name"})
+    throw std::runtime_error("manifest issue adapter lost structured metadata");
+  std::ostringstream manifestOutput;
+  d::present_diagnostic(manifestDiagnostic, d::Category::manifest, manifestOutput,
+                        {d::ColorMode::never, false});
+  if (manifestOutput.str() !=
+      "error[M0001]: missing closing bracket\n  --> vix.toml:3:7\n"
+      "  = note: field: project.name\n")
+    throw std::runtime_error("manifest issue rendering changed");
+  const auto packageDiagnostic = d::from_package_issue(
+    {NativePackageInstallIssueCode::lock_missing, "vix.lock", "lock required"});
+  if (packageDiagnostic.identity != "package.lock_missing" ||
+      packageDiagnostic.domainCode != "NativePackageInstallIssueCode:2" ||
+      packageDiagnostic.notes != std::vector<std::string>{"subject: vix.lock"})
+    throw std::runtime_error("package issue adapter lost identity or subject");
+  const auto registryDiagnostic = d::from_registry_issue(
+    {RegistryDirectoryErrorCode::duplicate_registry_id, "duplicate", "registry repeated"});
+  if (registryDiagnostic.identity != "registry.invalid_directory" ||
+      registryDiagnostic.domainCode != "RegistryDirectoryErrorCode:1" ||
+      registryDiagnostic.notes != std::vector<std::string>{"subject: duplicate"})
+    throw std::runtime_error("Registry issue adapter lost identity or subject");
   command_parser_tests();
   runtime_configuration_tests();
   command_flow_tests();

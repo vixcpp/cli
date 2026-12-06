@@ -22,3 +22,12 @@ list(LENGTH cmake_presentations cmake_presentation_count)
 if(NOT cmake_presentation_count EQUAL 1)
   message(FATAL_ERROR "CMake diagnostic boundary must present exactly once")
 endif()
+
+# The Windows runtime adapter delegates process/pipe ownership to Engine.
+file(READ "${CLI_SOURCE_DIR}/src/commands/run/RunProcess.cpp" runtime_process)
+if(runtime_process MATCHES "CreatePipe[(]|CreateProcess[AW][(]|ReadFile[(]")
+  message(FATAL_ERROR "CLI runtime regained an independent Windows capture provider")
+endif()
+if(NOT runtime_process MATCHES "process::observe[(]")
+  message(FATAL_ERROR "Windows runtime must use Engine observation")
+endif()

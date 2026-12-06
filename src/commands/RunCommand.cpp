@@ -350,32 +350,6 @@ namespace
       std::function<bool()> cancelForWatch)
   {
     const bool cancellableWatch = static_cast<bool>(cancelForWatch);
-#ifdef _WIN32
-    (void)cancelForWatch;
-    std::string runCmd = "\"" + exePath.string() + "\"";
-    runCmd += vix::commands::RunCommand::detail::join_quoted_args_local(opt.runArgs);
-    runCmd = vix::commands::RunCommand::detail::wrap_with_cwd_if_needed(opt, runCmd);
-
-    int raw = std::system(runCmd.c_str());
-    int runExit = vix::commands::RunCommand::detail::normalize_exit_code(raw);
-
-    if (runExit == 130 || (cancellableWatch && runExit == 143))
-    {
-      hint("ℹ Program interrupted by user (SIGINT).");
-      return cancellableWatch ? 130 : 0;
-    }
-
-    if (runExit != 0)
-    {
-      vix::commands::RunCommand::detail::handle_runtime_exit_code(
-          runExit,
-          failureContext,
-          false);
-      return runExit;
-    }
-
-    return 0;
-#else
     std::string runCmd = vix::commands::RunCommand::detail::quote(exePath.string());
     runCmd += vix::commands::RunCommand::detail::join_quoted_args_local(opt.runArgs);
     runCmd = vix::commands::RunCommand::detail::wrap_with_cwd_if_needed(opt, runCmd);
@@ -403,6 +377,8 @@ namespace
 
     int runExit = rr.exitCode;
 
+    if (rr.failureHandled) return runExit;
+
     if (rr.cancelledByWatch && runExit != 130)
       return 0;
 
@@ -411,8 +387,6 @@ namespace
       hint("ℹ Program interrupted by user (SIGINT).");
       return cancellableWatch ? 130 : 0;
     }
-
-    if (rr.failureHandled) return runExit;
 
     if (runExit != 0)
     {
@@ -463,7 +437,6 @@ namespace
     vix::commands::RunCommand::detail::emit_captured_program_output(rr);
 
     return 0;
-#endif
   }
 
   static RunTarget resolve_target(const Options &opt)
@@ -1056,7 +1029,6 @@ namespace vix::commands::RunCommand
            std::string_view preset)
         {
           vix::cli::project::native::NativeDevelopmentHooks hooks;
-#ifndef _WIN32
           hooks.launch = [&opt](const std::vector<std::string> &argv,
                                 const fs::path &childDirectory, vix::engine::SanitizerMode mode)
           {
@@ -1081,7 +1053,6 @@ namespace vix::commands::RunCommand
             result.captureComplete = observed.evidenceComplete;
             return result;
           };
-#endif
           return vix::cli::project::native::run_native_project(
               location.root, target, arguments, preset,
               vix::cli::project::native::AcquisitionMode::online, &hooks,

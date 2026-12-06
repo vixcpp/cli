@@ -1267,3 +1267,10 @@ add_test(NAME vix_cli_diagnostic_presentation_boundary
   COMMAND ${CMAKE_COMMAND}
     -DCLI_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
     -P ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticPresentationBoundary.cmake)
+
+if(WIN32)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_test(NAME vix_cli_windows_runtime_observation
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/WindowsRuntimeObservation.py $<TARGET_FILE:vix_cli>)
+  set_tests_properties(vix_cli_windows_runtime_observation PROPERTIES TIMEOUT 240)
+endif()

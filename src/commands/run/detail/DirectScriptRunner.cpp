@@ -1565,6 +1565,8 @@ namespace vix::commands::RunCommand::detail
         want_any_sanitizer(opt.diagnosticMode),
         false, {}, {}, &launch);
 
+    if (run.failureHandled) return run.exitCode;
+
     if (is_user_interrupt_result(run))
     {
       hint("ℹ Program interrupted by user (SIGINT).");

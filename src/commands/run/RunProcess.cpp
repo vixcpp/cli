@@ -13,6 +13,9 @@
  */
 #include <vix/cli/commands/run/RunDetail.hpp>
 #include <vix/cli/Style.hpp>
+#include <vix/engine/Process.hpp>
+#include <atomic>
+#include <mutex>
 #include <vix/env/Legacy.hpp>
 #include <vix/cli/diagnostics/SanitizerEvidence.hpp>
 #include <memory>
@@ -64,39 +67,29 @@ namespace vix::commands::RunCommand::detail
 
   namespace
   {
-    std::string win_last_error_message(DWORD err)
+    std::atomic<bool> consoleInterrupted{false};
+    std::mutex consoleObservationMutex;
+    BOOL WINAPI observe_console_signal(DWORD event)
     {
-      LPWSTR buf = nullptr;
-      const DWORD flags = FORMAT_MESSAGE_ALLOCATE_BUFFER |
-                          FORMAT_MESSAGE_FROM_SYSTEM |
-                          FORMAT_MESSAGE_IGNORE_INSERTS;
-
-      const DWORD len = FormatMessageW(
-          flags,
-          nullptr,
-          err,
-          MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-          (LPWSTR)&buf,
-          0,
-          nullptr);
-
-      std::string out;
-      if (len && buf)
-      {
-        const int n = WideCharToMultiByte(CP_UTF8, 0, buf, (int)len, nullptr, 0, nullptr, nullptr);
-        out.resize(n > 0 ? (size_t)n : 0);
-        if (n > 0)
-          WideCharToMultiByte(CP_UTF8, 0, buf, (int)len, out.data(), n, nullptr, nullptr);
-
-        LocalFree(buf);
-      }
-
-      if (out.empty())
-        out = "unknown Windows error";
-
-      return out;
+      if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT) return FALSE;
+      consoleInterrupted.store(true, std::memory_order_release);
+      return TRUE;
     }
-  } // namespace
+    struct ConsoleObservation
+    {
+      // CLI runtime invocations share one console handler. Serialize ownership;
+      // the handler itself only accesses static atomic storage.
+      std::unique_lock<std::mutex> lock{consoleObservationMutex};
+      bool installed{false};
+      ConsoleObservation()
+      {
+        consoleInterrupted.store(false, std::memory_order_release);
+        installed = SetConsoleCtrlHandler(observe_console_signal, TRUE) != 0;
+      }
+      ~ConsoleObservation()
+      { if (installed) SetConsoleCtrlHandler(observe_console_signal, FALSE); }
+    };
+  }
 
   LiveRunResult run_cmd_live_filtered_capture(
       const std::string &cmd,
@@ -104,108 +97,98 @@ namespace vix::commands::RunCommand::detail
       bool passthroughRuntime,
       int timeoutSec,
       bool useSan,
-      [[maybe_unused]] bool captureOnly,
+      bool captureOnly,
       LiveOutputObserver outputObserver,
       std::function<bool()> cancelForWatch,
       const RuntimeLaunch *directLaunch)
   {
     (void)spinnerLabel;
     (void)passthroughRuntime;
-    (void)timeoutSec;
-    (void)useSan;
-    (void)cancelForWatch;
-    (void)directLaunch;
-
+    (void)useSan; // Instrumentation is selected by compilation, never disabled here.
+    namespace process = vix::engine::process;
+    ConsoleObservation console;
+    process::Command command;
+    command.argv = directLaunch ? directLaunch->arguments :
+      std::vector<std::string>{"cmd.exe", "/D", "/S", "/C", cmd};
+    command.mergeStdErr = false;
+    if (directLaunch)
+    {
+      command.workingDirectory = directLaunch->cwd;
+      if (directLaunch->lineBufferedVixOutput)
+        command.environment.emplace_back("VIX_STDOUT_MODE", "line");
+    }
+    struct Context
+    {
+      bool captureOnly;
+      LiveOutputObserver *observer;
+      std::function<bool()> *cancel;
+      std::chrono::steady_clock::time_point deadline;
+      bool hasDeadline;
+      bool timedOut{false};
+      bool cancelled{false};
+      std::atomic<bool> callbackFailed{false};
+      std::mutex sinkMutex;
+    } context{captureOnly, &outputObserver, &cancelForWatch,
+              std::chrono::steady_clock::now() + std::chrono::seconds((std::max)(0, timeoutSec)),
+              timeoutSec > 0, false, false, false, {}};
+    process::ObservationOptions options;
+    options.retainedBytes = 16 * 1024 * 1024;
+    options.stopContext = &context;
+    options.pollStop = [](void *opaque) noexcept {
+      auto &state = *static_cast<Context *>(opaque);
+      if (consoleInterrupted.load(std::memory_order_acquire)) return true;
+      try
+      {
+        if (*state.cancel && (*state.cancel)())
+        { state.cancelled = true; return true; }
+      }
+      catch (...) { state.callbackFailed = true; return true; }
+      state.timedOut = state.hasDeadline && std::chrono::steady_clock::now() >= state.deadline;
+      return state.timedOut;
+    };
+    options.sink = {&context, [](void *opaque, process::OutputStream stream, std::string_view bytes) noexcept {
+      auto &state = *static_cast<Context *>(opaque);
+      std::lock_guard<std::mutex> lock(state.sinkMutex);
+      try { if (*state.observer) (*state.observer)(bytes); }
+      catch (...) { state.callbackFailed = true; return false; }
+      if (state.captureOnly) return true;
+      HANDLE destination = GetStdHandle(stream == process::OutputStream::stdout_stream ?
+                                        STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
+      while (!bytes.empty())
+      {
+        DWORD written = 0;
+        const auto count = static_cast<DWORD>((std::min)(bytes.size(), static_cast<std::size_t>(MAXDWORD)));
+        if (!WriteFile(destination, bytes.data(), count, &written, nullptr) || written == 0) return false;
+        bytes.remove_prefix(static_cast<std::size_t>(written));
+      }
+      return true;
+    }};
+    if (!captureOnly) { std::fflush(stdout); std::fflush(stderr); }
+    auto observed = process::observe(command, options);
     LiveRunResult result;
-
-    SECURITY_ATTRIBUTES sa{};
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = TRUE;
-
-    HANDLE outRead = nullptr;
-    HANDLE outWrite = nullptr;
-
-    if (!CreatePipe(&outRead, &outWrite, &sa, 0))
+    result.directChildPid = directLaunch ? observed.processId : 0;
+    result.rawStatus = observed.exitCode;
+    result.exitCode = observed.exitCode;
+    result.stdoutText = std::move(observed.stdoutEvidence);
+    result.stderrText = std::move(observed.stderrEvidence);
+    result.stdoutBytes = observed.stdoutBytes;
+    result.stderrBytes = observed.stderrBytes;
+    result.evidenceComplete = observed.evidenceComplete && observed.captureComplete &&
+                             !observed.sinkClosed && !context.callbackFailed.load(std::memory_order_acquire);
+    result.printed_live = !captureOnly && (observed.stdoutBytes != 0 || observed.stderrBytes != 0);
+    result.cancelledByWatch = context.cancelled;
+    if (!observed.errorMessage.empty() || context.callbackFailed || context.timedOut ||
+        observed.sinkClosed || !observed.captureComplete)
     {
-      result.exitCode = 1;
-      result.stderrText = "CreatePipe failed: " + win_last_error_message(GetLastError());
-      return result;
+      vix::cli::diagnostics::Diagnostic failure;
+      failure.identity = "runtime.unrecognized";
+      failure.title = context.timedOut ? "program execution timed out" :
+        context.callbackFailed ? "runtime observation callback failed" :
+        observed.sinkClosed ? "runtime output forwarding failed" :
+        !observed.errorMessage.empty() ? observed.errorMessage : "runtime output observation is incomplete";
+      vix::cli::diagnostics::present_diagnostic(failure, vix::cli::diagnostics::Category::runtime, std::cerr);
+      result.failureHandled = true;
     }
-
-    SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
-
-    STARTUPINFOA si{};
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdOutput = outWrite;
-    si.hStdError = outWrite;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-
-    PROCESS_INFORMATION pi{};
-    std::string cmdline = "cmd /C " + cmd;
-
-    if (!CreateProcessA(
-            nullptr,
-            cmdline.data(),
-            nullptr,
-            nullptr,
-            TRUE,
-            CREATE_NO_WINDOW,
-            nullptr,
-            nullptr,
-            &si,
-            &pi))
-    {
-      CloseHandle(outRead);
-      CloseHandle(outWrite);
-
-      result.exitCode = 1;
-      result.stderrText = "CreateProcess failed: " + win_last_error_message(GetLastError());
-      return result;
-    }
-
-    CloseHandle(outWrite);
-
-    char buffer[4096];
-    DWORD n = 0;
-    while (true)
-    {
-      const BOOL ok =
-          ReadFile(
-              outRead,
-              buffer,
-              (DWORD)sizeof(buffer),
-              &n,
-              nullptr);
-
-      if (!ok || n == 0)
-        break;
-
-      const std::string_view chunk(
-          buffer,
-          static_cast<std::size_t>(n));
-
-      result.stdoutText.append(
-          chunk.data(),
-          chunk.size());
-
-      if (outputObserver)
-        outputObserver(chunk);
-
-    }
-
-    CloseHandle(outRead);
-
-    WaitForSingleObject(pi.hProcess, INFINITE);
-
-    DWORD code = 0;
-    GetExitCodeProcess(pi.hProcess, &code);
-
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-
-    result.rawStatus = (int)code;
-    result.exitCode = normalize_exit_code((int)code);
     return result;
   }
 
@@ -2000,10 +1983,6 @@ namespace vix::commands::RunCommand::detail
       const std::string &cmd,
       const std::string &spinnerLabel)
   {
-#ifdef _WIN32
-    (void)spinnerLabel;
-    return std::system(cmd.c_str());
-#else
     LiveRunResult r = run_cmd_live_filtered_capture(
         cmd,
         spinnerLabel,
@@ -2013,7 +1992,7 @@ namespace vix::commands::RunCommand::detail
         false,
         {});
     return r.exitCode;
-#endif
+
   }
 
 } // namespace vix::commands::RunCommand::detail

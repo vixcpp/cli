@@ -1343,21 +1343,16 @@ namespace vix::commands::RunCommand::detail
 #else
     int run_script_binary_windows(const Options &opt, const ScriptProjectState &state)
     {
-      std::string cmdRun =
-          "cmd /C \"set VIX_STDOUT_MODE=line && \"" + state.exePath.string() + "\"";
-      cmdRun += join_quoted_args_local(opt.runArgs);
-      cmdRun += "\"";
-
-      cmdRun = wrap_with_cwd_if_needed(opt, cmdRun);
-
-      const bool useSanRuntime = want_any_sanitizer(opt.diagnosticMode);
-
+      RuntimeLaunch launch;
+      launch.arguments.push_back(fs::absolute(state.exePath).string());
+      launch.arguments.insert(launch.arguments.end(), opt.runArgs.begin(), opt.runArgs.end());
+      launch.cwd = normalize_cwd_if_needed(opt.cwd);
+      launch.lineBufferedVixOutput = true;
+      launch.verboseEvidence = opt.verbose;
       const LiveRunResult rr = run_cmd_live_filtered_capture(
-          cmdRun,
-          "",
-          true,
-          effective_timeout_sec(opt),
-          useSanRuntime);
+          {}, {}, true, effective_timeout_sec(opt), want_any_sanitizer(opt.diagnosticMode),
+          false, {}, {}, &launch);
+      if (rr.failureHandled) return rr.exitCode;
 
       int runCode = normalize_exit_code(rr.exitCode);
 

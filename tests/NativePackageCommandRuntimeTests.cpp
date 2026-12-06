@@ -32,6 +32,21 @@ using namespace vix::cli::project::native;
 
 namespace
 {
+  std::optional<std::string> read_environment(const char *name)
+  {
+#ifdef _WIN32
+    char *value = nullptr;
+    std::size_t length = 0;
+    CHECK(_dupenv_s(&value, &length, name) == 0);
+    const auto result = value ? std::optional<std::string>{value} : std::nullopt;
+    std::free(value);
+    return result;
+#else
+    const char *value = std::getenv(name);
+    return value ? std::optional<std::string>{value} : std::nullopt;
+#endif
+  }
+
   void set_environment(const char *name, const std::string &value)
   {
 #ifdef _WIN32
@@ -248,10 +263,10 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
     const auto missing = load_registry_runtime_configuration(root / "missing.toml");
     CHECK(missing.valid() && missing.configuration->registries.empty());
-    const auto oldConfig = std::getenv("XDG_CONFIG_HOME") ? std::optional<std::string>{std::getenv("XDG_CONFIG_HOME")} : std::nullopt;
-    const auto oldState = std::getenv("XDG_STATE_HOME") ? std::optional<std::string>{std::getenv("XDG_STATE_HOME")} : std::nullopt;
-    const auto oldHome = std::getenv("HOME") ? std::optional<std::string>{std::getenv("HOME")} : std::nullopt;
-    const auto oldOverride = std::getenv("VIX_REGISTRY_CONFIG") ? std::optional<std::string>{std::getenv("VIX_REGISTRY_CONFIG")} : std::nullopt;
+    const auto oldConfig = read_environment("XDG_CONFIG_HOME");
+    const auto oldState = read_environment("XDG_STATE_HOME");
+    const auto oldHome = read_environment("HOME");
+    const auto oldOverride = read_environment("VIX_REGISTRY_CONFIG");
     set_environment("HOME", root.string());
     set_environment("XDG_CONFIG_HOME", (root / "xdg-config").string());
     set_environment("XDG_STATE_HOME", (root / "xdg-state").string());

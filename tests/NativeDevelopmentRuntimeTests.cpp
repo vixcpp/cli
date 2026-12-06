@@ -876,7 +876,8 @@ namespace
     CHECK(built.success());
     CHECK(configuredSource.parent_path() == configuredBackend.parent_path());
     CHECK(configuredSource.filename() == "source" && configuredBackend.filename() == "backend");
-    CHECK(configuredSource.parent_path().parent_path() == runtimeRoot.path / ".vix" / "build");
+    CHECK(configuredSource.parent_path().parent_path() ==
+          fs::canonical(runtimeRoot.path / ".vix" / "build"));
     CHECK(fs::is_regular_file(configuredSource / "CMakeLists.txt"));
     CHECK(fs::is_regular_file(configuredSource.parent_path() / "context.toml"));
     CHECK(fs::is_regular_file(configuredSource.parent_path() / "configured-input.sha256"));
@@ -888,8 +889,31 @@ namespace
   }
 }
 
-int main()
+int main(int argc, char **argv)
 {
+  if (argc > 1 && std::string_view(argv[1]) == "--observed-child")
+  {
+    std::cout << "native-observed-stdout\n";
+    std::cerr << "native-observed-stderr\n";
+    return 7;
+  }
+  {
+    Root root;
+    fs::create_directories(root.path);
+    write(root.path / "vix.toml", manifest);
+    write(root.path / "main.cpp", "int main() { return 0; }\n");
+    int configured = 0, built = 0;
+    std::vector<std::string> executed;
+    auto hooks = hooks_for(fs::absolute(argv[0]), {{"app", {true, true}}}, configured, built, executed);
+    hooks.execute = {};
+    const auto result = run_native_project(root.path, std::nullopt, {"--observed-child"},
+                                          "dev", AcquisitionMode::online, &hooks);
+    CHECK(result.exitCode == 7 && result.runtimeProcessId != 0 && result.captureComplete);
+    CHECK(result.output.find("native-observed-stdout") != std::string::npos);
+    CHECK(result.output.find("native-observed-stderr") == std::string::npos);
+    CHECK(result.stderrOutput.find("native-observed-stderr") != std::string::npos);
+    CHECK(result.code == NativeDevelopmentErrorCode::none && result.diagnostic.empty());
+  }
   run_named_test("diagnostic_mode_parser_and_runtime_propagation_tests", diagnostic_mode_parser_and_runtime_propagation_tests);
   run_named_test("diagnostic_policy_tests", diagnostic_policy_tests);
   run_named_test("build_run_state_and_artifact_tests", build_run_state_and_artifact_tests);

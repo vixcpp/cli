@@ -22,6 +22,7 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -120,7 +121,10 @@ namespace vix::cli::errors::runtime
 
       while (i < text.size() && is_digit(text[i]))
       {
-        value = (value * 10) + (text[i] - '0');
+        const int digit = text[i] - '0';
+        if (value > (std::numeric_limits<int>::max() - digit) / 10)
+          return std::nullopt;
+        value = (value * 10) + digit;
         ++i;
       }
 
@@ -268,13 +272,19 @@ namespace vix::cli::errors::runtime
     RuntimeLocation find_location_from_absolute_source(
         const std::string &line)
     {
-      std::size_t pathStart =
-          line.find('/');
-
-      while (pathStart != std::string::npos)
+      for (std::size_t pathStart = 0; pathStart < line.size(); ++pathStart)
       {
+        // Keep the drive prefix: searching only for '/' drops Windows paths.
+        const bool drive = pathStart + 2 < line.size() &&
+            std::isalpha(static_cast<unsigned char>(line[pathStart])) != 0 &&
+            line[pathStart + 1] == ':' &&
+            (line[pathStart + 2] == '/' || line[pathStart + 2] == '\\');
+        const bool unc = pathStart + 1 < line.size() &&
+            line[pathStart] == '\\' && line[pathStart + 1] == '\\';
+        if (line[pathStart] != '/' && !drive && !unc)
+          continue;
         std::size_t pathEnd =
-            line.find(':', pathStart);
+            line.find(':', pathStart + (drive ? 2 : 0));
 
         while (pathEnd != std::string::npos)
         {
@@ -296,9 +306,6 @@ namespace vix::cli::errors::runtime
           pathEnd =
               line.find(':', pathEnd + 1);
         }
-
-        pathStart =
-            line.find('/', pathStart + 1);
       }
 
       return {};

@@ -2,6 +2,7 @@
 #include <vix/cli/errors/ErrorContext.hpp>
 #include <vix/cli/errors/ErrorPipeline.hpp>
 #include <vix/cli/errors/RulesFactory.hpp>
+#include <vix/cli/errors/runtime/RuntimeRuleUtils.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -285,6 +286,19 @@ int main()
         {false, 0, true});
     expect_contains(sanitizer, source.string() + ":2");
     expect_not_contains(sanitizer, "at: source:");
+    for (const auto &path : {source.string(), source.generic_string()})
+    {
+      const auto location = vix::cli::errors::runtime::find_best_runtime_location(
+          "    #1 0x123 in main " + path + ":2:59\n", {});
+      if (!location.valid() || location.file != std::filesystem::path(path) ||
+          location.line != 2 || location.column != 59)
+        throw std::runtime_error("absolute runtime source location lost");
+    }
+    const auto overflowLocation =
+        vix::cli::errors::runtime::find_best_runtime_location(
+            source.string() + ":999999999999999999999999:7\n", source);
+    if (overflowLocation.valid())
+      throw std::runtime_error("overflowed source line accepted");
 
     const std::string uniquePtr = diagnose_compiler(
         "use of deleted function 'std::unique_ptr<int>::unique_ptr(const std::unique_ptr<int>&)'",

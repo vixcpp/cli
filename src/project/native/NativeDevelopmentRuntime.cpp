@@ -436,15 +436,10 @@ namespace vix::cli::project::native
       catch (const nlohmann::json::exception &) {}
     }
 
-    vix::engine::process::Result execute(std::vector<std::string> argv, const fs::path &cwd = {},
-                                         const NativeDevelopmentHooks *hooks = nullptr,
-                                         vix::engine::SanitizerMode diagnosticMode = vix::engine::SanitizerMode::None)
+    vix::engine::process::Command execution_command(std::vector<std::string> argv,
+                                                    const fs::path &cwd,
+                                                    vix::engine::SanitizerMode diagnosticMode)
     {
-      if (hooks && hooks->execute)
-      {
-        const auto result = hooks->execute(argv, cwd, diagnosticMode);
-        return {result.success, result.exitCode, {}, result.output, result.diagnostic, !result.output.empty()};
-      }
       vix::engine::process::Command command;
       command.argv = std::move(argv);
       command.workingDirectory = cwd;
@@ -463,7 +458,19 @@ namespace vix::cli::project::native
 #endif
             "symbolize=1:allocator_may_return_null=1:fast_unwind_on_malloc=0:strict_init_order=1:check_initialization_order=1:color=never:quiet=1");
       }
-      return vix::engine::process::execute(command);
+      return command;
+    }
+
+    vix::engine::process::Result execute(std::vector<std::string> argv, const fs::path &cwd = {},
+                                         const NativeDevelopmentHooks *hooks = nullptr,
+                                         vix::engine::SanitizerMode diagnosticMode = vix::engine::SanitizerMode::None)
+    {
+      if (hooks && hooks->execute)
+      {
+        const auto result = hooks->execute(argv, cwd, diagnosticMode);
+        return {result.success, result.exitCode, {}, result.output, result.diagnostic, !result.output.empty()};
+      }
+      return vix::engine::process::execute(execution_command(std::move(argv), cwd, diagnosticMode));
     }
 
     std::optional<Lockfile> read_lock(const fs::path &root, const NativeProject &project,
@@ -1057,6 +1064,25 @@ namespace vix::cli::project::native
       execution.stderrOutput = std::move(prepared.stderrOutput);
       execution.captureComplete = execution.captureComplete && prepared.captureComplete;
       return execution;
+    }
+    if (!hooks || !hooks->execute)
+    {
+      auto command = execution_command(std::move(argv),
+          runtimeWorkingDirectory.empty() ? root : runtimeWorkingDirectory, diagnosticMode);
+      command.mergeStdErr = false;
+      const auto observed = vix::engine::process::observe(command);
+      // The hook-less API is bounded capture-only. Interactive command callers
+      // supply launch above and own incremental forwarding and presentation.
+      prepared.exitCode = observed.exitCode;
+      prepared.runtimeProcessId = observed.processId;
+      prepared.terminatingSignal = observed.terminatingSignal;
+      prepared.output += observed.stdoutEvidence;
+      prepared.stderrOutput += observed.stderrEvidence;
+      prepared.captureComplete = prepared.captureComplete && observed.captureComplete && observed.evidenceComplete;
+      prepared.diagnostic = observed.errorMessage;
+      prepared.code = observed.started && observed.errorMessage.empty() ? NativeDevelopmentErrorCode::none :
+          NativeDevelopmentErrorCode::process_execution_failure;
+      return prepared;
     }
     const auto execution = execute(std::move(argv),
                                    runtimeWorkingDirectory.empty() ? root : runtimeWorkingDirectory,

@@ -1281,3 +1281,40 @@ if(WIN32)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/WindowsRuntimeObservation.py $<TARGET_FILE:vix_cli>)
   set_tests_properties(vix_cli_windows_runtime_observation PROPERTIES TIMEOUT 240)
 endif()
+
+if(NOT WIN32)
+  add_executable(vix_cli_child_setup_tests ChildSetupTests.cpp)
+  target_include_directories(vix_cli_child_setup_tests PRIVATE ../include)
+  target_compile_features(vix_cli_child_setup_tests PRIVATE cxx_std_20)
+  if(TARGET vix_warnings)
+    target_link_libraries(vix_cli_child_setup_tests PRIVATE vix_warnings)
+  endif()
+  add_test(NAME vix_cli_child_setup_tests COMMAND vix_cli_child_setup_tests)
+endif()
+
+if(WIN32)
+  add_executable(vix_cli_windows_runtime_control_tests
+    WindowsRuntimeControlTests.cpp ../src/commands/run/RunProcess.cpp
+    ../src/diagnostics/Diagnostic.cpp ../src/diagnostics/Catalog.cpp
+    ../src/diagnostics/Presentation.cpp)
+  target_include_directories(vix_cli_windows_runtime_control_tests PRIVATE ../include)
+  target_compile_features(vix_cli_windows_runtime_control_tests PRIVATE cxx_std_20)
+  target_link_libraries(vix_cli_windows_runtime_control_tests PRIVATE vix::engine vix::env)
+  if(TARGET vix_warnings)
+    target_link_libraries(vix_cli_windows_runtime_control_tests PRIVATE vix_warnings)
+  endif()
+  add_test(NAME vix_cli_windows_runtime_control_tests COMMAND vix_cli_windows_runtime_control_tests)
+  set_tests_properties(vix_cli_windows_runtime_control_tests PROPERTIES TIMEOUT 30)
+endif()
+
+add_executable(vix_cli_backend_capture_tests BackendCaptureTests.cpp
+  ../src/cmake/CMakeBuild.cpp ../src/process/Process_posix.cpp ../src/process/Process_win.cpp
+  ../src/diagnostics/Diagnostic.cpp ../src/diagnostics/Catalog.cpp ../src/diagnostics/Presentation.cpp)
+target_include_directories(vix_cli_backend_capture_tests PRIVATE ../include)
+target_compile_features(vix_cli_backend_capture_tests PRIVATE cxx_std_20)
+target_link_libraries(vix_cli_backend_capture_tests PRIVATE vix::engine vix::env)
+if(TARGET vix_warnings)
+  target_link_libraries(vix_cli_backend_capture_tests PRIVATE vix_warnings)
+endif()
+add_test(NAME vix_cli_backend_capture_tests COMMAND vix_cli_backend_capture_tests)
+set_tests_properties(vix_cli_backend_capture_tests PROPERTIES TIMEOUT 30)

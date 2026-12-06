@@ -481,8 +481,7 @@ namespace
         discovered.location->system == vix::cli::project::ProjectSystem::cmake &&
         opt.diagnosticRequest.kind == vix::cli::commands::DiagnosticRequestKind::Explicit)
     {
-      error("Vix diagnostic modes are not available for arbitrary external CMake projects.");
-      hint("Configure sanitizer instrumentation through the project's CMake options.");
+      error("Vix diagnostic modes are not available for arbitrary external CMake projects.", vix::cli::diagnostics::Category::runtime, std::cerr, {"Configure sanitizer instrumentation through the project's CMake options."});
       return 2;
     }
     if (opt.ctestMode &&

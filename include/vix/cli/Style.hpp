@@ -15,6 +15,7 @@
 
 #include <iostream>
 #include <string>
+#include <initializer_list>
 #include <vix/cli/diagnostics/Presentation.hpp>
 
 namespace vix::cli::style
@@ -51,11 +52,13 @@ namespace vix::cli::style
   // their domain adapters; this entry has no independent formatting policy.
   inline void error(const std::string &msg,
                     diagnostics::Category category = diagnostics::Category::runtime,
-                    std::ostream &sink = std::cerr)
+                    std::ostream &sink = std::cerr,
+                    std::initializer_list<std::string> helps = {})
   {
     diagnostics::Diagnostic finding;
     finding.origin = "CLI operation";
     finding.title = msg;
+    finding.helps.assign(helps.begin(), helps.end());
     diagnostics::present_diagnostic(finding, category, sink);
   }
 

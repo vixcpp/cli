@@ -1605,7 +1605,7 @@ namespace vix::commands::RunCommand::detail
     if (run.exitCode != 0 && !handled)
       std::cerr << "program exited with status " << run.exitCode << "\n";
     else
-      handle_runtime_exit_code(run.exitCode, "run", handled);
+      handle_runtime_exit_code(run.exitCode, "run", handled, true);
     return run.exitCode;
   }
 

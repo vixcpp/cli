@@ -1752,8 +1752,7 @@ namespace vix::commands::BuildCommand
           const bool valid = value == "cache" || value == "graph" || value == "configure" || value == "process" || value == "toolchain" || value == "all";
           if (!valid)
           {
-            error("Invalid value for " + a + ": " + value);
-            hint("Valid values: cache, graph, configure, process, toolchain, all");
+            error("Invalid value for " + a + ": " + value, vix::cli::diagnostics::Category::runtime, std::cerr, {"Valid values: cache, graph, configure, process, toolchain, all"});
             exitCode = 2;
             return o;
           }
@@ -1792,8 +1791,7 @@ namespace vix::commands::BuildCommand
           o.graphExecutorExplicit = true;
           if (o.graphExecutor != "auto" && o.graphExecutor != "on" && o.graphExecutor != "off")
           {
-            error("Invalid value for --graph-executor: " + o.graphExecutor);
-            hint("Valid values: auto, on, off");
+            error("Invalid value for --graph-executor: " + o.graphExecutor, vix::cli::diagnostics::Category::runtime, std::cerr, {"Valid values: auto, on, off"});
             exitCode = 2;
             return o;
           }
@@ -1804,8 +1802,7 @@ namespace vix::commands::BuildCommand
           o.graphExecutorExplicit = true;
           if (o.graphExecutor != "auto" && o.graphExecutor != "on" && o.graphExecutor != "off")
           {
-            error("Invalid value for --graph-executor: " + o.graphExecutor);
-            hint("Valid values: auto, on, off");
+            error("Invalid value for --graph-executor: " + o.graphExecutor, vix::cli::diagnostics::Category::runtime, std::cerr, {"Valid values: auto, on, off"});
             exitCode = 2;
             return o;
           }
@@ -1948,8 +1945,7 @@ namespace vix::commands::BuildCommand
           }
           else
           {
-            error("Unknown positional argument: " + a);
-            hint("For single-file mode, pass a .cpp file.");
+            error("Unknown positional argument: " + a, vix::cli::diagnostics::Category::runtime, std::cerr, {"For single-file mode, pass a .cpp file."});
             exitCode = 2;
             return o;
           }
@@ -2151,8 +2147,7 @@ namespace vix::commands::BuildCommand
           const auto parsed = util::parse_linker_mode(*v);
           if (!parsed)
           {
-            error("Invalid value for --linker: " + std::string(*v));
-            hint("Valid: auto, default, mold, lld");
+            error("Invalid value for --linker: " + std::string(*v), vix::cli::diagnostics::Category::runtime, std::cerr, {"Valid: auto, default, mold, lld"});
             exitCode = 2;
             return o;
           }
@@ -2164,8 +2159,7 @@ namespace vix::commands::BuildCommand
           const auto parsed = util::parse_linker_mode(v);
           if (!parsed)
           {
-            error("Invalid value for --linker: " + v);
-            hint("Valid: auto, default, mold, lld");
+            error("Invalid value for --linker: " + v, vix::cli::diagnostics::Category::runtime, std::cerr, {"Valid: auto, default, mold, lld"});
             exitCode = 2;
             return o;
           }
@@ -2184,8 +2178,7 @@ namespace vix::commands::BuildCommand
           const auto parsed = util::parse_launcher_mode(*v);
           if (!parsed)
           {
-            error("Invalid value for --launcher: " + std::string(*v));
-            hint("Valid: auto, none, sccache, ccache");
+            error("Invalid value for --launcher: " + std::string(*v), vix::cli::diagnostics::Category::runtime, std::cerr, {"Valid: auto, none, sccache, ccache"});
             exitCode = 2;
             return o;
           }
@@ -2197,8 +2190,7 @@ namespace vix::commands::BuildCommand
           const auto parsed = util::parse_launcher_mode(v);
           if (!parsed)
           {
-            error("Invalid value for --launcher: " + v);
-            hint("Valid: auto, none, sccache, ccache");
+            error("Invalid value for --launcher: " + v, vix::cli::diagnostics::Category::runtime, std::cerr, {"Valid: auto, none, sccache, ccache"});
             exitCode = 2;
             return o;
           }
@@ -2214,8 +2206,7 @@ namespace vix::commands::BuildCommand
         }
         else
         {
-          error("Unknown argument: " + a);
-          hint("Run: vix build --help");
+          error("Unknown argument: " + a, vix::cli::diagnostics::Category::runtime, std::cerr, {"Run: vix build --help"});
           exitCode = 2;
           return o;
         }
@@ -2223,8 +2214,7 @@ namespace vix::commands::BuildCommand
 
       if ((o.warningsPageSet || o.warningsLimitSet) && !o.warnings)
       {
-        error("--page and --limit can only be used with --warnings");
-        hint("Try: vix build --warnings --page 2 --limit 10");
+        error("--page and --limit can only be used with --warnings", vix::cli::diagnostics::Category::runtime, std::cerr, {"Try: vix build --warnings --page 2 --limit 10"});
         exitCode = 2;
         return o;
       }
@@ -2418,7 +2408,7 @@ namespace vix::commands::BuildCommand
           {},
           out);
 
-      if (result.exitCode != 0)
+      if (result.exitCode != 0 || !result.captureComplete)
         return false;
 
       const std::uint64_t after = util::file_exists(stamp)
@@ -2817,8 +2807,7 @@ namespace vix::commands::BuildCommand
         fs::create_directories(parent, ec);
         if (ec)
         {
-          error("Failed to create output directory: " + parent.string());
-          hint(ec.message());
+          error("Failed to create output directory: " + parent.string(), vix::cli::diagnostics::Category::runtime, std::cerr, {ec.message()});
           return false;
         }
       }
@@ -2826,8 +2815,7 @@ namespace vix::commands::BuildCommand
       fs::copy_file(sourceExe, finalDest, fs::copy_options::overwrite_existing, ec);
       if (ec)
       {
-        error("Failed to export binary to: " + finalDest.string());
-        hint(ec.message());
+        error("Failed to export binary to: " + finalDest.string(), vix::cli::diagnostics::Category::runtime, std::cerr, {ec.message()});
         return false;
       }
 
@@ -3224,8 +3212,7 @@ namespace vix::commands::BuildCommand
 
       if (log.empty() && complete)
       {
-        error("No build log found.");
-        hint("Run `vix build` first.");
+        error("No build log found.", vix::cli::diagnostics::Category::runtime, std::cerr, {"Run `vix build` first."});
         return 1;
       }
 
@@ -3275,9 +3262,7 @@ namespace vix::commands::BuildCommand
 
       if (start >= total)
       {
-        error("Warnings page is out of range.");
-        hint("Total warnings: " + std::to_string(total));
-        hint("Last page: " + std::to_string(1 + (total - 1) / limit));
+        error("Warnings page is out of range.", vix::cli::diagnostics::Category::runtime, std::cerr, {"Total warnings: " + std::to_string(total), "Last page: " + std::to_string(1 + (total - 1) / limit)});
         return 1;
       }
 
@@ -3632,11 +3617,10 @@ namespace vix::commands::BuildCommand
       const process::ExecResult r =
           build::run_process_capture(argv, {}, output);
 
-      if (r.exitCode != 0)
+      if (r.exitCode != 0 || !r.captureComplete)
       {
-        error("Graph link failed.");
-        if (!output.empty())
-          std::cerr << output;
+        if (!vix::cli::ErrorHandler::printBuildErrors(output, {}, "Graph link failed"))
+          error("Graph link failed.", vix::cli::diagnostics::Category::linker);
         return r.exitCode == 0 ? 1 : r.exitCode;
       }
 
@@ -3672,7 +3656,12 @@ namespace vix::commands::BuildCommand
                 graph.config().objectDir.string());
 
           if (!err.empty())
-            hint(err);
+            do {
+              vix::cli::diagnostics::Diagnostic finding;
+              finding.severity = vix::cli::diagnostics::Severity::note;
+              finding.title = err;
+              vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+            } while (false);
 
           return 1;
         }
@@ -3696,7 +3685,12 @@ namespace vix::commands::BuildCommand
       if (!needsCompile && !needsLink)
       {
         if (!graph.save(graphPath) && !opt.quiet)
-          hint("Warning: unable to write Vix build graph");
+          do {
+            vix::cli::diagnostics::Diagnostic finding;
+            finding.severity = vix::cli::diagnostics::Severity::warning;
+            finding.title = "Warning: unable to write Vix build graph";
+            vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+          } while (false);
 
         if (!opt.quiet)
         {
@@ -3836,11 +3830,21 @@ namespace vix::commands::BuildCommand
       if (!artifact_cache::ArtifactCache::write_build_state(plan.buildDir, state) &&
           !opt.quiet)
       {
-        hint("Warning: unable to write Vix build state");
+        do {
+          vix::cli::diagnostics::Diagnostic finding;
+          finding.severity = vix::cli::diagnostics::Severity::warning;
+          finding.title = "Warning: unable to write Vix build state";
+          vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+        } while (false);
       }
 
       if (!graph.save(graphPath) && !opt.quiet)
-        hint("Warning: unable to write Vix build graph");
+        do {
+          vix::cli::diagnostics::Diagnostic finding;
+          finding.severity = vix::cli::diagnostics::Severity::warning;
+          finding.title = "Warning: unable to write Vix build graph";
+          vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+        } while (false);
 
       write_project_build_metadata(
           plan.userProjectDir,
@@ -3956,8 +3960,7 @@ namespace vix::commands::BuildCommand
                 });
         if (!resolvedPlanOpt)
         {
-          error("Unable to determine the project directory (missing CMakeLists.txt?)");
-          hint("Run from your project root, or pass: vix build --dir <path>");
+          error("Unable to determine the project directory (missing CMakeLists.txt?)", vix::cli::diagnostics::Category::runtime, std::cerr, {"Run from your project root, or pass: vix build --dir <path>"});
           return 1;
         }
 
@@ -4003,8 +4006,7 @@ namespace vix::commands::BuildCommand
             found = print_log(plan_.buildLog, "Build") || found;
           if (!found)
           {
-            error("No previous build log found.");
-            hint("Run `vix build` first.");
+            error("No previous build log found.", vix::cli::diagnostics::Category::runtime, std::cerr, {"Run `vix build` first."});
             return 1;
           }
           return 0;
@@ -4056,8 +4058,18 @@ namespace vix::commands::BuildCommand
         {
           if (!opt_.quiet)
           {
-            hint("System linker 'ld' not found. Build may fail at link step.");
-            hint("Fix (recommended): sudo apt install -y binutils build-essential");
+            do {
+              vix::cli::diagnostics::Diagnostic finding;
+              finding.severity = vix::cli::diagnostics::Severity::warning;
+              finding.title = "System linker 'ld' not found. Build may fail at link step.";
+              vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr);
+            } while (false);
+            do {
+              vix::cli::diagnostics::Diagnostic finding;
+              finding.severity = vix::cli::diagnostics::Severity::note;
+              finding.title = "Fix (recommended): sudo apt install -y binutils build-essential";
+              vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+            } while (false);
           }
         }
 
@@ -4067,8 +4079,18 @@ namespace vix::commands::BuildCommand
         {
           if (!opt_.quiet)
           {
-            hint("Requested lld but 'ld.lld' is missing -> falling back to default linker.");
-            hint("Install optional speedup: sudo apt install -y lld");
+            do {
+              vix::cli::diagnostics::Diagnostic finding;
+              finding.severity = vix::cli::diagnostics::Severity::warning;
+              finding.title = "Requested lld but 'ld.lld' is missing -> falling back to default linker.";
+              vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr);
+            } while (false);
+            do {
+              vix::cli::diagnostics::Diagnostic finding;
+              finding.severity = vix::cli::diagnostics::Severity::warning;
+              finding.title = "Install optional speedup: sudo apt install -y lld";
+              vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr);
+            } while (false);
           }
 
           plan_.fastLinkerFlag.reset();
@@ -4080,8 +4102,18 @@ namespace vix::commands::BuildCommand
         {
           if (!opt_.quiet)
           {
-            hint("Requested mold but 'mold' is missing -> falling back to default linker.");
-            hint("Install optional speedup: sudo apt install -y mold");
+            do {
+              vix::cli::diagnostics::Diagnostic finding;
+              finding.severity = vix::cli::diagnostics::Severity::warning;
+              finding.title = "Requested mold but 'mold' is missing -> falling back to default linker.";
+              vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr);
+            } while (false);
+            do {
+              vix::cli::diagnostics::Diagnostic finding;
+              finding.severity = vix::cli::diagnostics::Severity::warning;
+              finding.title = "Install optional speedup: sudo apt install -y mold";
+              vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr);
+            } while (false);
           }
 
           plan_.fastLinkerFlag.reset();
@@ -4105,10 +4137,7 @@ namespace vix::commands::BuildCommand
           if (!util::executable_on_path(gcc) ||
               !util::executable_on_path(gxx))
           {
-            error("Cross toolchain not found on PATH for target: " + opt_.targetTriple);
-            hint("Install the cross compiler and ensure binaries exist:");
-            hint("  " + gcc);
-            hint("  " + gxx);
+            error("Cross toolchain not found on PATH for target: " + opt_.targetTriple, vix::cli::diagnostics::Category::runtime, std::cerr, {"Install the cross compiler and ensure binaries exist:", "  " + gcc, "  " + gxx});
             return 1;
           }
         }
@@ -4120,7 +4149,12 @@ namespace vix::commands::BuildCommand
             error("Unable to create build directory: " + plan_.buildDir.string());
 
             if (!err.empty())
-              hint(err);
+              do {
+                vix::cli::diagnostics::Diagnostic finding;
+                finding.severity = vix::cli::diagnostics::Severity::note;
+                finding.title = err;
+                vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+              } while (false);
 
             return 1;
           }
@@ -4295,8 +4329,7 @@ namespace vix::commands::BuildCommand
 
           if (!write_if_different(plan_.toolchainFile, tc))
           {
-            error("Failed to write toolchain file: " + plan_.toolchainFile.string());
-            hint("Check filesystem permissions.");
+            error("Failed to write toolchain file: " + plan_.toolchainFile.string(), vix::cli::diagnostics::Category::runtime, std::cerr, {"Check filesystem permissions."});
             return 1;
           }
         }
@@ -4398,7 +4431,7 @@ namespace vix::commands::BuildCommand
                       : build::BuildOutputObserver{},
                   opt_.heartbeat);
 
-          if (r.exitCode != 0)
+          if (r.exitCode != 0 || !r.captureComplete)
           {
             out.discard();
 
@@ -4429,7 +4462,12 @@ namespace vix::commands::BuildCommand
             if (!opt_.quiet)
             {
               if (!handled)
-                hint("run `vix build --log configure` for the captured configure output");
+                do {
+                  vix::cli::diagnostics::Diagnostic finding;
+                  finding.severity = vix::cli::diagnostics::Severity::note;
+                  finding.title = "Captured configure log: " + plan_.configureLog.string();
+                  vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+                } while (false);
 
               print_failure_command_if_requested(opt_, r);
             }
@@ -4444,7 +4482,12 @@ namespace vix::commands::BuildCommand
                     plan_.signature))
             {
               if (!opt_.quiet)
-                hint("Warning: unable to write config signature file");
+                do {
+                  vix::cli::diagnostics::Diagnostic finding;
+                  finding.severity = vix::cli::diagnostics::Severity::warning;
+                  finding.title = "Warning: unable to write config signature file";
+                  vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+                } while (false);
             }
           }
 
@@ -4518,7 +4561,12 @@ namespace vix::commands::BuildCommand
                 projectInputs);
             if (!artifact_cache::ArtifactCache::write_build_state(plan_.buildDir, state) &&
                 !opt_.quiet)
-              hint("Warning: unable to write Vix build state");
+              do {
+                vix::cli::diagnostics::Diagnostic finding;
+                finding.severity = vix::cli::diagnostics::Severity::warning;
+                finding.title = "Warning: unable to write Vix build state";
+                vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+              } while (false);
           }
           if (liveBuild)
           {
@@ -4683,11 +4731,21 @@ namespace vix::commands::BuildCommand
               if (!artifact_cache::ArtifactCache::write_build_state(plan_.buildDir, state) &&
                   !opt_.quiet)
               {
-                hint("Warning: unable to write Vix build state");
+                do {
+                  vix::cli::diagnostics::Diagnostic finding;
+                  finding.severity = vix::cli::diagnostics::Severity::warning;
+                  finding.title = "Warning: unable to write Vix build state";
+                  vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+                } while (false);
               }
 
               if (!graph.save(graphPath) && !opt_.quiet)
-                hint("Warning: unable to write Vix build graph");
+                do {
+                  vix::cli::diagnostics::Diagnostic finding;
+                  finding.severity = vix::cli::diagnostics::Severity::warning;
+                  finding.title = "Warning: unable to write Vix build graph";
+                  vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+                } while (false);
 
               if (liveBuild)
                 liveBuild->finish(0);
@@ -4830,7 +4888,7 @@ namespace vix::commands::BuildCommand
                   std::chrono::steady_clock::now() - t0)
                   .count();
 
-          if (r.exitCode != 0)
+          if (r.exitCode != 0 || !r.captureComplete)
           {
             out.discard();
 
@@ -4857,7 +4915,12 @@ namespace vix::commands::BuildCommand
             if (!opt_.quiet)
             {
               if (!handled)
-                hint("run `vix build --log build` for the captured build output");
+                do {
+                  vix::cli::diagnostics::Diagnostic finding;
+                  finding.severity = vix::cli::diagnostics::Severity::note;
+                  finding.title = "Captured build log: " + plan_.buildLog.string();
+                  vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+                } while (false);
 
               print_failure_command_if_requested(opt_, r);
             }
@@ -4914,7 +4977,12 @@ namespace vix::commands::BuildCommand
             if (!artifact_cache::ArtifactCache::write_build_state(plan_.buildDir, state) &&
                 !opt_.quiet)
             {
-              hint("Warning: unable to write Vix build state");
+              do {
+                vix::cli::diagnostics::Diagnostic finding;
+                finding.severity = vix::cli::diagnostics::Severity::warning;
+                finding.title = "Warning: unable to write Vix build state";
+                vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+              } while (false);
             }
           }
 
@@ -4974,9 +5042,7 @@ namespace vix::commands::BuildCommand
 
           if (!exeOpt)
           {
-            error("Unable to resolve the main executable to export.");
-            hint("Select a project target positionally if your project produces multiple executables.");
-            hint("Run: vix build <target> --verbose");
+            error("Unable to resolve the main executable to export.", vix::cli::diagnostics::Category::runtime, std::cerr, {"Select a project target positionally if your project produces multiple executables.", "Run: vix build <target> --verbose"});
             return 1;
           }
 
@@ -5168,15 +5234,13 @@ namespace vix::commands::BuildCommand
 
     if (opt.exportBin && !opt.outPath.empty())
     {
-      error("Options --bin and --out cannot be used together.");
-      hint("Use either --bin or --out <path>.");
+      error("Options --bin and --out cannot be used together.", vix::cli::diagnostics::Category::runtime, std::cerr, {"Use either --bin or --out <path>."});
       return 2;
     }
 
     if (opt.watch && opt.warnings)
     {
-      error("Options --watch and --warnings cannot be used together.");
-      hint("--watch rebuilds continuously; --warnings reads the last completed build log.");
+      error("Options --watch and --warnings cannot be used together.", vix::cli::diagnostics::Category::runtime, std::cerr, {"--watch rebuilds continuously; --warnings reads the last completed build log."});
       return 2;
     }
 
@@ -5223,8 +5287,7 @@ namespace vix::commands::BuildCommand
         projectLocation.location->system == vix::cli::project::ProjectSystem::cmake &&
         opt.sanitizerMode != process::SanitizerMode::None)
     {
-      error("Vix diagnostic modes are not available for arbitrary external CMake projects.");
-      hint("Configure sanitizer instrumentation through the project's CMake options.");
+      error("Vix diagnostic modes are not available for arbitrary external CMake projects.", vix::cli::diagnostics::Category::runtime, std::cerr, {"Configure sanitizer instrumentation through the project's CMake options."});
       return 2;
     }
     if (nativeProject && opt.watch)
@@ -5294,8 +5357,7 @@ namespace vix::commands::BuildCommand
 
     if (!build::resolve_builtin_preset(opt.preset))
     {
-      error("Unknown preset: " + opt.preset);
-      hint("Available presets: dev, dev-ninja, release");
+      error("Unknown preset: " + opt.preset, vix::cli::diagnostics::Category::runtime, std::cerr, {"Available presets: dev, dev-ninja, release"});
       return 2;
     }
 
@@ -5482,8 +5544,7 @@ namespace vix::commands::BuildCommand
       const auto started = watcher.start();
       if (!started.ok)
       {
-        error("Unable to start build watcher.");
-        hint(started.error);
+        error("Unable to start build watcher.", vix::cli::diagnostics::Category::runtime, std::cerr, {started.error});
         return 1;
       }
 
@@ -5668,8 +5729,7 @@ namespace vix::commands::BuildCommand
     const auto watchStart = watcher.start();
     if (!watchStart.ok)
     {
-      error("Unable to start build watcher.");
-      hint(watchStart.error);
+      error("Unable to start build watcher.", vix::cli::diagnostics::Category::runtime, std::cerr, {watchStart.error});
       return 1;
     }
 
@@ -5905,7 +5965,12 @@ namespace vix::commands::BuildCommand
               build::BuildGraph::default_graph_path(plan_.buildDir)) &&
           !sessionOpt.quiet)
       {
-        hint("Warning: unable to write Vix build graph");
+        do {
+          vix::cli::diagnostics::Diagnostic finding;
+          finding.severity = vix::cli::diagnostics::Severity::warning;
+          finding.title = "Warning: unable to write Vix build graph";
+          vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr);
+        } while (false);
       }
 
       if (sessionOpt.exportBin || !sessionOpt.outPath.empty())

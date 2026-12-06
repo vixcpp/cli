@@ -570,7 +570,7 @@ namespace vix::commands::RunCommand::detail
   void handle_runtime_exit_code(
       int code,
       const std::string &context,
-      bool alreadyHandled);
+      bool alreadyHandled, bool applicationExit = false);
 
   /**
    * @brief Applies sanitizer-related runtime environment variables.

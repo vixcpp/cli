@@ -156,8 +156,7 @@ namespace
     }
     if (!is_executable_file(*artifact.artifact))
     {
-      error("Configured executable artifact is missing or not executable.");
-      hint(artifact.artifact->string());
+      error("Configured executable artifact is missing or not executable.", vix::cli::diagnostics::Category::runtime, std::cerr, {artifact.artifact->string()});
       return 1;
     }
     return run_executable_direct(
@@ -1009,8 +1008,7 @@ namespace vix::commands::RunCommand
           (opt.diagnosticRequest.kind == vix::cli::commands::DiagnosticRequestKind::Explicit ||
            opt.projectDiagnosticRequest.kind == vix::cli::commands::DiagnosticRequestKind::Explicit))
       {
-        error("Vix diagnostic modes are not available for arbitrary external CMake projects.");
-        hint("Configure sanitizer instrumentation through the project's CMake options.");
+        error("Vix diagnostic modes are not available for arbitrary external CMake projects.", vix::cli::diagnostics::Category::runtime, std::cerr, {"Configure sanitizer instrumentation through the project's CMake options."});
         return 2;
       }
       const std::string requestedName =
@@ -1047,7 +1045,7 @@ namespace vix::commands::RunCommand
                 false, {}, {}, &launch);
             emit_captured_program_output(observed);
             if (!observed.failureHandled && observed.exitCode != 0)
-              handle_runtime_exit_code(observed.exitCode, "native program", false);
+              handle_runtime_exit_code(observed.exitCode, "native program", false, true);
             vix::cli::project::native::NativeDevelopmentResult result;
             result.exitCode = observed.exitCode;
             result.code = vix::cli::project::native::NativeDevelopmentErrorCode::none;
@@ -1099,7 +1097,12 @@ namespace vix::commands::RunCommand
 #ifndef _WIN32
         return run_project_watch(opt, normalizedProject.location->root);
 #else
-        hint("Project watch mode is not yet implemented on Windows; running once without auto-reload.");
+        do {
+          vix::cli::diagnostics::Diagnostic finding;
+          finding.severity = vix::cli::diagnostics::Severity::warning;
+          finding.title = "Project watch mode is not yet implemented on Windows; running once without auto-reload.";
+          vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::runtime, std::cerr);
+        } while (false);
 #endif
       }
 
@@ -1121,8 +1124,7 @@ namespace vix::commands::RunCommand
       return 2;
     }
 
-    error("No Vix or CMake project was found for this run target.");
-    hint("Run from a project directory or pass --dir <path>.");
+    error("No Vix or CMake project was found for this run target.", vix::cli::diagnostics::Category::runtime, std::cerr, {"Run from a project directory or pass --dir <path>."});
     return 1;
     }
   }

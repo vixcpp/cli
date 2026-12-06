@@ -369,6 +369,11 @@ int main()
             "#1 in main " + source.string() + ":999999999999999999999999:7\n", source);
     if (overflowLocation.valid())
       throw std::runtime_error("overflowed source line accepted");
+    const auto malformedSuffix =
+        vix::cli::errors::runtime::find_best_runtime_location(
+            "#1 in main " + source.string() + ":999999999999999999999999:7\n", {});
+    if (malformedSuffix.valid())
+      throw std::runtime_error("overflowed project source line accepted");
 
     const std::string uniquePtr = diagnose_compiler(
         "use of deleted function 'std::unique_ptr<int>::unique_ptr(const std::unique_ptr<int>&)'",

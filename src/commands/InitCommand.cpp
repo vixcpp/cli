@@ -19,7 +19,7 @@ namespace vix::commands
     {
       if (args.size() == 1 && (args.front() == "--help" || args.front() == "-h"))
         return help();
-      vix::cli::util::err_line(std::cerr, "vix init takes no arguments; it adopts the current directory without rearranging files.");
+      vix::cli::style::error("vix init takes no arguments; it adopts the current directory without rearranging files.", vix::cli::diagnostics::Category::arguments);
       return 2;
     }
 
@@ -27,7 +27,12 @@ namespace vix::commands
     const fs::path root = fs::current_path(ec);
     if (ec)
     {
-      vix::cli::util::err_line(std::cerr, "cannot determine the current directory: " + ec.message());
+      vix::cli::diagnostics::Diagnostic finding;
+      finding.title = "Cannot determine the current directory";
+      finding.origin = "filesystem";
+      finding.domainCode = std::string(ec.category().name()) + ":" + std::to_string(ec.value());
+      finding.notes.push_back(ec.message());
+      vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::runtime, std::cerr);
       return 1;
     }
 
@@ -55,7 +60,11 @@ namespace vix::commands
         root / "vix.toml", project);
     if (!written.valid())
     {
-      vix::cli::util::err_line(std::cerr, "cannot initialize native project: " + written.diagnostic);
+      vix::cli::diagnostics::Diagnostic finding;
+      finding.title = "Cannot initialize native project";
+      finding.origin = "native manifest writer";
+      finding.notes = {written.diagnostic, "subject: " + (root / "vix.toml").string()};
+      vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::manifest, std::cerr);
       return 1;
     }
 

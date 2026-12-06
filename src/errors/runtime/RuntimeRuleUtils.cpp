@@ -240,8 +240,12 @@ namespace vix::cli::errors::runtime
     bool has_source_extension(
         const std::filesystem::path &path)
     {
-      std::string extension =
-          path.extension().string();
+      // Inspect the textual suffix, not Windows filesystem ADS semantics:
+      // source.cpp:overflow:7 must not become a source file at line 7.
+      const std::string spelling = path.generic_string();
+      const auto dot = spelling.find_last_of('.');
+      std::string extension = dot == std::string::npos
+          ? std::string{} : spelling.substr(dot);
 
       std::transform(
           extension.begin(),

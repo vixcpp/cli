@@ -18,6 +18,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <sstream>
+#include <fstream>
 
 #include <vix/cli/Style.hpp>
 #include <vix/cli/util/Fs.hpp>
@@ -293,16 +294,20 @@ namespace vix::cli::build
     command.environment = extraEnv;
     command.mergeStdErr = true;
 
-    const vix::engine::process::Result processResult =
-        vix::engine::process::execute(command);
+    vix::engine::process::ObservationOptions options;
+    options.retainedBytes = 1024 * 1024;
+    const auto processResult = vix::engine::process::observe(command, options);
 
-    outText = processResult.output;
+    outText = processResult.stdoutEvidence;
     if (!processResult.errorMessage.empty())
       outText += processResult.errorMessage + "\n";
 
     process::ExecResult r;
     r.exitCode = processResult.exitCode;
-    r.displayCommand = processResult.displayCommand;
+    r.displayCommand = util::join_display_cmd(argv);
+    r.captureComplete = processResult.captureComplete && processResult.evidenceComplete;
+    if (!r.captureComplete)
+      style::error("Backend diagnostic capture is incomplete", diagnostics::Category::build);
     r.producedOutput = !outText.empty();
 
     const auto newline = outText.find('\n');
@@ -410,6 +415,7 @@ namespace vix::cli::build
 
     std::string consoleBuf;
     consoleBuf.reserve(8192);
+    bool fragmentedConsoleLine = false;
 
     std::string currentProgressLine;
     bool progressVisible = false;
@@ -783,7 +789,13 @@ namespace vix::cli::build
 
             std::string line = consoleBuf.substr(start, nl - start);
 
-            if (progressOnly && is_progress_line(line))
+            if (fragmentedConsoleLine)
+            {
+              line.push_back('\n');
+              write_all_fd(STDOUT_FILENO, line.data(), line.size());
+              fragmentedConsoleLine = false;
+            }
+            else if (progressOnly && is_progress_line(line))
             {
               if (!should_skip_progress_line(line))
               {
@@ -807,6 +819,16 @@ namespace vix::cli::build
 
           if (start > 0)
             consoleBuf.erase(0, start);
+          // Do not retain an unbounded newline-free backend line. Once a
+          // line exceeds this window, forward it literally; fragments are
+          // not independently interpreted as progress messages.
+          if (consoleBuf.size() >= 64 * 1024)
+          {
+            finish_heartbeat_line();
+            write_all_fd(STDOUT_FILENO, consoleBuf.data(), consoleBuf.size());
+            consoleBuf.clear();
+            fragmentedConsoleLine = true;
+          }
         }
 
         continue;
@@ -880,7 +902,11 @@ namespace vix::cli::build
 
     if (!quiet && !consoleBuf.empty())
     {
-      if (progressOnly && is_progress_line(consoleBuf))
+      if (fragmentedConsoleLine)
+      {
+        write_all_fd(STDOUT_FILENO, consoleBuf.data(), consoleBuf.size());
+      }
+      else if (progressOnly && is_progress_line(consoleBuf))
       {
         if (!should_skip_progress_line(consoleBuf))
         {
@@ -940,16 +966,20 @@ namespace vix::cli::build
     command.environment = extraEnv;
     command.mergeStdErr = true;
 
-    const vix::engine::process::Result processResult =
-        vix::engine::process::execute(command);
+    vix::engine::process::ObservationOptions options;
+    options.retainedBytes = 1024 * 1024;
+    const auto processResult = vix::engine::process::observe(command, options);
 
-    outText = processResult.output;
+    outText = processResult.stdoutEvidence;
     if (!processResult.errorMessage.empty())
       outText += processResult.errorMessage + "\n";
 
     process::ExecResult r;
     r.exitCode = processResult.exitCode;
-    r.displayCommand = processResult.displayCommand;
+    r.displayCommand = util::join_display_cmd(argv);
+    r.captureComplete = processResult.captureComplete && processResult.evidenceComplete;
+    if (!r.captureComplete)
+      style::error("Backend diagnostic capture is incomplete", diagnostics::Category::build);
     r.producedOutput = !outText.empty();
 
     const auto newline = outText.find('\n');
@@ -976,64 +1006,61 @@ namespace vix::cli::build
     (void)progressOnly;
     (void)heartbeat;
 
-    for (const auto &kv : extraEnv)
+    // Reuse Engine pipe ownership. Do not mutate the parent environment or
+    // read/replay an arbitrarily large log after process completion.
+    std::ofstream log(logPath, std::ios::binary | std::ios::trunc);
+    if (!log)
     {
-      std::string e = kv.first + "=" + kv.second;
-      (void)_putenv(e.c_str());
+      style::error("Unable to open backend log: " + logPath.string(), diagnostics::Category::build);
+      r.exitCode = 1;
+      return r;
     }
-
-    std::ostringstream oss;
-    for (std::size_t i = 0; i < argv.size(); ++i)
+    struct Forwarder
     {
-      if (i)
-        oss << " ";
-      oss << "\"" << argv[i] << "\"";
-    }
-
-    const std::string full =
-        oss.str() +
-        " > \"" +
-        logPath.string() +
-        "\" 2>&1";
-
-    const int raw =
-        std::system(
-            full.c_str());
-
-    r.exitCode =
-        process::normalize_exit_code(
-            raw);
-
-    const std::string captured =
-        util::read_text_file_or_empty(
-            logPath);
-
-    r.producedOutput =
-        !captured.empty();
-
-    const auto newline =
-        captured.find('\n');
-
-    r.capturedFirstLine =
-        util::trim(
-            newline == std::string::npos
-                ? captured
-                : captured.substr(
-                      0,
-                      newline));
-
-    if (outputObserver &&
-        !captured.empty())
+      std::ofstream &log;
+      BuildOutputObserver &observer;
+      bool quiet;
+      bool failed{false};
+      static bool write(void *opaque, vix::engine::process::OutputStream,
+                        std::string_view bytes) noexcept
+      {
+        auto &self = *static_cast<Forwarder *>(opaque);
+        try
+        {
+          self.log.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+          if (!self.log) self.failed = true;
+          if (self.observer) self.observer(bytes);
+          if (!self.quiet) std::cerr.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+          if (!self.quiet && !std::cerr) self.failed = true;
+        }
+        catch (...) { self.failed = true; }
+        // Continue draining even after a failed log/sink, preserving process
+        // status and preventing a child pipe deadlock.
+        return !self.failed;
+      }
+    } forwarder{log, outputObserver, quiet};
+    vix::engine::process::Command command;
+    command.argv = argv;
+    command.environment = extraEnv;
+    command.mergeStdErr = true; // build observer's existing merged contract
+    vix::engine::process::ObservationOptions options;
+    options.retainedBytes = 4096; // only the first-line summary is needed here
+    options.sink = {&forwarder, Forwarder::write};
+    const auto observed = vix::engine::process::observe(command, options);
+    log.flush();
+    r.exitCode = observed.exitCode;
+    r.producedOutput = observed.stdoutBytes != 0 || observed.stderrBytes != 0;
+    const auto newline = observed.stdoutEvidence.find('\n');
+    r.capturedFirstLine = util::trim(observed.stdoutEvidence.substr(0, newline));
+    r.captureComplete = observed.captureComplete && !forwarder.failed && bool(log);
+    if (!observed.started || !r.captureComplete)
     {
-      outputObserver(
-          captured);
-    }
-
-    if (!quiet &&
-        !captured.empty())
-    {
-      std::cerr
-          << captured;
+      diagnostics::Diagnostic finding;
+      finding.title = !observed.started ? "Unable to start backend process" : "Backend output capture is incomplete";
+      finding.origin = "Engine process observation";
+      if (!observed.errorMessage.empty()) finding.notes.push_back(observed.errorMessage);
+      finding.notes.push_back("Backend log: " + logPath.string());
+      diagnostics::present_diagnostic(finding, diagnostics::Category::build, std::cerr);
     }
 
     return r;
@@ -1054,7 +1081,7 @@ namespace vix::cli::build
         ninja_env(opt, plan),
         out);
 
-    if (r.exitCode != 0)
+    if (r.exitCode != 0 || !r.captureComplete)
       return false;
 
     out = util::trim(out);

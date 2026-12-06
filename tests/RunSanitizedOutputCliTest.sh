@@ -288,7 +288,8 @@ TOML
         [[ "$status" == 7 ]]
         grep -Fq 'fake.cpp:3:59' "$ROOT/native-$fixture.stdout"
         grep -Fq 'ERROR: AddressSanitizer' "$ROOT/native-$fixture.stderr"
-        ! grep -Eq 'error\[R000[123]\]' "$ROOT/native-$fixture.stderr"
+        ! grep -Eq 'error\[R[0-9]+\]' "$ROOT/native-$fixture.stderr"
+        grep -Fq 'program exited with status 7' "$ROOT/native-$fixture.stderr"
       fi
       ;;
   esac

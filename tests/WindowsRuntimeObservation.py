@@ -2,6 +2,7 @@
 No sanitizer equivalence is asserted: instrumentation is explicitly off here.
 """
 import os
+import signal
 import pathlib
 import subprocess
 import sys
@@ -112,3 +113,26 @@ target_include_directories(fixture_deps INTERFACE "${CMAKE_CURRENT_LIST_DIR}/dep
         assert bulk.stderr.startswith(b"E\0\n" * 100000), (label, len(bulk.stderr))
         assert b"error[R0001]" not in bulk.stderr
         print(label, "interactive stdin, literal argv, environment, binary streams, exit 7: passed")
+
+        interrupted = subprocess.Popen([*command, "--", literal], cwd=cwd, env=env,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        ready = []
+        reader = threading.Thread(target=lambda: ready.append(interrupted.stdout.readline()))
+        reader.start()
+        reader.join(30)
+        if reader.is_alive() or ready != [b"READY\n"]:
+            interrupted.kill(); reader.join(); out, err = interrupted.communicate()
+            raise AssertionError((label, "console readiness", ready, out, err))
+        try:
+            interrupted.send_signal(signal.CTRL_BREAK_EVENT)
+            # Keep stdin open: closing it would let the child exit independently
+            # and would not test console interruption.
+            interrupted.wait(timeout=30)
+            out, err = interrupted.communicate()
+        except BaseException:
+            interrupted.kill(); interrupted.communicate(); raise
+        assert interrupted.returncode == 0, (label, "console status", interrupted.returncode, out, err)
+        assert b"interrupted by user" in out, (label, "console completion", out, err)
+        assert b"error[R" not in err, (label, "console misclassified", err)
+        print(label, "READY-gated CTRL_BREAK, open stdin, public interruption status: passed")

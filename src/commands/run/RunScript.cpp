@@ -47,6 +47,7 @@
 
 #ifndef _WIN32
 #include <fcntl.h>
+#include <vix/cli/commands/run/detail/ChildSetup.hpp>
 #include <signal.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -63,6 +64,33 @@ namespace vix::commands::RunCommand::detail
   namespace
   {
 #ifndef _WIN32
+    bool present_setup_failure(ChildSetupPipe &pipe)
+    {
+      SetupFailure failure;
+      const int status = pipe.receive(failure);
+      if (status == 0) return false;
+      vix::cli::diagnostics::Diagnostic finding;
+      finding.origin = "POSIX child setup";
+      finding.domainCode = "child.pre_exec";
+      finding.title = status < 0 ? "Child setup evidence capture failed" : "Unable to start child process";
+      if (status > 0)
+      {
+        const char *stage = "unknown setup stage";
+        switch (failure.stage)
+        {
+          case SetupStage::gate: stage = "restart gate"; break;
+          case SetupStage::stdout_redirect: stage = "stdout redirection"; break;
+          case SetupStage::stderr_redirect: stage = "stderr redirection"; break;
+          case SetupStage::directory: stage = "working directory"; break;
+          case SetupStage::environment: stage = "child environment"; break;
+          case SetupStage::execute: stage = "exec"; break;
+        }
+        finding.notes = {stage, "errno=" + std::to_string(failure.error) + ": " + std::strerror(failure.error)};
+      }
+      vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::runtime, std::cerr);
+      return true;
+    }
+
     volatile sig_atomic_t g_single_cpp_watch_interrupted = 0;
 
     void on_single_cpp_watch_signal(int)
@@ -544,8 +572,7 @@ namespace vix::commands::RunCommand::detail
       if (run_project_dependency_install(projectDir))
         return true;
 
-      error("Dependencies not installed");
-      hint("run: vix install");
+      error("Dependencies not installed", vix::cli::diagnostics::Category::runtime, std::cerr, {"run: vix install"});
       return false;
     }
 
@@ -1060,8 +1087,7 @@ namespace vix::commands::RunCommand::detail
 
       if (is_sigint_exit_code(code) || log_looks_like_interrupt(logContent))
       {
-        error("Configure interrupted by user (SIGINT).");
-        hint("Nothing is wrong: you stopped the configure step.");
+        error("Configure interrupted by user (SIGINT).", vix::cli::diagnostics::Category::runtime, std::cerr, {"Nothing is wrong: you stopped the configure step."});
         return code;
       }
 
@@ -1077,8 +1103,7 @@ namespace vix::commands::RunCommand::detail
 
       if (!handled)
       {
-        error("Script configure failed.");
-        hint("CMake output was captured in:");
+        error("Script configure failed.", vix::cli::diagnostics::Category::runtime, std::cerr, {"CMake output was captured in:"});
         step(state.configureLogPath.string());
       }
 
@@ -1152,8 +1177,7 @@ namespace vix::commands::RunCommand::detail
 
       if (is_sigint_exit_code(code) || log_looks_like_interrupt(logContent))
       {
-        error("Build interrupted by user (SIGINT).");
-        hint("Nothing is wrong: you stopped the build.");
+        error("Build interrupted by user (SIGINT).", vix::cli::diagnostics::Category::runtime, std::cerr, {"Nothing is wrong: you stopped the build."});
         return code;
       }
 
@@ -1334,7 +1358,7 @@ namespace vix::commands::RunCommand::detail
         }
 
         const bool already = handled || rr.printed_live;
-        handle_runtime_exit_code(runCode, "Script execution failed", already);
+        handle_runtime_exit_code(runCode, "Script execution failed", already, true);
 
         if (already && runCode > 0 && runCode != 130)
           return -runCode;
@@ -1391,7 +1415,7 @@ namespace vix::commands::RunCommand::detail
             std::cerr << log << "\n";
         }
 
-        handle_runtime_exit_code(runCode, "Script execution failed", handled);
+        handle_runtime_exit_code(runCode, "Script execution failed", handled, true);
         return runCode;
       }
 
@@ -1957,8 +1981,7 @@ namespace vix::commands::RunCommand::detail
       if (code != 0)
       {
         const std::string label = kind_label(dynamicServerLike);
-        error("Last " + label + " run failed (exit code " + std::to_string(code) + ").");
-        hint("Fix the errors, save the file, and Vix will rebuild automatically.");
+        info("Last " + label + " run exited with status " + std::to_string(code) + "; waiting for changes.");
       }
 
       for (;;)
@@ -2074,6 +2097,19 @@ namespace vix::commands::RunCommand::detail
         return 1;
       }
 
+      ChildSetupPipe setup;
+      if (!setup.valid())
+      {
+        ::close(gate[0]); ::close(gate[1]);
+        ::close(outputPipe[0]); ::close(outputPipe[1]);
+        error("Unable to create child setup pipe"); return 1;
+      }
+      const std::string runCwd = opt.cwd.empty() ? std::string{} : normalize_cwd_if_needed(opt.cwd);
+      std::vector<std::string> argvStr{exePath.string()};
+      for (const auto &a : opt.runArgs) if (!a.empty()) argvStr.push_back(a);
+      std::vector<char *> argv;
+      for (auto &a : argvStr) argv.push_back(a.data());
+      argv.push_back(nullptr);
       pid_t pid = fork();
       if (pid < 0)
       {
@@ -2089,56 +2125,29 @@ namespace vix::commands::RunCommand::detail
 
       if (pid == 0)
       {
+        setup.child();
         ::close(outputPipe[0]);
-
-        ::dup2(outputPipe[1], STDOUT_FILENO);
-        ::dup2(outputPipe[1], STDERR_FILENO);
+        if (::dup2(outputPipe[1], STDOUT_FILENO) < 0) setup.fail(SetupStage::stdout_redirect, errno);
+        if (::dup2(outputPipe[1], STDERR_FILENO) < 0) setup.fail(SetupStage::stderr_redirect, errno);
 
         ::close(outputPipe[1]);
         ::close(gate[1]);
 
         char b = 0;
-        const ssize_t n = ::read(gate[0], &b, 1);
-        if (n < 0)
-        {
-          std::cerr << "[vix][dev] gate read failed: " << std::strerror(errno) << "\n";
-          ::close(gate[0]);
-          _exit(127);
-        }
+        ssize_t n;
+        do { n = ::read(gate[0], &b, 1); } while (n < 0 && errno == EINTR);
+        if (n != 1) setup.fail(SetupStage::gate, n < 0 ? errno : EPIPE);
         ::close(gate[0]);
-
-        ::setenv("VIX_STDOUT_MODE", "line", 1);
-        ::setenv("VIX_MODE", "dev", 1);
-
+        if (::setenv("VIX_STDOUT_MODE", "line", 1) != 0 || ::setenv("VIX_MODE", "dev", 1) != 0)
+          setup.fail(SetupStage::environment, errno);
         apply_sanitizer_env_if_needed(opt.diagnosticMode);
-
-        if (!opt.cwd.empty())
-        {
-          const std::string cwd = normalize_cwd_if_needed(opt.cwd);
-          if (::chdir(cwd.c_str()) != 0)
-            _exit(127);
-        }
-
-        std::vector<std::string> argvStr;
-        argvStr.push_back(exePath.string());
-        for (const auto &a : opt.runArgs)
-        {
-          if (!a.empty())
-            argvStr.push_back(a);
-        }
-
-        std::vector<char *> argv;
-        argv.reserve(argvStr.size() + 1);
-        for (auto &s : argvStr)
-          argv.push_back(const_cast<char *>(s.c_str()));
-        argv.push_back(nullptr);
-
+        if (!runCwd.empty() && ::chdir(runCwd.c_str()) != 0)
+          setup.fail(SetupStage::directory, errno);
         ::execv(argv[0], argv.data());
-        _exit(127);
+        setup.fail(SetupStage::execute, errno);
       }
 
-      ::close(gate[0]);
-
+      setup.parent();
       ::close(gate[0]);
       ::close(outputPipe[1]);
 
@@ -2161,6 +2170,7 @@ namespace vix::commands::RunCommand::detail
         error(std::string("restart gate write failed: ") + std::strerror(errno));
 
       ::close(gate[1]);
+      bool setupFailed = false;
 
       while (running)
       {
@@ -2195,6 +2205,7 @@ namespace vix::commands::RunCommand::detail
         pid_t r = waitpid(pid, &status, WNOHANG);
         if (r == pid)
         {
+          setupFailed = present_setup_failure(setup);
           const auto childEnd = Clock::now();
           const auto ms =
               std::chrono::duration_cast<std::chrono::milliseconds>(childEnd - childStart).count();
@@ -2231,7 +2242,7 @@ namespace vix::commands::RunCommand::detail
           drain_fd_live_local(outputPipe[0], runtimeLog);
           ::close(outputPipe[0]);
 
-          if (exitCode != 0)
+          if (exitCode != 0 && !setupFailed)
           {
             bool handled = false;
             const vix::cli::errors::RuntimeCrashEvidence evidence{
@@ -2257,7 +2268,7 @@ namespace vix::commands::RunCommand::detail
 
             if (!handled)
             {
-              error(label + " exited with code " +
+              info(label + " exited with code " +
                     std::to_string(exitCode) +
                     " (lifetime ~" + std::to_string(ms) + "ms).");
             }
@@ -2401,7 +2412,12 @@ namespace vix::commands::RunCommand::detail
     std::error_code tsEc;
     auto lastStamp = compute_timestamp(tsEc);
     if (tsEc)
-      hint("Unable to compute initial timestamp for dev watch: " + tsEc.message());
+      do {
+        vix::cli::diagnostics::Diagnostic finding;
+        finding.severity = vix::cli::diagnostics::Severity::warning;
+        finding.title = "Unable to compute initial timestamp for dev watch: " + tsEc.message();
+        vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::runtime, std::cerr);
+      } while (false);
 
     if (!opt.quiet)
     {
@@ -2439,8 +2455,7 @@ namespace vix::commands::RunCommand::detail
         const int code = run_cmd_live_filtered(cmd, "Configuring project");
         if (code != 0)
         {
-          error("CMake configure failed for watch mode (build-dev/, code " + std::to_string(code) + ").");
-          hint("Check your CMakeLists.txt or run the command manually:");
+          error("CMake configure failed for watch mode (build-dev/, code " + std::to_string(code) + ").", vix::cli::diagnostics::Category::runtime, std::cerr, {"Check your CMakeLists.txt or run the command manually:"});
           step("  cd " + buildDir.string());
           step("  cmake ..");
 
@@ -2503,7 +2518,12 @@ namespace vix::commands::RunCommand::detail
             error("Build failed in watch mode (build-dev/, code " + std::to_string(code) + ").");
           }
 
-          hint("Fix the errors, save your files, and Vix will rebuild automatically.");
+          do {
+            vix::cli::diagnostics::Diagnostic finding;
+            finding.severity = vix::cli::diagnostics::Severity::note;
+            finding.title = "Fix the errors, save your files, and Vix will rebuild automatically.";
+            vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::runtime, std::cerr);
+          } while (false);
 
           while (true)
           {
@@ -2533,15 +2553,11 @@ namespace vix::commands::RunCommand::detail
 
         if (candidates.empty())
         {
-          error("No runnable executable found.");
-          hint("Resolved build directory: " + buildDir.string());
-          hint("The project may only build libraries, tests, or non-runnable targets.");
+          error("No runnable executable found.", vix::cli::diagnostics::Category::runtime, std::cerr, {"Resolved build directory: " + buildDir.string(), "The project may only build libraries, tests, or non-runnable targets."});
           return 1;
         }
 
-        error("Multiple runnable executables found.");
-        hint("Resolved build directory: " + buildDir.string());
-        hint("Run one explicitly:");
+        error("Multiple runnable executables found.", vix::cli::diagnostics::Category::runtime, std::cerr, {"Resolved build directory: " + buildDir.string(), "Run one explicitly:"});
 
         for (const auto &p : candidates)
           step("  vix run " + runnable_executable_display_path(p));
@@ -2552,6 +2568,10 @@ namespace vix::commands::RunCommand::detail
       fs::path exePath = *exePathOpt;
       const auto childStart = Clock::now();
 
+      ChildSetupPipe setup;
+      if (!setup.valid()) { error("Unable to create child setup pipe"); return 1; }
+      const std::string runCwd = opt.cwd.empty() ? projectDir.string() : normalize_cwd_if_needed(opt.cwd);
+      const std::string exeStr = exePath.string();
       pid_t pid = ::fork();
       if (pid < 0)
       {
@@ -2561,36 +2581,15 @@ namespace vix::commands::RunCommand::detail
 
       if (pid == 0)
       {
-        const std::string runCwd = opt.cwd.empty()
-                                       ? projectDir.string()
-                                       : normalize_cwd_if_needed(opt.cwd);
-
-        if (::chdir(runCwd.c_str()) != 0)
-        {
-          std::cerr << "[vix][run] chdir failed: " << std::strerror(errno) << "\n";
-          _exit(127);
-        }
-
-        if (::setenv("VIX_STDOUT_MODE", "line", 1) != 0)
-        {
-          std::cerr << "[vix][run] setenv failed: " << std::strerror(errno) << "\n";
-          _exit(127);
-        }
-
-        if (::setenv("VIX_MODE", "dev", 1) != 0)
-        {
-          std::cerr << "[vix][run] setenv VIX_MODE failed: " << std::strerror(errno) << "\n";
-          _exit(127);
-        }
-
-        const std::string exeStr = exePath.string();
-        const char *argv0 = exeStr.c_str();
-
-        ::execl(argv0, argv0, static_cast<char *>(nullptr));
-
-        std::cerr << "[vix][run] execl failed: " << std::strerror(errno) << "\n";
-        _exit(127);
+        setup.child();
+        if (::chdir(runCwd.c_str()) != 0) setup.fail(SetupStage::directory, errno);
+        if (::setenv("VIX_STDOUT_MODE", "line", 1) != 0 || ::setenv("VIX_MODE", "dev", 1) != 0)
+          setup.fail(SetupStage::environment, errno);
+        ::execl(exeStr.c_str(), exeStr.c_str(), static_cast<char *>(nullptr));
+        setup.fail(SetupStage::execute, errno);
       }
+      setup.parent();
+      bool setupFailed = false;
 
       watch_spinner_pause_for_output();
       if (dev_verbose_ui(opt))
@@ -2620,6 +2619,7 @@ namespace vix::commands::RunCommand::detail
         pid_t r = ::waitpid(pid, &status, WNOHANG);
         if (r == pid)
         {
+          setupFailed = present_setup_failure(setup);
           running = false;
 
           const auto childEnd = Clock::now();
@@ -2634,13 +2634,13 @@ namespace vix::commands::RunCommand::detail
 
           if (!needRestart)
           {
-            if (exitCode != 0)
+            if (exitCode != 0 && !setupFailed)
             {
-              error("Dev server exited with code " +
+              info("Dev server exited with code " +
                     std::to_string(exitCode) +
                     " (lifetime ~" + std::to_string(ms) + "ms).");
             }
-            else
+            else if (exitCode == 0)
             {
               success("Dev server stopped cleanly (lifetime ~" +
                       std::to_string(ms) + "ms).");

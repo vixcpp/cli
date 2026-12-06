@@ -36,6 +36,7 @@
 
 #ifndef _WIN32
 #include <errno.h>
+#include <vix/cli/commands/run/detail/ChildSetup.hpp>
 #include <signal.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
@@ -168,7 +169,11 @@ namespace vix::commands::RunCommand::detail
     LiveRunResult result;
     result.directChildPid = directLaunch ? observed.processId : 0;
     result.rawStatus = observed.exitCode;
-    result.exitCode = observed.exitCode;
+    const bool consoleTermination = consoleInterrupted.load(std::memory_order_acquire) &&
+        (observed.interrupted || static_cast<DWORD>(observed.exitCode) == 0xC000013Au);
+    // Keep the native status in rawStatus. Normalize only an observed console
+    // termination, never an arbitrary nonzero application result.
+    result.exitCode = context.timedOut ? 124 : consoleTermination ? 130 : observed.exitCode;
     result.stdoutText = std::move(observed.stdoutEvidence);
     result.stderrText = std::move(observed.stderrEvidence);
     result.stdoutBytes = observed.stdoutBytes;
@@ -1159,7 +1164,7 @@ namespace vix::commands::RunCommand::detail
     void child_exec_shell(const std::string &cmd, int masterFd, int slaveFd,
                           int stderrWriteFd, bool useSan, bool inheritParentStdin,
                           const RuntimeLaunch *directLaunch, char *const *arguments,
-                          const std::string &reportPrefix)
+                          const std::string &reportPrefix, ChildSetupPipe &setup)
     {
       struct sigaction saChild{};
       saChild.sa_handler = SIG_DFL;
@@ -1242,15 +1247,14 @@ namespace vix::commands::RunCommand::detail
       {
         if (directLaunch->lineBufferedVixOutput &&
             ::setenv("VIX_STDOUT_MODE", "line", 1) != 0)
-        { ::perror("vix: runtime environment"); _exit(127); }
+        { setup.fail(SetupStage::environment, errno); }
         if (!directLaunch->cwd.empty() && ::chdir(directLaunch->cwd.c_str()) != 0)
-        { ::perror("vix: runtime working directory"); _exit(127); }
+        { setup.fail(SetupStage::directory, errno); }
         ::execv(arguments[0], arguments);
-        ::perror("vix: runtime exec");
-        _exit(127);
+        setup.fail(SetupStage::execute, errno);
       }
       ::execl("/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char *>(nullptr));
-      _exit(127);
+      setup.fail(SetupStage::execute, errno);
     }
 
     void process_printable_chunk(
@@ -1412,6 +1416,14 @@ namespace vix::commands::RunCommand::detail
       return result;
     }
 
+    ChildSetupPipe setup;
+    if (!setup.valid())
+    {
+      close_safe(stderrPipe[0]); close_safe(stderrPipe[1]);
+      error("Unable to create child setup evidence pipe");
+      result.exitCode = 1; result.failureHandled = true;
+      return result;
+    }
     pid_t pid = ::fork();
     if (pid < 0)
     {
@@ -1435,6 +1447,7 @@ namespace vix::commands::RunCommand::detail
 
     if (pid == 0)
     {
+      setup.child();
       close_safe(stderrPipe[0]);
       child_exec_shell(
           cmd,
@@ -1442,9 +1455,10 @@ namespace vix::commands::RunCommand::detail
           pty.slaveFd,
           stderrPipe[1],
           useSan,
-          inheritParentStdin, directLaunch, arguments.data(), reportPrefix);
+          inheritParentStdin, directLaunch, arguments.data(), reportPrefix, setup);
     }
 
+    setup.parent();
     if (directLaunch) result.directChildPid = static_cast<unsigned long long>(pid);
     close_safe(pty.slaveFd);
     close_safe(stderrPipe[1]);
@@ -1851,13 +1865,31 @@ namespace vix::commands::RunCommand::detail
     if (!haveStatus)
     {
       int status = 0;
-      if (::waitpid(pid, &status, 0) == pid)
+      pid_t waited;
+      do { waited = ::waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
+      if (waited == pid)
       {
         finalStatus = status;
         haveStatus = true;
       }
     }
 
+    // The child has retired; its CLOEXEC setup writer cannot keep this read
+    // open. Never block cancellation/timeout progression on pre-exec evidence.
+    SetupFailure setupFailure;
+    const int setupStatus = haveStatus ? setup.receive(setupFailure) : -1;
+    if (setupStatus != 0)
+    {
+      vix::cli::diagnostics::Diagnostic finding;
+      finding.origin = "POSIX child setup";
+      finding.domainCode = "child.pre_exec";
+      finding.title = setupStatus < 0 ? "Child setup evidence capture failed" : "Unable to start child process";
+      if (setupStatus > 0)
+        finding.notes = {"setup stage=" + std::to_string(static_cast<int>(setupFailure.stage)),
+            "errno=" + std::to_string(setupFailure.error) + ": " + std::strerror(setupFailure.error)};
+      vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::runtime, std::cerr);
+      result.failureHandled = true;
+    }
     result.rawStatus = haveStatus ? finalStatus : 0;
 
     if (didTimeout)

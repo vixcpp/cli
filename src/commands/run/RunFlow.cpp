@@ -125,7 +125,12 @@ namespace vix::commands::RunCommand::detail
           opt.clearMode != "always" &&
           opt.clearMode != "never")
       {
-        hint("Invalid value for --clear. Using 'auto'. Valid: auto|always|never.");
+        do {
+          vix::cli::diagnostics::Diagnostic finding;
+          finding.severity = vix::cli::diagnostics::Severity::warning;
+          finding.title = "Invalid value for --clear. Using 'auto'. Valid: auto|always|never.";
+          vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::arguments, std::cerr);
+        } while (false);
         opt.clearMode = "auto";
       }
     }
@@ -136,8 +141,7 @@ namespace vix::commands::RunCommand::detail
       if (opt.compilerFingerprint != "fast" &&
           opt.compilerFingerprint != "strict")
       {
-        error("Invalid value for --compiler-fingerprint: " + opt.compilerFingerprint, vix::cli::diagnostics::Category::arguments);
-        hint("Valid values: fast, strict");
+        error("Invalid value for --compiler-fingerprint: " + opt.compilerFingerprint, vix::cli::diagnostics::Category::arguments, std::cerr, {"Valid values: fast, strict"});
         opt.parseFailed = true;
         opt.parseExitCode = 2;
       }
@@ -150,7 +154,12 @@ namespace vix::commands::RunCommand::detail
 
       if (opt.forceServerLike && opt.forceScriptLike)
       {
-        hint("Both --force-server and --force-script were provided; preferring --force-server.");
+        do {
+          vix::cli::diagnostics::Diagnostic finding;
+          finding.severity = vix::cli::diagnostics::Severity::warning;
+          finding.title = "Both --force-server and --force-script were provided; preferring --force-server.";
+          vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::arguments, std::cerr);
+        } while (false);
         opt.forceScriptLike = false;
       }
 
@@ -165,8 +174,7 @@ namespace vix::commands::RunCommand::detail
 
     if (!opt.runPreset.empty())
     {
-      error("--run-preset is not supported by vix run.", vix::cli::diagnostics::Category::arguments);
-      hint("Build the desired preset with `vix build --preset <name>`, then run it with `vix run`.");
+      error("--run-preset is not supported by vix run.", vix::cli::diagnostics::Category::arguments, std::cerr, {"Build the desired preset with `vix build --preset <name>`, then run it with `vix run`."});
       opt.parseFailed = true;
       opt.parseExitCode = 2;
     }
@@ -447,7 +455,12 @@ namespace vix::commands::RunCommand::detail
         else if (v == "0" || v == "false" || v == "no" || v == "off")
           opt.docs = false;
         else
-          hint("Invalid value for --docs. Use 0|1|true|false.");
+          do {
+            vix::cli::diagnostics::Diagnostic finding;
+            finding.severity = vix::cli::diagnostics::Severity::warning;
+            finding.title = "Invalid value for --docs. Use 0|1|true|false.";
+            vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::arguments, std::cerr);
+          } while (false);
       }
       else if (a == "--clean")
       {
@@ -533,8 +546,7 @@ namespace vix::commands::RunCommand::detail
           opt.autoDeps = AutoDepsMode::Local;
         else
         {
-          error("Invalid value for --auto-deps: " + v, vix::cli::diagnostics::Category::arguments);
-          hint("Valid values: local, up");
+          error("Invalid value for --auto-deps: " + v, vix::cli::diagnostics::Category::arguments, std::cerr, {"Valid values: local, up"});
           opt.parseFailed = true;
           opt.parseExitCode = 2;
           return opt;
@@ -574,8 +586,7 @@ namespace vix::commands::RunCommand::detail
           continue;
         }
 
-        error("Unknown option: " + a, vix::cli::diagnostics::Category::arguments);
-        hint("Use: vix run --help");
+        error("Unknown option: " + a, vix::cli::diagnostics::Category::arguments, std::cerr, {"Use: vix run --help"});
         opt.parseFailed = true;
         opt.parseExitCode = 2;
         return opt;
@@ -589,7 +600,7 @@ namespace vix::commands::RunCommand::detail
   void handle_runtime_exit_code(
       int code,
       const std::string &context,
-      bool alreadyHandled)
+      bool alreadyHandled, bool applicationExit)
   {
     if (code == 0)
       return;
@@ -603,7 +614,10 @@ namespace vix::commands::RunCommand::detail
     if (alreadyHandled)
       return;
 
-    error(context + " (exit code " + std::to_string(code) + ").");
+    if (applicationExit)
+      std::cerr << "program exited with status " << code << '\n';
+    else
+      error(context + " (exit code " + std::to_string(code) + ").", vix::cli::diagnostics::Category::build);
   }
 
   std::string quote(const std::string &s)
@@ -996,7 +1010,12 @@ namespace vix::commands::RunCommand::detail
         level != "critical" &&
         level != "off")
     {
-      hint("Invalid value for --log-level. Using 'info'. Valid: trace|debug|info|warn|error|critical|off.");
+      do {
+        vix::cli::diagnostics::Diagnostic finding;
+        finding.severity = vix::cli::diagnostics::Severity::warning;
+        finding.title = "Invalid value for --log-level. Using 'info'. Valid: trace|debug|info|warn|error|critical|off.";
+        vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::arguments, std::cerr);
+      } while (false);
       level = "info";
     }
 
@@ -1019,7 +1038,12 @@ namespace vix::commands::RunCommand::detail
 
     if (fmt != "kv" && fmt != "json" && fmt != "json-pretty")
     {
-      hint("Invalid value for --log-format. Using 'kv'. Valid: kv|json|json-pretty.");
+      do {
+        vix::cli::diagnostics::Diagnostic finding;
+        finding.severity = vix::cli::diagnostics::Severity::warning;
+        finding.title = "Invalid value for --log-format. Using 'kv'. Valid: kv|json|json-pretty.";
+        vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::arguments, std::cerr);
+      } while (false);
       fmt = "kv";
     }
 
@@ -1048,7 +1072,12 @@ namespace vix::commands::RunCommand::detail
     std::string v = lower_copy(opt.logColor);
     if (v != "auto" && v != "always" && v != "never")
     {
-      hint("Invalid value for --log-color. Using 'auto'. Valid: auto|always|never.");
+      do {
+        vix::cli::diagnostics::Diagnostic finding;
+        finding.severity = vix::cli::diagnostics::Severity::warning;
+        finding.title = "Invalid value for --log-color. Using 'auto'. Valid: auto|always|never.";
+        vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::arguments, std::cerr);
+      } while (false);
       v = "auto";
     }
 

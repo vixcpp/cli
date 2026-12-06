@@ -124,6 +124,7 @@ namespace vix::cli::process
      * @brief Captured first output line when available.
      */
     std::string capturedFirstLine;
+    bool captureComplete{true}; ///< False when backend evidence was limited or lost.
   };
 
   using Preset = vix::engine::Preset;

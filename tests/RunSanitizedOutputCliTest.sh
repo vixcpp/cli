@@ -256,6 +256,7 @@ for fixture in use_after_free fake_sanitizer recovering ownership; do
 format = 1
 [project]
 name = "native-runtime-diagnostics"
+cxx-standard = "c++20"
 [[targets]]
 name = "app"
 kind = "executable"

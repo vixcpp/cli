@@ -23,6 +23,7 @@ with tempfile.TemporaryDirectory(prefix="vix-runtime-observation-") as temporary
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
@@ -46,6 +47,7 @@ int main(int argc, char **argv) {
   char line[64]{};
   if (!std::fgets(line, sizeof line, stdin)) return 8;
   std::printf("ARG=%s\nENV=%s\nINPUT=%s", argc > 1 ? argv[1] : "", std::getenv("VIX_RUNTIME_TEST"), line);
+  std::printf("CWD=%s\n", std::filesystem::current_path().generic_string().c_str());
   std::fputs("STDERR\n", stderr);
   return 0;
 }
@@ -58,6 +60,7 @@ int main(int argc, char **argv) {
     (project / "vix.toml").write_text('''format = 1
 [project]
 name = "runtime-observation"
+cxx-standard = "c++20"
 [[targets]]
 name = "app"
 kind = "executable"
@@ -99,6 +102,7 @@ target_include_directories(fixture_deps INTERFACE "${CMAKE_CURRENT_LIST_DIR}/dep
         assert child.returncode == 0, (label, child.returncode, out, err)
         assert ("ARG=" + literal + "\n").encode() in out, (label, out)
         assert b"ENV=environment value\nINPUT=input value\n" in out, (label, out)
+        assert ("CWD=" + cwd.resolve().as_posix() + "\n").encode() in out, (label, out)
         assert err == b"STDERR\n", (label, err)
         bulk = subprocess.run([*command, "--", "bulk"], cwd=cwd, env=env,
                               capture_output=True, timeout=60)

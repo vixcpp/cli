@@ -183,8 +183,12 @@ namespace vix::commands::RunCommand::detail
     result.printed_live = !captureOnly && (observed.stdoutBytes != 0 || observed.stderrBytes != 0);
     result.cancelledByWatch = context.cancelled;
     if (!observed.errorMessage.empty() || context.callbackFailed || context.timedOut ||
-        observed.sinkClosed || !observed.captureComplete)
+        observed.sinkClosed ||
+        (!observed.captureComplete && (!observed.interrupted || observed.descendantPipeRetained)))
     {
+      // Requested interruption intentionally marks Engine capture incomplete.
+      // Preserve that evidence flag without diagnosing cancellation itself as
+      // an operational output failure. Independent sink/reader errors remain errors.
       vix::cli::diagnostics::Diagnostic failure;
       failure.identity = "runtime.unrecognized";
       failure.title = context.timedOut ? "program execution timed out" :

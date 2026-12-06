@@ -37,7 +37,9 @@ int main(int argc, char **argv)
       [&] { return ready.load(); }, &launch);
     require(cancelled.cancelledByWatch && cancelled.rawStatus == 130 && cancelled.exitCode == 130,
             "ready-gated cancellation and native status");
-    require(!cancelled.failureHandled && cancelled.evidenceComplete, "cancellation not an output failure");
+    require(!cancelled.failureHandled && !cancelled.evidenceComplete &&
+            cancelled.stdoutText.find("READY") != std::string::npos,
+            "cancellation preserves incomplete evidence without an operational diagnosis");
   }
   catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; }
 }

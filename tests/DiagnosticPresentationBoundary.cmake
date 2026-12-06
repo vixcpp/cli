@@ -10,3 +10,15 @@ foreach(source IN LISTS rule_sources)
     message(FATAL_ERROR "Migrated interpreter bypasses the diagnostic boundary: ${source}")
   endif()
 endforeach()
+
+# The CMake compatibility entry point may render once; specialized classifiers
+# must only construct semantic data, without Style or BuildStyle rendering.
+file(READ "${CLI_SOURCE_DIR}/src/errors/build/CMakeBuildErrors.cpp" cmake_errors)
+if(cmake_errors MATCHES "std::(cerr|cout)[ \t\r\n]*<<|print_build_diagnostic|vix/cli/Style.hpp|vix/cli/build/BuildStyle.hpp")
+  message(FATAL_ERROR "CMake classifiers regained independent presentation")
+endif()
+string(REGEX MATCHALL "present_diagnostic[(]" cmake_presentations "${cmake_errors}")
+list(LENGTH cmake_presentations cmake_presentation_count)
+if(NOT cmake_presentation_count EQUAL 1)
+  message(FATAL_ERROR "CMake diagnostic boundary must present exactly once")
+endif()

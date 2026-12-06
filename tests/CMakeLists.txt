@@ -10,6 +10,9 @@
 
 add_executable(vix_cli_cmake_build_errors_tests
   CMakeBuildErrorsTests.cpp
+  ../src/diagnostics/Diagnostic.cpp
+  ../src/diagnostics/Catalog.cpp
+  ../src/diagnostics/Presentation.cpp
   ../src/errors/build/CMakeBuildErrors.cpp
   ../src/build/BuildStyle.cpp
 )

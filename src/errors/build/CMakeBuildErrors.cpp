@@ -12,17 +12,16 @@
  *
  */
 #include <vix/cli/errors/build/CMakeBuildErrors.hpp>
-#include <vix/cli/build/BuildStyle.hpp>
+#include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <iostream>
+#include <algorithm>
 #include <regex>
 #include <sstream>
 #include <string>
 #include <string_view>
 
-#include <vix/cli/Style.hpp>
-
-using namespace vix::cli::style;
+namespace diagnostic_model = vix::cli::diagnostics;
 
 namespace vix::cli::errors::build
 {
@@ -270,98 +269,18 @@ namespace vix::cli::errors::build
     // Output helpers  (preserve existing Vix CLI style)
     // -------------------------------------------------------------------------
 
-    void print_error_title(std::string_view message)
-    {
-      std::cerr << RED
-                << "error: "
-                << RESET
-                << message
-                << "\n";
-    }
+    void print_error_title(diagnostic_model::Diagnostic &finding, std::string_view message)
+    { finding.title = message; }
 
-    void print_hint(std::string_view message)
-    {
-      if (message.empty())
-        return;
+    void print_hint(diagnostic_model::Diagnostic &finding, std::string_view message)
+    { if (!message.empty()) finding.helps.emplace_back(message); }
 
-      std::cerr << YELLOW
-                << "hint: "
-                << RESET
-                << message
-                << "\n";
-    }
+    void print_field(diagnostic_model::Diagnostic &finding, std::string_view label, std::string_view value)
+    { if (!value.empty()) finding.notes.push_back(std::string(label) + std::string(value)); }
 
-    void print_field(std::string_view label, std::string_view value)
-    {
-      if (value.empty())
-        return;
-
-      const std::string text(value);
-
-      const std::size_t firstNewline = text.find('\n');
-
-      if (firstNewline == std::string::npos)
-      {
-        std::cerr << PAD << label << text << "\n";
-        return;
-      }
-
-      std::cerr << PAD << label << "\n";
-
-      std::istringstream in(text);
-      std::string line;
-
-      while (std::getline(in, line))
-      {
-        const std::string trimmed = trim_copy(line);
-
-        if (trimmed.empty())
-          continue;
-
-        std::cerr << PAD << "  " << trimmed << "\n";
-      }
-    }
-
-    void print_colored_field(std::string_view label,
-                             const char *color,
+    void print_colored_field(diagnostic_model::Diagnostic &finding, std::string_view label,
                              std::string_view value)
-    {
-      if (value.empty())
-        return;
-
-      const std::string text(value);
-
-      if (text.find('\n') == std::string::npos)
-      {
-        std::cerr << PAD
-                  << label
-                  << color
-                  << text
-                  << RESET
-                  << "\n";
-        return;
-      }
-
-      std::cerr << PAD << label << "\n";
-
-      std::istringstream in(text);
-      std::string line;
-
-      while (std::getline(in, line))
-      {
-        const std::string trimmed = trim_copy(line);
-
-        if (trimmed.empty())
-          continue;
-
-        std::cerr << PAD
-                  << "  "
-                  << color
-                  << trimmed
-                  << RESET
-                  << "\n";
-      }
-    }
+    { print_field(finding, label, value); }
 
     // -------------------------------------------------------------------------
     // Symbol shortener (unchanged from original)
@@ -385,7 +304,7 @@ namespace vix::cli::errors::build
     // =========================================================================
 
     // 7. Unknown Ninja target
-    bool handle_unknown_ninja_target(std::string_view log)
+    bool handle_unknown_ninja_target(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       constexpr std::string_view marker = "ninja: error: unknown target '";
 
@@ -400,29 +319,16 @@ namespace vix::cli::errors::build
       if (end != std::string_view::npos && end > start)
         target = std::string(log.substr(start, end - start));
 
-      std::cerr << PAD
-                << RED << BOLD << "✖ Build target not found" << RESET
-                << "\n";
-
-      std::cerr << PAD
-                << CYAN << "target:" << RESET
-                << " " << target << "\n";
-
-      std::cerr << PAD
-                << YELLOW << "hint:" << RESET
-                << " This project does not define a CMake target named '"
-                << target << "'.\n";
-
-      std::cerr << PAD
-                << "      "
-                << "Check your CMakeLists.txt or use --build-target with an existing target."
-                << "\n";
+      print_error_title(finding, "Build target not found");
+      print_field(finding, "target: ", target);
+      print_hint(finding, "This project does not define a CMake target named '" + target + "'.");
+      print_hint(finding, "Check your CMakeLists.txt or use --build-target with an existing target.");
 
       return true;
     }
 
     // 5. Stale CMake cache / source mismatch
-    bool handleCacheMismatch(std::string_view log)
+    bool handleCacheMismatch(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasCurrentCacheDir =
           contains(log, "The current CMakeCache.txt directory");
@@ -434,8 +340,8 @@ namespace vix::cli::errors::build
       if (!hasCurrentCacheDir && !hasSourceMismatch)
         return false;
 
-      print_error_title("stale CMake build cache");
-      print_hint("run vix build --clean or remove the old build directory");
+      print_error_title(finding, "stale CMake build cache");
+      print_hint(finding, "run vix build --clean or remove the old build directory");
       return true;
     }
 
@@ -445,7 +351,7 @@ namespace vix::cli::errors::build
     //   problem (file is unreadable, not just outdated) and needs a different
     //   hint.  Guard tightly to phrases that explicitly mention CMakeCache.txt
     //   so we don't fire on unrelated parse errors in user CMakeLists.txt.
-    bool handleCorruptedCache(std::string_view log)
+    bool handleCorruptedCache(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasParseError =
           (contains(log, "Parse error") && contains(log, "cache")) ||
@@ -458,13 +364,13 @@ namespace vix::cli::errors::build
       if (!hasParseError)
         return false;
 
-      print_error_title("corrupted CMake cache");
-      print_hint("run vix build --clean or delete the build directory");
+      print_error_title(finding, "corrupted CMake cache");
+      print_hint(finding, "run vix build --clean or delete the build directory");
       return true;
     }
 
     // 1. Missing CMakeLists.txt
-    bool handleMissingCMakeLists(std::string_view log)
+    bool handleMissingCMakeLists(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool missingSourceDirCMakeLists =
           contains(log, "The source directory") &&
@@ -489,14 +395,14 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re((?:The source directory|Source directory)\s+"([^"]+)")re"));
 
-      print_error_title("CMakeLists.txt not found");
-      print_field("directory: ", path);
-      print_hint("check the source directory passed to CMake");
+      print_error_title(finding, "CMakeLists.txt not found");
+      print_field(finding, "directory: ", path);
+      print_hint(finding, "check the source directory passed to CMake");
       return true;
     }
 
     // 4. Missing compiler
-    bool handleCompilerNotFound(std::string_view log)
+    bool handleCompilerNotFound(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "No CMAKE_CXX_COMPILER") &&
           !contains(log, "No CMAKE_C_COMPILER") &&
@@ -508,8 +414,8 @@ namespace vix::cli::errors::build
         return false;
       }
 
-      print_error_title("compiler not found");
-      print_hint("install a C/C++ compiler or set CMAKE_CXX_COMPILER explicitly");
+      print_error_title(finding, "compiler not found");
+      print_hint(finding, "install a C/C++ compiler or set CMAKE_CXX_COMPILER explicitly");
       return true;
     }
 
@@ -520,7 +426,7 @@ namespace vix::cli::errors::build
     //   some overlapping phrases ("ninja: not found").  Tightly guarded:
     //   require either an explicit CMAKE_MAKE_PROGRAM message or a clear
     //   "command not found" tied to a known build tool.
-    bool handleMissingBuildTool(std::string_view log)
+    bool handleMissingBuildTool(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasCMakeMakeProgram =
           contains(log, "CMAKE_MAKE_PROGRAM is not set") ||
@@ -548,9 +454,9 @@ namespace vix::cli::errors::build
       else if (contains(log, "make"))
         tool = "make";
 
-      print_error_title("build tool not found");
-      print_field("tool: ", tool);
-      print_hint("install the selected build tool or choose another CMake generator");
+      print_error_title(finding, "build tool not found");
+      print_field(finding, "tool: ", tool);
+      print_hint(finding, "install the selected build tool or choose another CMake generator");
       return true;
     }
 
@@ -559,7 +465,7 @@ namespace vix::cli::errors::build
     //   The classic "compiler is not able to compile a simple test program"
     //   path.  Run this BEFORE compile-time/link-time handlers because the
     //   sub-error inside the test build can look like a normal compile error.
-    bool handleCompilerTestFailed(std::string_view log)
+    bool handleCompilerTestFailed(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasCxxTest =
           contains(log, "The C++ compiler") &&
@@ -576,8 +482,8 @@ namespace vix::cli::errors::build
       if (!hasCxxTest && !hasCTest && !hasAbiInfoFailed)
         return false;
 
-      print_error_title("compiler test failed");
-      print_hint("check compiler installation, sysroot, standard library, "
+      print_error_title(finding, "compiler test failed");
+      print_hint(finding, "check compiler installation, sysroot, standard library, "
                  "or linker configuration");
       return true;
     }
@@ -587,7 +493,7 @@ namespace vix::cli::errors::build
     //   Run BEFORE the generic C++ compile-error handler — the cause here is
     //   the project's CXX_STANDARD setting, not the C++ source itself, so the
     //   hint must point at CMake, not the code.
-    bool handleUnsupportedCxxStandard(std::string_view log)
+    bool handleUnsupportedCxxStandard(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasLanguageDialect =
           contains(log, "requires the language dialect") &&
@@ -617,17 +523,17 @@ namespace vix::cli::errors::build
       if (standard.empty())
         standard = extract(log, std::regex(R"re('c\+\+(\d+)')re"));
 
-      print_error_title("unsupported C++ standard");
+      print_error_title(finding, "unsupported C++ standard");
       if (!standard.empty())
-        print_field("standard: ", "C++" + standard);
-      print_hint("upgrade the compiler or lower CMAKE_CXX_STANDARD");
+        print_field(finding, "standard: ", "C++" + standard);
+      print_hint(finding, "upgrade the compiler or lower CMAKE_CXX_STANDARD");
       return true;
     }
 
     // 11. CMake version too old
     //     Guard tightly: require "cmake_minimum_required" or an explicit version
     //     mismatch phrase so we don't fire on every log that mentions "version".
-    bool handleCMakeVersion(std::string_view log)
+    bool handleCMakeVersion(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasMinReq = contains(log, "cmake_minimum_required");
       const bool hasMismatch = contains(log, "does not match the requirement");
@@ -651,14 +557,14 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re(CMake\s+([\d.]+)\s+or higher is required)re"));
 
-      print_error_title("CMake version too old");
-      print_field("required: ", required.empty() ? requiredAlt : required);
-      print_hint("upgrade CMake or lower cmake_minimum_required() if the project supports it");
+      print_error_title(finding, "CMake version too old");
+      print_field(finding, "required: ", required.empty() ? requiredAlt : required);
+      print_hint(finding, "upgrade CMake or lower cmake_minimum_required() if the project supports it");
       return true;
     }
 
     // 2. CMake syntax / parse errors
-    bool handleCMakeSyntaxError(std::string_view log)
+    bool handleCMakeSyntaxError(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "Syntax error") &&
           !contains(log, "Parse error") &&
@@ -678,17 +584,17 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re(CMake Error at [^\s:]+:(\d+))re"));
 
-      print_error_title("syntax error in CMakeLists.txt");
+      print_error_title(finding, "syntax error in CMakeLists.txt");
 
       if (!file.empty())
-        print_field("at: ", file + ":" + line);
+        print_field(finding, "at: ", file + ":" + line);
 
-      print_hint("check for mismatched parentheses, invalid commands, or malformed arguments");
+      print_hint(finding, "check for mismatched parentheses, invalid commands, or malformed arguments");
       return true;
     }
 
     // 10. CMake policy errors
-    bool handleCMakePolicy(std::string_view log)
+    bool handleCMakePolicy(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "CMP"))
         return false;
@@ -704,13 +610,13 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re((CMP\d{4}))re"));
 
-      print_error_title("CMake policy violation");
-      print_field("policy: ", policy);
+      print_error_title(finding, "CMake policy violation");
+      print_field(finding, "policy: ", policy);
 
       if (!policy.empty())
-        print_hint("set the policy explicitly with cmake_policy(SET " + policy + " NEW)");
+        print_hint(finding, "set the policy explicitly with cmake_policy(SET " + policy + " NEW)");
       else
-        print_hint("set the required CMake policy or increase cmake_minimum_required()");
+        print_hint(finding, "set the required CMake policy or increase cmake_minimum_required()");
 
       return true;
     }
@@ -720,7 +626,7 @@ namespace vix::cli::errors::build
     //   Run BEFORE handlePackageNotFound — the package WAS found, just at the
     //   wrong version, which is a different fix.  Tight match on
     //   PACKAGE_VERSION_UNSUITABLE or explicit "not compatible" phrasing.
-    bool handleDependencyVersionMismatch(std::string_view log)
+    bool handleDependencyVersionMismatch(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasUnsuitable =
           contains(log, "PACKAGE_VERSION_UNSUITABLE") ||
@@ -753,16 +659,16 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re((?:found version|VERSION)\s*"?([\d.]+))re"));
 
-      print_error_title("dependency version mismatch");
-      print_colored_field("package: ", RED, package.empty() ? packageAlt : package);
-      print_field("required: ", required);
-      print_field("found: ", found);
-      print_hint("install a compatible dependency version or update the project requirement");
+      print_error_title(finding, "dependency version mismatch");
+      print_colored_field(finding, "package: ", package.empty() ? packageAlt : package);
+      print_field(finding, "required: ", required);
+      print_field(finding, "found: ", found);
+      print_hint(finding, "install a compatible dependency version or update the project requirement");
       return true;
     }
 
     // 3. Missing package / find_package failure
-    bool handlePackageNotFound(std::string_view log)
+    bool handlePackageNotFound(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "Could not find a package configuration file") &&
           !contains(log, "Could NOT find") &&
@@ -789,9 +695,9 @@ namespace vix::cli::errors::build
           !packageName.empty() ? packageName : !packageNameAlt.empty() ? packageNameAlt
                                                                        : packageNameAlt2;
 
-      print_error_title("required package not found");
-      print_colored_field("package: ", RED, best);
-      print_hint("install the missing library or set its CMake hint variable, "
+      print_error_title(finding, "required package not found");
+      print_colored_field(finding, "package: ", best);
+      print_hint(finding, "install the missing library or set its CMake hint variable, "
                  "for example <Pkg>_ROOT");
       return true;
     }
@@ -801,7 +707,7 @@ namespace vix::cli::errors::build
     //   The package's CMake config files were found but reference a missing
     //   library binary.  Different fix from "package not found", so run after
     //   it.  Distinguishing phrase is "imported target ... references the file".
-    bool handleBrokenImportedTarget(std::string_view log)
+    bool handleBrokenImportedTarget(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasImportedRef =
           contains(log, "imported target") &&
@@ -824,10 +730,10 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re(references the file\s*\n?\s*"([^"]+)")re"));
 
-      print_error_title("broken imported CMake target");
-      print_colored_field("target: ", RED, target);
-      print_field("file: ", file);
-      print_hint("reinstall the package or fix the imported target configuration");
+      print_error_title(finding, "broken imported CMake target");
+      print_colored_field(finding, "target: ", target);
+      print_field(finding, "file: ", file);
+      print_hint(finding, "reinstall the package or fix the imported target configuration");
       return true;
     }
 
@@ -836,7 +742,7 @@ namespace vix::cli::errors::build
     //   Run before handleMissingSourceFile — different error class.  The
     //   add_subdirectory() failure points at uninitialized submodules, not at
     //   a missing single source file.
-    bool handleMissingSubmoduleSource(std::string_view log)
+    bool handleMissingSubmoduleSource(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       // Note: CMake hard-wraps long diagnostic messages, so we must match on
       // sub-phrases that survive the wrap (e.g. "which is not an existing"
@@ -862,15 +768,15 @@ namespace vix::cli::errors::build
             log,
             std::regex(R"re(The source directory\s+"([^"]+)"\s+does not exist)re"));
 
-      print_error_title("dependency source directory missing");
-      print_colored_field("directory: ", RED, directory);
-      print_hint("initialize submodules (git submodule update --init --recursive) "
+      print_error_title(finding, "dependency source directory missing");
+      print_colored_field(finding, "directory: ", directory);
+      print_hint(finding, "initialize submodules (git submodule update --init --recursive) "
                  "or check the dependency path");
       return true;
     }
 
     // 6. Missing source file
-    bool handleMissingSourceFile(std::string_view log)
+    bool handleMissingSourceFile(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "Cannot find source file") &&
           !contains(log, "No SOURCES given to target"))
@@ -886,14 +792,14 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re(No SOURCES given to target[:\s]+"?([^\s"\n]+))re"));
 
-      print_error_title("source file not found");
+      print_error_title(finding, "source file not found");
 
       if (!file.empty())
-        print_colored_field("file: ", RED, file);
+        print_colored_field(finding, "file: ", file);
       else if (!target.empty())
-        print_colored_field("target: ", RED, target);
+        print_colored_field(finding, "target: ", target);
 
-      print_hint("check the filename spelling in add_executable() or add_library()");
+      print_hint(finding, "check the filename spelling in add_executable() or add_library()");
       return true;
     }
 
@@ -902,7 +808,7 @@ namespace vix::cli::errors::build
     //   Run BEFORE the generic CMake fallback but AFTER handleMissingSourceFile
     //   so that explicit "Cannot find source file" errors get the more precise
     //   diagnostic.  Common when a custom_command output is wrong.
-    bool handleMissingGeneratedFile(std::string_view log)
+    bool handleMissingGeneratedFile(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasNoRule =
           contains(log, "No rule to make target") ||
@@ -931,14 +837,14 @@ namespace vix::cli::errors::build
             log,
             std::regex(R"re(file generated by custom command is missing[:\s]+['"]?([^'"\n]+)['"]?)re"));
 
-      print_error_title("generated build file missing");
-      print_colored_field("file: ", RED, file);
-      print_hint("check custom commands, generated outputs, or clean and rebuild");
+      print_error_title(finding, "generated build file missing");
+      print_colored_field(finding, "file: ", file);
+      print_hint(finding, "check custom commands, generated outputs, or clean and rebuild");
       return true;
     }
 
     // 8. Missing linked CMake target
-    bool handleMissingLinkTarget(std::string_view log)
+    bool handleMissingLinkTarget(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "but the target was not found") ||
           !contains(log, "target_link_libraries"))
@@ -954,17 +860,17 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re(links\s+to:\s*\n\s*\n\s*([^\s][^\n]*))re"));
 
-      print_error_title("unresolved CMake target");
-      print_field("target: ", target);
-      print_colored_field("missing: ", RED, missing);
-      print_hint("define the target before linking it or call find_package() "
+      print_error_title(finding, "unresolved CMake target");
+      print_field(finding, "target: ", target);
+      print_colored_field(finding, "missing: ", missing);
+      print_hint(finding, "define the target before linking it or call find_package() "
                  "for imported targets");
       return true;
     }
 
     // 9. install(EXPORT ...) dependency not in export set
     //    This must run BEFORE the generic fallback.
-    bool handleInstallExportMissingDependency(std::string_view log)
+    bool handleInstallExportMissingDependency(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "install(EXPORT") ||
           !contains(log, "which requires target") ||
@@ -985,11 +891,11 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re(requires target\s+"([^"]+)")re"));
 
-      print_error_title("CMake export dependency missing");
-      print_colored_field("export: ", RED, exportSet);
-      print_field("target: ", target);
-      print_colored_field("dependency: ", RED, dependency);
-      print_hint("the exported target links to another target that is not exported; "
+      print_error_title(finding, "CMake export dependency missing");
+      print_colored_field(finding, "export: ", exportSet);
+      print_field(finding, "target: ", target);
+      print_colored_field(finding, "dependency: ", dependency);
+      print_hint(finding, "the exported target links to another target that is not exported; "
                  "install/export the dependency too, or use find_package() "
                  "with an imported target");
       return true;
@@ -1000,7 +906,7 @@ namespace vix::cli::errors::build
     //   Different from generic "permission denied" because this is specifically
     //   about install() failing on the destination path.  Run BEFORE
     //   handlePermissionDenied so we give the CMAKE_INSTALL_PREFIX-specific hint.
-    bool handleInstallPathError(std::string_view log)
+    bool handleInstallPathError(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasInstallFailure =
           contains(log, "file INSTALL cannot make directory") ||
@@ -1031,14 +937,14 @@ namespace vix::cli::errors::build
             log,
             std::regex(R"re(failed to open for writing\s*\(?[^\)]*\)?\s*:?\s*([/\\][^\s\n]+))re"));
 
-      print_error_title("install path is not writable");
-      print_field("path: ", path);
-      print_hint("use a writable CMAKE_INSTALL_PREFIX or run install with proper permissions");
+      print_error_title(finding, "install path is not writable");
+      print_field(finding, "path: ", path);
+      print_hint(finding, "use a writable CMAKE_INSTALL_PREFIX or run install with proper permissions");
       return true;
     }
 
     // 12. FetchContent / download / git clone errors
-    bool handleFetchContentError(std::string_view log)
+    bool handleFetchContentError(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasFetchContent =
           contains(log, "FetchContent") ||
@@ -1068,12 +974,12 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re(FetchContent_(?:Declare|Populate|MakeAvailable)\s*\(\s*([A-Za-z0-9_\-]+))re"));
 
-      print_error_title("dependency fetch failed");
+      print_error_title(finding, "dependency fetch failed");
 
       if (!dependency.empty())
-        print_field("dependency: ", dependency);
+        print_field(finding, "dependency: ", dependency);
 
-      print_hint("check your network connection, repository URL, credentials, "
+      print_hint(finding, "check your network connection, repository URL, credentials, "
                  "or retry the build");
       return true;
     }
@@ -1081,7 +987,7 @@ namespace vix::cli::errors::build
     // [NEW 14] CMake preset / configuration preset error
     //
     //   Run BEFORE handleInvalidCMakeConfiguration, which is a broader catch.
-    bool handleInvalidPreset(std::string_view log)
+    bool handleInvalidPreset(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasPresetError =
           contains(log, "Could not read presets from") ||
@@ -1104,14 +1010,14 @@ namespace vix::cli::errors::build
       if (preset.empty())
         preset = extract(log, std::regex(R"re(preset[^"']*['"]([^'"]+)['"]\s+not found)re"));
 
-      print_error_title("invalid CMake preset");
-      print_colored_field("preset: ", RED, preset);
-      print_hint("check CMakePresets.json or choose an existing preset");
+      print_error_title(finding, "invalid CMake preset");
+      print_colored_field(finding, "preset: ", preset);
+      print_hint(finding, "check CMakePresets.json or choose an existing preset");
       return true;
     }
 
     // 13. Permission denied
-    bool handlePermissionDenied(std::string_view log)
+    bool handlePermissionDenied(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "Permission denied") &&
           !contains(log, "cannot create directory") &&
@@ -1126,17 +1032,17 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re((?:cannot create directory|cannot open file|Permission denied)[^\n]*?['\s]([/\\][^\s'\n]+))re"));
 
-      print_error_title("filesystem permission denied");
+      print_error_title(finding, "filesystem permission denied");
 
       if (!path.empty())
-        print_field("path: ", path);
+        print_field(finding, "path: ", path);
 
-      print_hint("check file permissions or choose a writable build directory");
+      print_hint(finding, "check file permissions or choose a writable build directory");
       return true;
     }
 
     // 14. Generator mismatch
-    bool handleGeneratorMismatch(std::string_view log)
+    bool handleGeneratorMismatch(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasMismatch =
           contains(log, "does not match the generator used previously") ||
@@ -1150,13 +1056,13 @@ namespace vix::cli::errors::build
       if (!hasMismatch && !hasGeneratorError)
         return false;
 
-      print_error_title("CMake generator mismatch");
-      print_hint("clean the build directory before switching generators");
+      print_error_title(finding, "CMake generator mismatch");
+      print_hint(finding, "clean the build directory before switching generators");
       return true;
     }
 
     // 15. Invalid or unknown CMake option
-    bool handleInvalidCMakeConfiguration(std::string_view log)
+    bool handleInvalidCMakeConfiguration(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "Unknown argument") &&
           !contains(log, "Unknown CMake command") &&
@@ -1170,12 +1076,12 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re((?:Unknown argument|Unknown CMake command)[:\s]+"?([^\n"]+))re"));
 
-      print_error_title("invalid CMake configuration");
+      print_error_title(finding, "invalid CMake configuration");
 
       if (!reason.empty())
-        print_field("reason: ", trim_copy(reason));
+        print_field(finding, "reason: ", trim_copy(reason));
 
-      print_hint("check the CMake option name or remove unused variables");
+      print_hint(finding, "check the CMake option name or remove unused variables");
       return true;
     }
 
@@ -1188,7 +1094,7 @@ namespace vix::cli::errors::build
     //   Must run BEFORE handleCppCompileError — a missing header is a compile
     //   error too, but the actionable hint is completely different (install
     //   dep / fix include path vs fix the source).
-    bool handleMissingHeader(std::string_view log)
+    bool handleMissingHeader(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasGccFatal =
           contains(log, "fatal error:") &&
@@ -1212,9 +1118,9 @@ namespace vix::cli::errors::build
             log,
             std::regex(R"re(Cannot open include file:\s*'([^']+)')re"));
 
-      print_error_title("header file not found");
-      print_colored_field("header: ", RED, header);
-      print_hint("add the correct include directory, install the dependency, "
+      print_error_title(finding, "header file not found");
+      print_colored_field(finding, "header: ", header);
+      print_hint(finding, "add the correct include directory, install the dependency, "
                  "or fix the include path");
       return true;
     }
@@ -1229,7 +1135,7 @@ namespace vix::cli::errors::build
     //   Tightly guarded: require a "error:" token plus at least one of the
     //   classic C++ diagnostic phrases — looking for "error:" alone is too
     //   permissive (CMake itself prints "CMake Error:").
-    bool handleCppCompileError(std::string_view log)
+    bool handleCppCompileError(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasErrorMarker =
           contains(log, "error:") || contains(log, "error C");
@@ -1278,10 +1184,10 @@ namespace vix::cli::errors::build
       // The first compiler error line itself.
       const std::string reasonLine = extract_first_line_with(log, "error:");
 
-      print_error_title("C++ compilation failed");
-      print_field("at: ", at);
-      print_field("reason: ", reasonLine);
-      print_hint("fix the C++ source error shown above");
+      print_error_title(finding, "C++ compilation failed");
+      print_field(finding, "at: ", at);
+      print_field(finding, "reason: ", reasonLine);
+      print_hint(finding, "fix the C++ source error shown above");
       return true;
     }
 
@@ -1297,7 +1203,7 @@ namespace vix::cli::errors::build
     //
     // This is not a C++ compile error and not a missing user-linked library.
     // The build tool itself cannot start because its runtime dependency is broken.
-    bool handleBuildToolSharedLibraryMissing(std::string_view log)
+    bool handleBuildToolSharedLibraryMissing(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasSharedLibraryFailure =
           contains(log, "error while loading shared libraries") &&
@@ -1321,16 +1227,16 @@ namespace vix::cli::errors::build
             std::regex(R"re((\S+):\s*error while loading shared libraries)re"));
       }
 
-      print_error_title("build tool cannot start");
+      print_error_title(finding, "build tool cannot start");
 
       if (!tool.empty())
-        print_colored_field("tool: ", RED, tool);
+        print_colored_field(finding, "tool: ", tool);
 
       if (!library.empty())
-        print_colored_field("missing library: ", RED, library);
+        print_colored_field(finding, "missing library: ", library);
 
-      print_hint("the selected build tool is installed but one of its runtime libraries is missing");
-      print_hint("reinstall the toolchain package or use another archiver/ranlib pair");
+      print_hint(finding, "the selected build tool is installed but one of its runtime libraries is missing");
+      print_hint(finding, "reinstall the toolchain package or use another archiver/ranlib pair");
 
       return true;
     }
@@ -1339,7 +1245,7 @@ namespace vix::cli::errors::build
     //
     //   Must run BEFORE handleUndefinedSymbol — a missing -lfoo causes
     //   undefined-symbol cascades but the root cause and hint differ.
-    bool handleMissingLinkedLibrary(std::string_view log)
+    bool handleMissingLinkedLibrary(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasCannotFind =
           contains(log, "cannot find -l") ||
@@ -1360,9 +1266,9 @@ namespace vix::cli::errors::build
             log,
             std::regex(R"re(library not found for\s+-l([^\s\n'"]+))re"));
 
-      print_error_title("linked library not found");
-      print_colored_field("library: ", RED, library);
-      print_hint("install the library or update the link directories/pkg-config/CMake package config");
+      print_error_title(finding, "linked library not found");
+      print_colored_field(finding, "library: ", library);
+      print_hint(finding, "install the library or update the link directories/pkg-config/CMake package config");
       return true;
     }
 
@@ -1371,7 +1277,7 @@ namespace vix::cli::errors::build
     //   Must run BEFORE handleUndefinedSymbol so the more specific linker error
     //   wins.  Both can appear in the same link, but multiple-definition is
     //   strictly more informative.
-    bool handleMultipleDefinition(std::string_view log)
+    bool handleMultipleDefinition(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasMultipleDef =
           contains(log, "multiple definition of");
@@ -1393,11 +1299,11 @@ namespace vix::cli::errors::build
             log,
             std::regex(R"re(duplicate symbol\s+[`']?_?([^\s'`\n]+)['`]?)re"));
 
-      print_error_title("duplicate symbol");
+      print_error_title(finding, "duplicate symbol");
       symbol = trim_copy(symbol);
       if (looks_like_symbol(symbol))
-        print_colored_field("symbol: ", RED, shorten_cpp_symbol(symbol));
-      print_hint("move definitions from headers to source files, mark inline when "
+        print_colored_field(finding, "symbol: ", shorten_cpp_symbol(symbol));
+      print_hint(finding, "move definitions from headers to source files, mark inline when "
                  "appropriate, or avoid linking the same object twice");
       return true;
     }
@@ -1407,7 +1313,7 @@ namespace vix::cli::errors::build
     //   Run AFTER multiple-definition and library-not-found because those are
     //   more specific link failures.  Run BEFORE handleUndefinedSymbol since
     //   an arch mismatch also produces undefined references.
-    bool handleArchitectureMismatch(std::string_view log)
+    bool handleArchitectureMismatch(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasWrongFormat =
           contains(log, "file in wrong format") ||
@@ -1420,15 +1326,15 @@ namespace vix::cli::errors::build
       if (!hasWrongFormat)
         return false;
 
-      print_error_title("binary architecture mismatch");
-      print_hint("clean the build and ensure all libraries are built for the "
+      print_error_title(finding, "binary architecture mismatch");
+      print_hint(finding, "clean the build and ensure all libraries are built for the "
                  "same architecture/toolchain");
       return true;
     }
 
     // ----- Linker undefined symbol (kept from original) ---------------------
 
-    bool handleUndefinedSymbol(std::string_view log)
+    bool handleUndefinedSymbol(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasUndefined =
           contains(log, "undefined symbol:") ||
@@ -1450,26 +1356,18 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re(>>>\s+referenced by\s+([^\n]+))re"));
 
-      vix::cli::build::BuildDiagnostic diagnostic;
-      diagnostic.title = "Link failed";
-      diagnostic.error =
-          symbol.empty()
-              ? "undefined symbol or undefined reference"
-              : "undefined symbol: " + shorten_cpp_symbol(symbol);
-      diagnostic.hint =
-          "The symbol is declared and used, but no linked object or library "
-          "provides its definition.";
-
-      if (!referencedBy.empty())
-        diagnostic.message = "Referenced by: " + referencedBy;
-
-      vix::cli::build::print_build_diagnostic(std::cerr, diagnostic);
+      finding.identity = "linker.unresolved_symbol";
+      finding.title = "Link failed";
+      print_field(finding, "error: ", symbol.empty() ? "undefined symbol or undefined reference" :
+                  "undefined symbol: " + shorten_cpp_symbol(symbol));
+      print_hint(finding, "The symbol is declared and used, but no linked object or library provides its definition.");
+      print_field(finding, "Referenced by: ", referencedBy);
       return true;
     }
 
     // ----- Miscellaneous handlers kept from original -------------------------
 
-    bool handleUnknownGenerator(std::string_view log)
+    bool handleUnknownGenerator(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "No such generator") &&
           !contains(log, "Unknown generator") &&
@@ -1483,13 +1381,13 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re((?:No such|Unknown) generator[:\s]+"?([^"\n]+)"?)re"));
 
-      print_error_title("CMake generator not available");
-      print_field("generator: ", generator);
-      print_hint("install Ninja or switch to another generator such as Unix Makefiles");
+      print_error_title(finding, "CMake generator not available");
+      print_field(finding, "generator: ", generator);
+      print_hint(finding, "install Ninja or switch to another generator such as Unix Makefiles");
       return true;
     }
 
-    bool handleMissingCMakeModule(std::string_view log)
+    bool handleMissingCMakeModule(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "include could not find") &&
           !contains(log, "Could not find load file"))
@@ -1501,13 +1399,13 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re(include could not find\s+(?:requested file|load file):\s*\n?\s*([^\s\n]+))re"));
 
-      print_error_title("missing CMake module");
-      print_colored_field("module: ", RED, module);
-      print_hint("check CMAKE_MODULE_PATH or install the CMake module providing that file");
+      print_error_title(finding, "missing CMake module");
+      print_colored_field(finding, "module: ", module);
+      print_hint(finding, "check CMAKE_MODULE_PATH or install the CMake module providing that file");
       return true;
     }
 
-    bool handleDuplicateTarget(std::string_view log)
+    bool handleDuplicateTarget(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "add_library cannot create target") &&
           !contains(log, "add_executable cannot create target") &&
@@ -1520,13 +1418,13 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re(cannot create target\s+"([^"]+)")re"));
 
-      print_error_title("duplicate CMake target");
-      print_colored_field("target: ", RED, target);
-      print_hint("rename one target so every add_executable() or add_library() name is unique");
+      print_error_title(finding, "duplicate CMake target");
+      print_colored_field(finding, "target: ", target);
+      print_hint(finding, "rename one target so every add_executable() or add_library() name is unique");
       return true;
     }
 
-    bool handlePropertyOnNonexistentTarget(std::string_view log)
+    bool handlePropertyOnNonexistentTarget(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool referencesTargetCommand =
           contains(log, "set_target_properties") ||
@@ -1544,13 +1442,13 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re((?:target|Target)\s+"([^"]+)"\s+(?:is not|does not))re"));
 
-      print_error_title("CMake target does not exist");
-      print_colored_field("target: ", RED, target);
-      print_hint("create the target before referencing it with target_* or set_target_properties()");
+      print_error_title(finding, "CMake target does not exist");
+      print_colored_field(finding, "target: ", target);
+      print_hint(finding, "create the target before referencing it with target_* or set_target_properties()");
       return true;
     }
 
-    bool handleToolchainNotFound(std::string_view log)
+    bool handleToolchainNotFound(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "toolchain") ||
           (!contains(log, "not found") && !contains(log, "does not exist")))
@@ -1562,13 +1460,13 @@ namespace vix::cli::errors::build
           log,
           std::regex(R"re(toolchain file\s+"([^"]+)")re"));
 
-      print_error_title("toolchain file not found");
-      print_colored_field("toolchain: ", RED, toolchain);
-      print_hint("check the path passed to CMAKE_TOOLCHAIN_FILE");
+      print_error_title(finding, "toolchain file not found");
+      print_colored_field(finding, "toolchain: ", toolchain);
+      print_hint(finding, "check the path passed to CMAKE_TOOLCHAIN_FILE");
       return true;
     }
 
-    bool handleMissingVixDepsCMake(std::string_view log)
+    bool handleMissingVixDepsCMake(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       const bool hasMissingDepsFile =
           contains(log, ".vix/vix_deps.cmake was not found") ||
@@ -1577,16 +1475,16 @@ namespace vix::cli::errors::build
       if (!hasMissingDepsFile)
         return false;
 
-      print_error_title("Vix project dependencies are not materialized");
-      print_colored_field("missing: ", RED, ".vix/vix_deps.cmake");
-      print_hint("run vix install from the project root");
+      print_error_title(finding, "Vix project dependencies are not materialized");
+      print_colored_field(finding, "missing: ", ".vix/vix_deps.cmake");
+      print_hint(finding, "run vix install from the project root");
 
       return true;
     }
 
     // 16. Generic fallback — must run last
     //     Extracts the first real CMake Error block and never uses noise lines.
-    bool handleGenericCMakeError(std::string_view log)
+    bool handleGenericCMakeError(std::string_view log, diagnostic_model::Diagnostic &finding)
     {
       if (!contains(log, "CMake Error") &&
           !contains(log, "CMake Error at"))
@@ -1604,16 +1502,16 @@ namespace vix::cli::errors::build
 
       const std::string message = first_cmake_error_message(log);
 
-      print_error_title("CMake configure failed");
+      print_error_title(finding, "CMake configure failed");
 
       if (!file.empty())
-        print_field("at: ", file + ":" + lineNumber);
+        print_field(finding, "at: ", file + ":" + lineNumber);
 
-      print_field(
+      print_field(finding,
           "reason: ",
           message.empty() ? "unclassified CMake error" : message);
 
-      print_hint("check the CMake message above or inspect build-ninja/configure.log");
+      print_hint(finding, "check the CMake message above or inspect build-ninja/configure.log");
       return true;
     }
 
@@ -1641,118 +1539,139 @@ namespace vix::cli::errors::build
   //   5. The remaining miscellaneous handlers and finally the generic CMake
   //      fallback run last.
   //
-  bool handleCMakeBuildError(std::string_view log)
+  static bool classifyCMakeBuildError(std::string_view log, diagnostic_model::Diagnostic &finding)
   {
     // --- Ninja-level errors -------------------------------------------------
-    if (handle_unknown_ninja_target(log))
+    if (handle_unknown_ninja_target(log, finding))
       return true; // 7
 
     // --- CMake cache state (corrupted is more specific than stale) ---------
-    if (handleCorruptedCache(log))
+    if (handleCorruptedCache(log, finding))
       return true; // NEW 15
-    if (handleCacheMismatch(log))
+    if (handleCacheMismatch(log, finding))
       return true; // 5
 
     // --- Source / project layout -------------------------------------------
-    if (handleMissingCMakeLists(log))
-      return true; // 1
+    if (handleMissingCMakeLists(log, finding))
+    { finding.identity = "build.missing_cmake_lists"; return true; } // 1
 
     // --- Compiler / build-tool availability --------------------------------
-    if (handleCompilerNotFound(log))
-      return true; // 4
-    if (handleMissingBuildTool(log))
+    if (handleCompilerNotFound(log, finding))
+    { finding.identity = "toolchain.compiler_missing"; return true; } // 4
+    if (handleMissingBuildTool(log, finding))
       return true; // NEW 1
-    if (handleCompilerTestFailed(log))
+    if (handleCompilerTestFailed(log, finding))
       return true; // NEW 2
-    if (handleUnsupportedCxxStandard(log))
+    if (handleUnsupportedCxxStandard(log, finding))
       return true; // NEW 3
 
     // --- CMake version / syntax / policy -----------------------------------
-    if (handleCMakeVersion(log))
+    if (handleCMakeVersion(log, finding))
       return true; // 11
-    if (handleCMakeSyntaxError(log))
+    if (handleCMakeSyntaxError(log, finding))
       return true; // 2
-    if (handleCMakePolicy(log))
+    if (handleCMakePolicy(log, finding))
       return true; // 10
 
     // --- Package resolution (version-mismatch before not-found before
     //     broken-imported, since each is progressively less specific) -------
-    if (handleDependencyVersionMismatch(log))
+    if (handleDependencyVersionMismatch(log, finding))
       return true; // NEW 11
-    if (handlePackageNotFound(log))
+    if (handlePackageNotFound(log, finding))
       return true; // 3
-    if (handleBrokenImportedTarget(log))
+    if (handleBrokenImportedTarget(log, finding))
       return true; // NEW 12
 
     // --- Source files / submodules / generated files -----------------------
-    if (handleMissingSubmoduleSource(log))
+    if (handleMissingSubmoduleSource(log, finding))
       return true; // NEW 13
-    if (handleMissingSourceFile(log))
+    if (handleMissingSourceFile(log, finding))
       return true; // 6
-    if (handleMissingGeneratedFile(log))
+    if (handleMissingGeneratedFile(log, finding))
       return true; // NEW 9
 
     // --- CMake targets and export sets -------------------------------------
-    if (handleMissingLinkTarget(log))
+    if (handleMissingLinkTarget(log, finding))
       return true; // 8
-    if (handleInstallExportMissingDependency(log))
+    if (handleInstallExportMissingDependency(log, finding))
       return true; // 9
-    if (handleInstallPathError(log))
+    if (handleInstallPathError(log, finding))
       return true; // NEW 10
 
     // --- Dependency fetching / presets / generator / config ----------------
-    if (handleFetchContentError(log))
+    if (handleFetchContentError(log, finding))
       return true; // 12
-    if (handleInvalidPreset(log))
+    if (handleInvalidPreset(log, finding))
       return true; // NEW 14
-    if (handlePermissionDenied(log))
+    if (handlePermissionDenied(log, finding))
       return true; // 13
-    if (handleGeneratorMismatch(log))
+    if (handleGeneratorMismatch(log, finding))
       return true; // 14
-    if (handleInvalidCMakeConfiguration(log))
+    if (handleInvalidCMakeConfiguration(log, finding))
       return true; // 15
 
     // --- Compile-stage errors (header more specific than generic C++) -----
-    if (handleMissingHeader(log))
-      return true; // NEW 4
-    if (handleCppCompileError(log))
-      return true; // NEW 5
+    if (handleMissingHeader(log, finding))
+    { finding.identity = "compiler.missing_header"; return true; } // NEW 4
+    if (handleCppCompileError(log, finding))
+    { finding.identity = "compiler.unrecognized"; return true; } // NEW 5
 
     // --- Link-stage errors (build tool/runtime before normal linker issues) ----
-    if (handleBuildToolSharedLibraryMissing(log))
+    if (handleBuildToolSharedLibraryMissing(log, finding))
       return true; // NEW
 
-    if (handleMissingLinkedLibrary(log))
+    if (handleMissingLinkedLibrary(log, finding))
       return true; // NEW 6
 
-    if (handleMultipleDefinition(log))
-      return true; // NEW 7
+    if (handleMultipleDefinition(log, finding))
+    { finding.identity = "linker.duplicate_symbol"; return true; } // NEW 7
 
-    if (handleArchitectureMismatch(log))
+    if (handleArchitectureMismatch(log, finding))
       return true; // NEW 8
 
-    if (handleUndefinedSymbol(log))
+    if (handleUndefinedSymbol(log, finding))
       return true;
 
     // --- Misc + generic fallback (must remain last) ------------------------
-    if (handleUnknownGenerator(log))
+    if (handleUnknownGenerator(log, finding))
       return true;
-    if (handleMissingCMakeModule(log))
+    if (handleMissingCMakeModule(log, finding))
       return true;
-    if (handleDuplicateTarget(log))
+    if (handleDuplicateTarget(log, finding))
       return true;
-    if (handlePropertyOnNonexistentTarget(log))
+    if (handlePropertyOnNonexistentTarget(log, finding))
       return true;
-    if (handleToolchainNotFound(log))
-      return true;
-
-    if (handleMissingVixDepsCMake(log))
+    if (handleToolchainNotFound(log, finding))
       return true;
 
-    if (handleGenericCMakeError(log))
+    if (handleMissingVixDepsCMake(log, finding))
+      return true;
+
+    if (handleGenericCMakeError(log, finding))
       return true;
 
     return false;
+  }
+
+  bool handleCMakeBuildError(std::string_view log)
+  {
+    constexpr std::size_t inputLimit = 1024 * 1024;
+    const bool complete = log.size() <= inputLimit;
+    diagnostic_model::Diagnostic finding;
+    finding.identity = "build.unrecognized";
+    finding.origin = "CMake/Ninja";
+    finding.basis = diagnostic_model::ClaimBasis::interpreted;
+    if (!classifyCMakeBuildError(log.substr(0, inputLimit), finding)) return false;
+    finding.evidence.push_back({"build backend output", 0, std::min(log.size(), inputLimit), complete});
+    if (!complete) finding.notes.push_back("Build diagnostic interpretation is incomplete: input limit reached.");
+    if (!diagnostic_model::within_limits(finding))
+    {
+      finding.title = "build diagnostic exceeds presentation limits";
+      finding.notes = {"Interpretation is incomplete; inspect the original backend log."};
+      finding.helps.clear();
+    }
+    diagnostic_model::present_diagnostic(finding, diagnostic_model::Category::build, std::cerr);
+    return true;
   }
 
 } // namespace vix::cli::errors::build

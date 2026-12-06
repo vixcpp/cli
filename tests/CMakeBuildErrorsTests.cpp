@@ -73,6 +73,10 @@ namespace
     check(test_name + " :: handler returned true", r.handled,
           r.handled ? "" : "got false; stderr=" + r.stderr_output);
 
+    check(test_name + " :: semantic heading", r.stderr_output.rfind("error[", 0) == 0);
+    check(test_name + " :: no legacy hint renderer", r.stderr_output.find("hint:") == std::string::npos);
+    check(test_name + " :: plain redirected output", r.stderr_output.find('\033') == std::string::npos);
+
     for (auto needle : expected_substrings)
     {
       bool found = r.stderr_output.find(needle) != std::string::npos;
@@ -520,6 +524,14 @@ int main()
   test_existing_handlers_still_work();
   test_order_specific_before_fallback();
   test_no_false_positives();
+  const auto bounded = classify("CMake Error: bounded fixture\n\n" + std::string(1024 * 1024, 'x'));
+  check("oversized input is explicitly incomplete", bounded.handled &&
+        bounded.stderr_output.find("input limit reached") != std::string::npos);
+  check("oversized input does not produce unbounded output", bounded.stderr_output.size() < 8192);
+  const auto escaped = classify("CMake Error: untrusted\033[31m fixture\n");
+  check("untrusted fields cannot emit terminal controls", escaped.handled &&
+        escaped.stderr_output.find('\033') == std::string::npos);
+
 
   std::cout << "\n=== CMakeBuildErrors classifier tests ===\n";
   std::cout << "Passed: " << g_pass << "\n";

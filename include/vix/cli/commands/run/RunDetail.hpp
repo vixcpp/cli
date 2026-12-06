@@ -382,6 +382,9 @@ namespace vix::commands::RunCommand::detail
 
     std::string stdoutText;
     std::string stderrText;
+    std::size_t stdoutBytes = 0;
+    std::size_t stderrBytes = 0;
+    bool evidenceComplete = true;
 
     bool failureHandled = false;
     bool printed_live = false;

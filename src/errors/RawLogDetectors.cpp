@@ -12,6 +12,8 @@
  *
  */
 #include <vix/cli/errors/RawLogDetectors.hpp>
+#include <vix/cli/diagnostics/Diagnostic.hpp>
+#include <vix/cli/diagnostics/Presentation.hpp>
 #include <vix/env/Legacy.hpp>
 #include <vix/cli/errors/BuildFailureClassification.hpp>
 #include <vix/cli/errors/CodeFrame.hpp>
@@ -974,8 +976,8 @@ namespace vix::cli::errors
       const std::string &runtimeLog,
       const RuntimeCrashEvidence &evidence)
   {
-    return evidence.terminatedBySignal ||
-           has_recognized_sanitizer_runtime_diagnostic(runtimeLog);
+    (void)runtimeLog;
+    return evidence.terminatedBySignal || evidence.corroboratedReport;
   }
 
   bool RawLogDetectors::handleKnownRunFailure(
@@ -998,8 +1000,18 @@ namespace vix::cli::errors
   {
     if (!hasAuthoritativeRuntimeEvidence(runtimeLog, evidence))
       return false;
-
-    return handle_runtime_anything(runtimeLog, sourceFile, evidence);
+    if (evidence.corroboratedReport)
+      return handle_runtime_anything(runtimeLog, sourceFile, evidence);
+    (void)runtimeLog;
+    (void)sourceFile;
+    diagnostics::Diagnostic finding;
+    finding.identity = "runtime.unrecognized";
+    finding.origin = "process";
+    finding.basis = diagnostics::ClaimBasis::observed;
+    finding.title = "program terminated by signal " + std::to_string(evidence.termSignal);
+    diagnostics::present_diagnostic(finding, diagnostics::Category::runtime,
+                                    std::cerr);
+    return true;
   }
 
   bool RawLogDetectors::handleLinkerOrSanitizer(

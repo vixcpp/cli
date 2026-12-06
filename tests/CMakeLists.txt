@@ -660,6 +660,10 @@ add_test(NAME vix_cli_native_package_content_acquisition_tests
 
 add_executable(vix_cli_native_development_runtime_tests
   NativeDevelopmentRuntimeTests.cpp
+  ../src/diagnostics/IssueAdapters.cpp
+  ../src/diagnostics/Diagnostic.cpp
+  ../src/diagnostics/Catalog.cpp
+  ../src/diagnostics/Presentation.cpp
   ../src/project/ProjectDiscovery.cpp
   ../src/project/TargetSelection.cpp
   ../src/project/TestSelection.cpp
@@ -844,6 +848,9 @@ file(GLOB VIX_COMPILER_DIAGNOSTIC_RULE_SOURCES
 
 add_executable(vix_cli_runtime_diagnostics_tests
   RuntimeDiagnosticsTests.cpp
+  ../src/diagnostics/Diagnostic.cpp
+  ../src/diagnostics/Catalog.cpp
+  ../src/diagnostics/Presentation.cpp
   ../src/errors/RawLogDetectors.cpp
   ../src/errors/ErrorPipeline.cpp
   ../src/errors/CodeFrame.cpp
@@ -1227,6 +1234,8 @@ add_test(NAME vix_cli_build_passthrough_contract
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/contracts/build/BuildPassthroughContractTest.sh ${CMAKE_BINARY_DIR}/vix)
 add_test(NAME vix_cli_build_execution_paths_contract
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/contracts/build/BuildExecutionPathsContractTest.sh ${CMAKE_BINARY_DIR}/vix)
+add_test(NAME vix_cli_build_diagnostic_parity_contract
+  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/contracts/build/BuildDiagnosticParityContractTest.sh ${CMAKE_BINARY_DIR}/vix)
 add_test(NAME vix_cli_build_ninja_incrementality_contract
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/contracts/build/BuildNinjaIncrementalityContractTest.sh ${CMAKE_BINARY_DIR}/vix)
 add_test(NAME vix_cli_install_reconciliation_contract

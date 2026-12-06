@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <iomanip>
@@ -1166,7 +1167,8 @@ namespace vix::commands::RunCommand::detail
         ::kill(pid, sig);
     }
 
-    void child_exec_shell(const std::string &cmd, int masterFd, int slaveFd, bool useSan, bool inheritParentStdin)
+    void child_exec_shell(const std::string &cmd, int masterFd, int slaveFd,
+                          int stderrWriteFd, bool useSan, bool inheritParentStdin)
     {
       struct sigaction saChild{};
       saChild.sa_handler = SIG_DFL;
@@ -1211,7 +1213,8 @@ namespace vix::commands::RunCommand::detail
         ::dup2(slaveFd, STDIN_FILENO);
 
       ::dup2(slaveFd, STDOUT_FILENO);
-      ::dup2(slaveFd, STDERR_FILENO);
+      ::dup2(stderrWriteFd >= 0 ? stderrWriteFd : slaveFd, STDERR_FILENO);
+      if (stderrWriteFd >= 0) ::close(stderrWriteFd);
 
       if (slaveFd > STDERR_FILENO)
         ::close(slaveFd);
@@ -1251,6 +1254,19 @@ namespace vix::commands::RunCommand::detail
     {
       if (chunk.empty())
         return;
+
+      if (passthroughRuntime)
+      {
+        if (!captureOnly)
+        {
+          write_all(STDOUT_FILENO, chunk.data(), chunk.size());
+          printedSomething = true;
+          printedRealOutput = true;
+          result.printed_live = true;
+          lastPrintedChar = chunk.back();
+        }
+        return;
+      }
 
       if (should_drop_chunk_default(chunk))
         return;
@@ -1346,9 +1362,21 @@ namespace vix::commands::RunCommand::detail
       return result;
     }
 
+    // Interactive stdout keeps its PTY. Runtime stderr has its own pipe so
+    // ordinary application evidence never loses stream identity.
+    int stderrPipe[2]{-1, -1};
+    if (passthroughRuntime && ::pipe(stderrPipe) != 0)
+    {
+      result.exitCode = 1;
+      result.stderrText = "Unable to create a separate runtime stderr stream.";
+      return result;
+    }
+
     pid_t pid = ::fork();
     if (pid < 0)
     {
+      close_safe(stderrPipe[0]);
+      close_safe(stderrPipe[1]);
       if (cancelForWatch)
       {
         result.exitCode = 1;
@@ -1366,14 +1394,19 @@ namespace vix::commands::RunCommand::detail
     bool forwardStdin = passthroughRuntime && stdinIsTty;
 
     if (pid == 0)
+    {
+      close_safe(stderrPipe[0]);
       child_exec_shell(
           cmd,
           pty.masterFd,
           pty.slaveFd,
+          stderrPipe[1],
           useSan,
           inheritParentStdin);
+    }
 
     close_safe(pty.slaveFd);
+    close_safe(stderrPipe[1]);
     ::setpgid(pid, pid);
 
     bool spinnerActive = false;
@@ -1507,6 +1540,27 @@ namespace vix::commands::RunCommand::detail
 
     bool suppress_known_failure_output = false;
     bool userInterrupted = false;
+    constexpr std::size_t retainedRuntimeLimit = 16 * 1024 * 1024;
+    auto retain_child_chunk = [&](std::string &evidence, std::size_t &total,
+                                  std::string_view chunk)
+    {
+      if (chunk.size() > std::numeric_limits<std::size_t>::max() - total)
+      {
+        total = std::numeric_limits<std::size_t>::max();
+        result.evidenceComplete = false;
+      }
+      else total += chunk.size();
+      if (!passthroughRuntime || captureOnly)
+      {
+        evidence.append(chunk);
+        return;
+      }
+      const std::size_t used = result.stdoutText.size() + result.stderrText.size();
+      const std::size_t keep = std::min(chunk.size(),
+        retainedRuntimeLimit > used ? retainedRuntimeLimit - used : 0);
+      evidence.append(chunk.substr(0, keep));
+      if (keep != chunk.size()) result.evidenceComplete = false;
+    };
 
     while (running)
     {
@@ -1567,6 +1621,12 @@ namespace vix::commands::RunCommand::detail
       {
         FD_SET(pty.masterFd, &fds);
         maxfd = pty.masterFd;
+      }
+
+      if (stderrPipe[0] >= 0)
+      {
+        FD_SET(stderrPipe[0], &fds);
+        if (stderrPipe[0] > maxfd) maxfd = stderrPipe[0];
       }
 
       if (forwardStdin)
@@ -1653,12 +1713,13 @@ namespace vix::commands::RunCommand::detail
                   clear_heartbeat_line();
               }
 
-              result.stdoutText += chunk;
+              retain_child_chunk(result.stdoutText, result.stdoutBytes, chunk);
 
               if (outputObserver)
                 outputObserver(chunk);
 
-              if (!suppress_known_failure_output && is_known_runtime_port_in_use(chunk))
+              if (!passthroughRuntime && !suppress_known_failure_output &&
+                  is_known_runtime_port_in_use(chunk))
                 suppress_known_failure_output = true;
 
               if (!suppress_known_failure_output)
@@ -1685,6 +1746,21 @@ namespace vix::commands::RunCommand::detail
           {
             close_safe(pty.masterFd);
           }
+        }
+
+        if (stderrPipe[0] >= 0 && FD_ISSET(stderrPipe[0], &fds))
+        {
+          std::string chunk;
+          if (read_from_pty(stderrPipe[0], chunk))
+          {
+            retain_child_chunk(result.stderrText, result.stderrBytes, chunk);
+            if (!captureOnly && !chunk.empty())
+            {
+              write_all(STDERR_FILENO, chunk.data(), chunk.size());
+              result.printed_live = true;
+            }
+          }
+          else close_safe(stderrPipe[0]);
         }
       }
 
@@ -1729,6 +1805,7 @@ namespace vix::commands::RunCommand::detail
       spinner_clear(printedSomething, lastPrintedChar);
 
     close_safe(pty.masterFd);
+    close_safe(stderrPipe[0]);
 
     if (!haveStatus)
     {

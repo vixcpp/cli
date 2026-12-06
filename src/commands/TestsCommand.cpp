@@ -29,7 +29,8 @@
 #include <vix/cli/process/Process.hpp>
 #include <vix/cli/build/BuildStyle.hpp>
 #include <vix/cli/errors/build/BuildErrorDetectors.hpp>
-#include <vix/cli/errors/RawLogDetectors.hpp>
+#include <vix/cli/diagnostics/Diagnostic.hpp>
+#include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <filesystem>
 #include <unordered_map>
@@ -494,16 +495,22 @@ namespace
     if (nativeTests)
     {
       const auto &result = *nativeTests;
-      bool handled = false;
-      if (!result.success() && opt.diagnosticMode != vix::engine::SanitizerMode::None)
+      if (!result.output.empty()) std::cout << result.output;
+      if (!result.success())
       {
-        std::string log = result.output;
-        log += result.diagnostic;
-        handled = vix::cli::errors::RawLogDetectors::hasAuthoritativeRuntimeEvidence(log, {}) &&
-            vix::cli::errors::RawLogDetectors::handleRuntimeCrash(log, {}, "native tests", {});
+        if (result.code == vix::cli::project::native::NativeDevelopmentErrorCode::process_execution_failure)
+        {
+          vix::cli::diagnostics::Diagnostic finding;
+          finding.identity = "runtime.unrecognized";
+          finding.origin = "ctest";
+          finding.basis = vix::cli::diagnostics::ClaimBasis::observed;
+          finding.title = "native tests exited with status " + std::to_string(result.exitCode);
+          vix::cli::diagnostics::present_diagnostic(
+              finding, vix::cli::diagnostics::Category::runtime, std::cerr);
+        }
+        else
+          error("native tests failed: " + result.diagnostic);
       }
-      if (!result.output.empty() && !handled) std::cout << result.output;
-      if (!result.success() && !handled) error("native tests failed: " + result.diagnostic);
       return result.exitCode;
     }
     const int normalized = run_normalized_cmake_tests(opt);

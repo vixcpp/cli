@@ -48,6 +48,10 @@ namespace vix::cli::project::native
     NativeDevelopmentErrorCode code{NativeDevelopmentErrorCode::project_error};
     std::optional<project::ProjectError> projectError{};
     std::optional<std::filesystem::path> artifactPath{};
+    // Native CMake builds retain stdout and stderr independently. The complete
+    // backend streams are stored in the generated build directory.
+    std::string stderrOutput{};
+    bool captureComplete{true};
     [[nodiscard]] bool success() const noexcept { return exitCode == 0; }
   };
 

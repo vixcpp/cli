@@ -48,6 +48,37 @@ for marker in VIX_AUTO_DIAGNOSTIC_STDOUT_MARKER VIX_AUTO_DIAGNOSTIC_STDERR_MARKE
   fi
 done
 
+cat >"$ROOT/fake_sanitizer.cpp" <<'CPP'
+#include <cstdio>
+int main() {
+  std::puts("fake.cpp:3:59: runtime error: signed integer overflow");
+  std::fprintf(stderr, "ERROR: AddressSanitizer: heap-use-after-free\n");
+  return 7;
+}
+CPP
+if (
+  cd "$ROOT"
+  NO_COLOR=1 run_isolated fake_sanitizer.cpp
+) >"$ROOT/fake.stdout" 2>"$ROOT/fake.stderr"; then
+  echo "fake sanitizer fixture unexpectedly succeeded" >&2
+  exit 1
+else
+  status=$?
+fi
+[[ "$status" -eq 7 ]] || { echo "fake fixture exit status changed: $status" >&2; exit 1; }
+grep -Fq 'fake.cpp:3:59: runtime error: signed integer overflow' "$ROOT/fake.stdout" ||
+  { echo "fake stdout was lost" >&2; exit 1; }
+grep -Fq 'ERROR: AddressSanitizer: heap-use-after-free' "$ROOT/fake.stderr" ||
+  { echo "fake stderr was lost" >&2; exit 1; }
+! grep -Fq 'AddressSanitizer' "$ROOT/fake.stdout" ||
+  { echo "fake stderr moved to stdout" >&2; exit 1; }
+! grep -Fq 'fake.cpp:3:59' "$ROOT/fake.stderr" ||
+  { echo "fake stdout moved to stderr" >&2; exit 1; }
+! grep -Eq 'error\[R[0-9]+\]|runtime error: use-after-free' "$ROOT/fake.stderr" ||
+  { echo "uncorroborated output received a Vix sanitizer diagnosis" >&2; exit 1; }
+grep -Fq 'program exited with status 7' "$ROOT/fake.stderr" ||
+  { echo "program exit status was not reported" >&2; exit 1; }
+
 cat >"$ROOT/use_after_free.cpp" <<'CPP'
 int main() {
   int *p = new int(42);

@@ -17,7 +17,7 @@ namespace
       const std::string &log,
       const std::filesystem::path &source = {},
       const vix::cli::errors::RuntimeCrashEvidence &evidence =
-          {true, SIGABRT})
+          {true, SIGABRT, true})
   {
     std::ostringstream captured;
     auto *const previous = std::cerr.rdbuf(captured.rdbuf());
@@ -155,23 +155,33 @@ int main()
       throw std::runtime_error("ordinary division text was classified as a runtime crash");
     expect_not_contains(ordinaryCapture.str(), "runtime error: division by zero");
 
+    const std::string fakeSanitizer =
+        "fake.cpp:3:59: runtime error: signed integer overflow\n"
+        "ERROR: AddressSanitizer: heap-use-after-free\n";
+    if (vix::cli::errors::RawLogDetectors::hasAuthoritativeRuntimeEvidence(
+            fakeSanitizer, {}) ||
+        vix::cli::errors::RawLogDetectors::handleRuntimeCrash(
+            fakeSanitizer, source, "ordinary program output", {}))
+      throw std::runtime_error("uncorroborated sanitizer-shaped text was diagnosed");
+
     const std::string sigfpeDivision = diagnose(
         "",
         source,
         {true, SIGFPE});
-    expect_contains(sigfpeDivision, "runtime error: division by zero");
+    expect_contains(sigfpeDivision, "signal " + std::to_string(SIGFPE));
 
     const std::string ubsanDivision = diagnose(
         source.string() + ":2:7: runtime error: division by zero\n",
         source,
-        {});
+        {false, 0, true});
     expect_contains(ubsanDivision, "runtime error: division by zero");
 
     const std::string sanitizer = diagnose(
         "ERROR: AddressSanitizer: heap-buffer-overflow\n"
         "    #1 0x123 in main " +
             source.string() + ":2:7\n",
-        {});
+        {},
+        {false, 0, true});
     expect_contains(sanitizer, source.string() + ":2");
     expect_not_contains(sanitizer, "at: source:");
 

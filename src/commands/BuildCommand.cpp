@@ -12,6 +12,7 @@
  *
  */
 #include <vix/cli/ErrorHandler.hpp>
+#include <vix/cli/errors/ClangGccParser.hpp>
 #include <vix/env/Legacy.hpp>
 #include <vix/cli/Style.hpp>
 #include <vix/cli/cache/ArtifactCache.hpp>
@@ -47,6 +48,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -3100,77 +3102,63 @@ namespace vix::commands::BuildCommand
              line.find(" warning: ") != std::string::npos;
     }
 
-    static std::vector<std::string> collect_compiler_warnings(
-        const std::string &output,
-        std::size_t maxWarnings = 5)
+    static bool compiler_excerpt_line(std::string_view line)
     {
-      std::istringstream in(output);
-      std::string line;
-
-      std::vector<std::string> warnings;
-
-      while (std::getline(in, line))
-      {
-        if (!looks_like_compiler_warning(line))
-          continue;
-
-        warnings.push_back(line);
-
-        if (warnings.size() >= maxWarnings)
-          break;
-      }
-
-      return warnings;
+      const auto first = line.find_first_not_of(" \t");
+      if (first == std::string_view::npos) return false;
+      line.remove_prefix(first);
+      if (line.front() == '|' || line.front() == '^' || line.front() == '~')
+        return true;
+      const auto digits = line.find_first_not_of("0123456789");
+      return digits != 0 && digits != std::string_view::npos &&
+        line.substr(digits).starts_with(" | ");
     }
 
-    static std::size_t count_compiler_warnings(const std::string &output)
+    static std::string without_presented_compiler_findings(std::string_view output,
+                                                          bool warningsOnly)
     {
-      std::istringstream in(output);
-      std::string line;
-
-      std::size_t count = 0;
-
-      while (std::getline(in, line))
+      vix::cli::errors::BoundedParseLimits limits;
+      limits.includeWarnings = true;
+      const auto parsed = vix::cli::errors::ClangGccParser::parse_bounded(
+        std::string(output.substr(0, limits.inputBytes)), limits);
+      std::unordered_set<std::string> headers;
+      for (const auto &finding : parsed.errors)
       {
-        if (looks_like_compiler_warning(line))
-          ++count;
+        if (warningsOnly && finding.severity != "warning") continue;
+        const auto lastLine = finding.raw.rfind('\n');
+        headers.insert(finding.raw.substr(lastLine == std::string::npos ? 0 : lastLine + 1));
       }
-
-      return count;
-    }
-
-    static void print_compiler_warnings_summary(const std::string &output)
-    {
-      const std::size_t total = count_compiler_warnings(output);
-
-      if (total == 0)
-        return;
-
-      const std::vector<std::string> warningLines =
-          collect_compiler_warnings(output, 5);
-
-      std::vector<build::BuildWarning> warnings;
-      warnings.reserve(warningLines.size());
-
-      for (const std::string &line : warningLines)
+      if (headers.empty() && (warningsOnly ||
+          (output.find("undefined reference to") == std::string_view::npos &&
+           output.find("undefined symbol:") == std::string_view::npos &&
+           output.find("multiple definition of") == std::string_view::npos &&
+           output.find("duplicate symbol") == std::string_view::npos)))
+        return std::string(output);
+      std::string retained;
+      retained.reserve(output.size());
+      bool suppressExcerpt = false;
+      std::size_t begin = 0;
+      while (begin < output.size())
       {
-        const auto parsed = build::parse_build_warning(line);
-
-        if (parsed)
+        const auto end = output.find('\n', begin);
+        const auto length = end == std::string_view::npos ? output.size() - begin : end - begin;
+        const auto line = output.substr(begin, length);
+        if (headers.contains(std::string(line)) ||
+            (!warningsOnly && (line.find("undefined reference to") != std::string_view::npos ||
+                              line.find("undefined symbol:") != std::string_view::npos ||
+                              line.find("multiple definition of") != std::string_view::npos ||
+                              line.find("duplicate symbol") != std::string_view::npos)))
+          suppressExcerpt = true;
+        else if (!suppressExcerpt || !compiler_excerpt_line(line))
         {
-          warnings.push_back(*parsed);
-          continue;
+          suppressExcerpt = false;
+          retained.append(output.substr(begin, length));
+          if (end != std::string_view::npos) retained.push_back('\n');
         }
-
-        build::BuildWarning warning;
-        warning.raw = line;
-        warnings.push_back(warning);
+        if (end == std::string_view::npos) break;
+        begin = end + 1;
       }
-
-      build::print_build_warnings_summary(
-          std::cout,
-          warnings,
-          total);
+      return retained;
     }
 
     static std::vector<build::BuildWarning> collect_all_build_warnings(
@@ -3296,11 +3284,6 @@ namespace vix::commands::BuildCommand
              std::to_string(limit));
       }
       return 0;
-    }
-
-    static void print_graph_warnings_modern(const std::string &output)
-    {
-      print_compiler_warnings_summary(output);
     }
 
     static std::string explain_display_path(const fs::path &path)
@@ -4685,8 +4668,8 @@ namespace vix::commands::BuildCommand
                 build_print_phase_timings(
                     phaseTimings);
 
-                print_graph_warnings_modern(
-                    graphResult.output);
+                vix::cli::ErrorHandler::printCompilerWarnings(
+                    graphResult.output, opt_.verbose);
 
                 /*
                  * LiveBuild owns the compact presentation for the normal mode.
@@ -5303,14 +5286,33 @@ namespace vix::commands::BuildCommand
     if (nativeBuild)
     {
       const auto &built = *nativeBuild;
-      if (!opt.quiet && !built.output.empty()) std::cout << built.output;
       if (!built.success())
       {
-        if (built.code != vix::cli::project::native::NativeDevelopmentErrorCode::build_failure ||
-            !vix::cli::ErrorHandler::printCompilerOrLinkerErrors(built.diagnostic, opt.verbose))
+        // Build tools may forward compiler stderr through their own stdout.
+        // Inspect both observed streams, even when the build tool also emits
+        // unrelated status text on stderr.
+        std::string diagnosticText = built.output;
+        diagnosticText += built.stderrOutput;
+        if (diagnosticText.empty()) diagnosticText = built.diagnostic;
+        const bool rendered = built.code == vix::cli::project::native::NativeDevelopmentErrorCode::build_failure &&
+          vix::cli::ErrorHandler::printCompilerOrLinkerErrors(diagnosticText, opt.verbose);
+        if (!opt.quiet && !built.output.empty())
+          std::cout << (rendered ?
+            without_presented_compiler_findings(built.output, false) : built.output);
+        if (!rendered)
           error("native build failed: " + built.diagnostic);
       }
-      else if (!opt.quiet) success("Build succeeded.");
+      else if (!opt.quiet)
+      {
+        std::cout << without_presented_compiler_findings(built.output, true);
+        std::cerr << without_presented_compiler_findings(built.stderrOutput, true);
+        std::string compilerOutput = built.output;
+        compilerOutput += built.stderrOutput;
+        vix::cli::ErrorHandler::printCompilerWarnings(compilerOutput, opt.verbose);
+        success("Build succeeded.");
+      }
+      if (!built.captureComplete)
+        std::cerr << "  = note: native build diagnostic capture is incomplete; inspect the retained backend logs\n";
       buildCode = built.exitCode;
     }
     else

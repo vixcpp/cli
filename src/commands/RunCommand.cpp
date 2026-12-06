@@ -445,9 +445,9 @@ namespace
 
       if (!handled)
       {
-        if (cancellableWatch && !rr.printed_live && !log.empty())
-          std::cerr << log;
-        error(failureContext + " (exit code " + std::to_string(runExit) + ").");
+        if (!rr.printed_live)
+          vix::commands::RunCommand::detail::emit_captured_program_output(rr);
+        std::cerr << "program exited with status " << runExit << "\n";
       }
 
       return runExit;

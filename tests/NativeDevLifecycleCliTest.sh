@@ -96,7 +96,7 @@ CPP
 (cd "$PROJECT" && "$VIX_BIN" dev app --cwd runtime -- spawn) >"$ROOT/dev.out" 2>"$ROOT/dev.err" &
 DEV_PID=$!
 wait_for_text "$ROOT/dev.out" "VIX_DEV_VALUE=1 ARG=spawn" "initial build/run and argument forwarding"
-wait_for_text "$ROOT/dev.out" "VIX_DEV_STDERR_MARKER" "application stderr visibility"
+wait_for_text "$ROOT/dev.err" "VIX_DEV_STDERR_MARKER" "application stderr identity"
 APP_PID_1="$(cat "$PROJECT/runtime/app.pid")"
 
 cat >"$PROJECT/value.hpp" <<'HPP'

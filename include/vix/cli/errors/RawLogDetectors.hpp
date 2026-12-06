@@ -22,13 +22,14 @@ namespace vix::cli::errors
    * @brief Structured evidence captured from a completed runtime process.
    *
    * Text emitted by the application is not, by itself, evidence of a runtime
-   * fault. Signal termination and recognized sanitizer diagnostics provide
-   * the provenance required before runtime error rules may classify a run.
+   * fault. A native termination signal is observed process evidence. Sanitizer
+   * text is never authoritative without a separately corroborated report.
    */
   struct RuntimeCrashEvidence final
   {
     bool terminatedBySignal{false};
     int termSignal{0};
+    bool corroboratedReport{false};
   };
 
   class RawLogDetectors

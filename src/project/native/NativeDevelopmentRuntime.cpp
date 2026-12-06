@@ -870,11 +870,59 @@ namespace vix::cli::project::native
         prepared.snapshot = std::move(*result.snapshot);
         return success(silentSuccessfulBuild ? std::string{} : std::move(result.output));
       }
-      const auto result = execute(std::move(command));
-      if (!result.success())
-        return failure(result.errorMessage.empty() ? result.output : result.errorMessage,
-                       result.exitCode == 0 ? 1 : result.exitCode, NativeDevelopmentErrorCode::build_failure);
-      return success(silentSuccessfulBuild ? std::string{} : result.output);
+      // CMake's progress belongs to stdout; compiler diagnostics belong to
+      // stderr. Keep complete raw streams on disk while retaining only a
+      // bounded prefix for semantic interpretation and the command result.
+      std::ofstream stdoutLog(prepared.buildRoot / "vix-build-stdout.log",
+                              std::ios::binary | std::ios::trunc);
+      std::ofstream stderrLog(prepared.buildRoot / "vix-build-stderr.log",
+                              std::ios::binary | std::ios::trunc);
+      struct BuildLogSink
+      {
+        std::ofstream *out;
+        std::ofstream *err;
+      } logs{&stdoutLog, &stderrLog};
+      vix::engine::process::Command processCommand;
+      processCommand.argv = std::move(command);
+      processCommand.mergeStdErr = false;
+      vix::engine::process::ObservationOptions observationOptions;
+      observationOptions.retainedBytes = 1024 * 1024;
+      if (stdoutLog && stderrLog)
+      {
+        observationOptions.sink.context = &logs;
+        observationOptions.sink.write = [](void *context,
+            vix::engine::process::OutputStream stream,
+            std::string_view bytes) noexcept -> bool
+        {
+          auto &sink = *static_cast<BuildLogSink *>(context);
+          auto &file = stream == vix::engine::process::OutputStream::stdout_stream ?
+            *sink.out : *sink.err;
+          file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+          return file.good();
+        };
+      }
+      auto observed = vix::engine::process::observe(processCommand, observationOptions);
+      stdoutLog.flush();
+      stderrLog.flush();
+      const bool complete = observed.captureComplete && observed.evidenceComplete &&
+        !observed.sinkClosed && stdoutLog.good() && stderrLog.good();
+      if (!observed.started || observed.exitCode != 0)
+      {
+        const std::string diagnostic = observed.errorMessage.empty() ?
+          (observed.stderrEvidence.empty() ? observed.stdoutEvidence : observed.stderrEvidence) :
+          observed.errorMessage;
+        auto failed = failure(diagnostic, observed.exitCode == 0 ? 1 : observed.exitCode,
+          NativeDevelopmentErrorCode::build_failure, std::nullopt,
+          std::move(observed.stdoutEvidence));
+        failed.stderrOutput = std::move(observed.stderrEvidence);
+        failed.captureComplete = complete;
+        return failed;
+      }
+      auto built = success(silentSuccessfulBuild ? std::string{} :
+                           std::move(observed.stdoutEvidence));
+      built.stderrOutput = std::move(observed.stderrEvidence);
+      built.captureComplete = complete;
+      return built;
     }
   } // namespace
 

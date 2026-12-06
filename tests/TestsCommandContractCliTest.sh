@@ -91,4 +91,35 @@ fi
 grep -Fq -- '--ctest is available only for external CMake projects.' <<<"$output" ||
   fail "native CTest rejection was not clear"
 
+NATIVE_FAILURE="$ROOT/native-failure"
+mkdir -p "$NATIVE_FAILURE"
+cat >"$NATIVE_FAILURE/vix.toml" <<'TOML'
+format = 1
+[project]
+name = "native-test-failure"
+[[targets]]
+name = "app"
+kind = "executable"
+sources = ["main.cpp"]
+[[tests]]
+name = "failing"
+target = "app"
+TOML
+cat >"$NATIVE_FAILURE/main.cpp" <<'CPP'
+#include <iostream>
+int main() { std::cout << "NATIVE_CTEST_FAILURE_MARKER\n"; return 23; }
+CPP
+if "$VIX_BIN" test --dir "$NATIVE_FAILURE" >"$NATIVE_FAILURE/stdout" 2>"$NATIVE_FAILURE/stderr"; then
+  fail "failing native CTest unexpectedly succeeded"
+else
+  NATIVE_STATUS=$?
+fi
+[[ "$NATIVE_STATUS" -ne 0 ]] || fail "native CTest exit status was lost"
+[[ "$(grep -Fc 'NATIVE_CTEST_FAILURE_MARKER' "$NATIVE_FAILURE/stdout")" -eq 1 ]] ||
+  fail "native CTest output was omitted or duplicated"
+[[ "$(grep -Fc 'error[R0000]:' "$NATIVE_FAILURE/stderr")" -eq 1 ]] ||
+  fail "native CTest failure summary was omitted or duplicated"
+! grep -Fq 'NATIVE_CTEST_FAILURE_MARKER' "$NATIVE_FAILURE/stderr" ||
+  fail "native CTest output was repeated on stderr"
+
 echo "TestsCommandContractCliTest passed"

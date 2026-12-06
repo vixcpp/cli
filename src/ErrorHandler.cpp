@@ -384,9 +384,13 @@ namespace
       return true;
     }
     if (warningsOnly) return false;
-    const auto marker = boundedInput.find("undefined reference to") != std::string::npos ?
+    const auto unresolved = boundedInput.find("undefined reference to") != std::string::npos ?
       boundedInput.find("undefined reference to") :
       boundedInput.find("undefined symbol:");
+    const auto duplicate = boundedInput.find("multiple definition of") != std::string::npos ?
+      boundedInput.find("multiple definition of") :
+      boundedInput.find("duplicate symbol");
+    const auto marker = unresolved != std::string::npos ? unresolved : duplicate;
     if (marker != std::string::npos)
     {
       const auto lineStart = boundedInput.rfind('\n', marker);
@@ -395,11 +399,12 @@ namespace
         lineEnd == std::string::npos ? std::string::npos :
         lineEnd - (lineStart == std::string::npos ? 0 : lineStart + 1));
       d::Diagnostic finding;
-      finding.identity = "linker.unresolved_symbol";
+      finding.identity = unresolved != std::string::npos ?
+        "linker.unresolved_symbol" : "linker.duplicate_symbol";
       finding.origin = "linker";
       finding.basis = d::ClaimBasis::backend_reported;
       finding.title = title.size() <= 4096 ? title :
-        "unresolved symbol (backend message exceeds presentation limit)";
+        "linker diagnostic exceeds presentation limit";
       d::present_diagnostic(finding, d::Category::linker, std::cerr,
                             {d::ColorMode::automatic, verbose});
       if (!parsed.complete || title.size() > 4096)

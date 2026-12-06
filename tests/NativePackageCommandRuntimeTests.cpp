@@ -6,7 +6,7 @@
 #include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <algorithm>
-#include <cassert>
+#include <cstdio>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -21,6 +21,14 @@
 #include <variant>
 
 using namespace vix::cli::project::native;
+
+// Keep fixture checks active in Release builds, where assert is compiled out.
+#define CHECK(expression) do { \
+  if (!(expression)) { \
+    std::fprintf(stderr, "check failed at %s:%d: %s\n", __FILE__, __LINE__, #expression); \
+    std::abort(); \
+  } \
+} while (false)
 
 namespace
 {
@@ -47,7 +55,7 @@ namespace
     std::ofstream output(path, std::ios::binary | std::ios::trunc);
     output << text;
     output.close();
-    assert(output.good());
+    CHECK(output.good());
     return path.string();
   }
 
@@ -117,49 +125,49 @@ namespace
   void command_parser_tests()
   {
     auto parsed = parse_native_add_arguments({"fmt/fmt", "--version", "compatible=10.2.0"});
-    assert(parsed.valid());
-    assert(parsed.value->requirement);
+    CHECK(parsed.valid());
+    CHECK(parsed.value->requirement);
     const auto &registry = std::get<RegistryRequirement>(parsed.value->requirement->source);
-    assert(registry.identity.registry == "vix" && registry.identity.publisher == "fmt" &&
+    CHECK(registry.identity.registry == "vix" && registry.identity.publisher == "fmt" &&
       registry.identity.name == "fmt");
 
     parsed = parse_native_add_arguments({"acme/math", "--registry", "corp", "--version", "exact=2.1.0"});
-    assert(parsed.valid());
-    assert(std::get<RegistryRequirement>(parsed.value->requirement->source).identity.registry == "corp");
+    CHECK(parsed.valid());
+    CHECK(std::get<RegistryRequirement>(parsed.value->requirement->source).identity.registry == "corp");
     parsed = parse_native_add_arguments({"acme/math", "--registry", "corp"});
-    assert(parsed.valid() && parsed.value->implicitStableRegistry &&
+    CHECK(parsed.valid() && parsed.value->implicitStableRegistry &&
       parsed.value->implicitStableRegistry->registry == "corp");
     parsed = parse_native_add_arguments({"fmt/fmt"});
-    assert(parsed.valid() && parsed.value->implicitStableRegistry &&
+    CHECK(parsed.valid() && parsed.value->implicitStableRegistry &&
       parsed.value->implicitStableRegistry->registry == "vix");
-    assert(!parse_native_add_arguments({"bad//name", "--version", "exact=1.0.0"}).valid());
-    assert(!parse_native_add_arguments({"fmt/fmt", "--version", "nonsense=1.0.0"}).valid());
+    CHECK(!parse_native_add_arguments({"bad//name", "--version", "exact=1.0.0"}).valid());
+    CHECK(!parse_native_add_arguments({"fmt/fmt", "--version", "nonsense=1.0.0"}).valid());
 
     parsed = parse_native_add_arguments({"https://example.org/acme/math.git", "--commit",
       "0123456789abcdef0123456789abcdef01234567"});
-    assert(parsed.valid());
-    assert(parsed.value->requirement && std::holds_alternative<GitRequirement>(parsed.value->requirement->source));
+    CHECK(parsed.valid());
+    CHECK(parsed.value->requirement && std::holds_alternative<GitRequirement>(parsed.value->requirement->source));
     parsed = parse_native_add_arguments({"git@example.org:acme/math.git", "--branch", "release/1.x"});
-    assert(parsed.valid());
+    CHECK(parsed.valid());
     parsed = parse_native_add_arguments({"git@example.org:acme/math.git"});
-    assert(parsed.valid() && parsed.value->implicitDefaultBranch);
+    CHECK(parsed.valid() && parsed.value->implicitDefaultBranch);
     parsed = parse_native_add_arguments({"https://example.org/acme/math.git", "--tag", "v1.2"});
-    assert(parsed.valid());
+    CHECK(parsed.valid());
     parsed = parse_native_add_arguments({"https://example.org/acme/math.git"});
-    assert(parsed.valid() && parsed.value->implicitDefaultBranch);
-    assert(!parse_native_add_arguments({"https://example.org/acme/math.git", "--branch", "main",
+    CHECK(parsed.valid() && parsed.value->implicitDefaultBranch);
+    CHECK(!parse_native_add_arguments({"https://example.org/acme/math.git", "--branch", "main",
       "--tag", "v1"}).valid());
-    assert(!parse_native_add_arguments({"owner/repo", "--branch", "main"}).valid());
+    CHECK(!parse_native_add_arguments({"owner/repo", "--branch", "main"}).valid());
 
     auto removal = parse_native_remove_arguments({"fmt/fmt"});
-    assert(removal.valid() && std::get<RegistryPackageIdentity>(removal.value->identity).registry == "vix");
+    CHECK(removal.valid() && std::get<RegistryPackageIdentity>(removal.value->identity).registry == "vix");
     removal = parse_native_remove_arguments({"fmt/fmt", "--registry", "corp"});
-    assert(removal.valid() && std::get<RegistryPackageIdentity>(removal.value->identity).registry == "corp");
+    CHECK(removal.valid() && std::get<RegistryPackageIdentity>(removal.value->identity).registry == "corp");
     removal = parse_native_remove_arguments({"https://example.org/acme/math.git"});
-    assert(removal.valid() && std::holds_alternative<GitPackageIdentity>(removal.value->identity));
-    assert(!parse_native_remove_arguments({"fmt/fmt", "--version", "exact=1.0.0"}).valid());
-    assert(parse_native_update_arguments({}).valid());
-    assert(!parse_native_update_arguments({"fmt/fmt"}).valid());
+    CHECK(removal.valid() && std::holds_alternative<GitPackageIdentity>(removal.value->identity));
+    CHECK(!parse_native_remove_arguments({"fmt/fmt", "--version", "exact=1.0.0"}).valid());
+    CHECK(parse_native_update_arguments({}).valid());
+    CHECK(!parse_native_update_arguments({"fmt/fmt"}).valid());
   }
 
   void runtime_configuration_tests()
@@ -167,7 +175,7 @@ namespace
     namespace fs = std::filesystem;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto root = fs::temp_directory_path() / ("vix-runtime-config-" + std::to_string(nonce));
-    assert(fs::create_directories(root));
+    CHECK(fs::create_directories(root));
     const auto valid = R"toml(format = 1
 
 [[registry]]
@@ -194,52 +202,52 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )toml";
     const auto path = fs::path{write_config(root / "registries.toml", valid)};
     auto result = load_registry_runtime_configuration(path);
-    assert(result.valid());
-    assert(result.configuration->registries.size() == 2);
-    assert(result.configuration->registries[0].id == "vix");
-    assert(result.configuration->registries[0].locations.size() == 2);
-    assert(result.configuration->registries[0].locations[0].descriptor == "https://mirror.example");
-    assert(result.configuration->authorities.size() == 2);
-    assert(result.configuration->authorities[0].registryId == "vix" &&
+    CHECK(result.valid());
+    CHECK(result.configuration->registries.size() == 2);
+    CHECK(result.configuration->registries[0].id == "vix");
+    CHECK(result.configuration->registries[0].locations.size() == 2);
+    CHECK(result.configuration->registries[0].locations[0].descriptor == "https://mirror.example");
+    CHECK(result.configuration->authorities.size() == 2);
+    CHECK(result.configuration->authorities[0].registryId == "vix" &&
       result.configuration->authorities[0].authorityId == "root");
-    assert(result.configuration->trustedKeys.size() == 1);
-    assert(result.configuration->trustedKeys[0].keys.size() == 2);
+    CHECK(result.configuration->trustedKeys.size() == 1);
+    CHECK(result.configuration->trustedKeys[0].keys.size() == 2);
     std::string runtimeDiagnostic;
     auto configuredRuntime = OnlinePackageMetadataRuntime::create(*result.configuration,
       root / "metadata-configured", root / "git-configured", runtimeDiagnostic);
-    assert(configuredRuntime && configuredRuntime->has_registry("vix") &&
+    CHECK(configuredRuntime && configuredRuntime->has_registry("vix") &&
       configuredRuntime->has_registry("corp"));
 
     auto malformed = load_registry_runtime_configuration(write_config(root / "duplicate.toml",
       "format=1\n[[registry]]\nid='vix'\nauthority-id='a'\nlocations=['https://a']\n"
       "[[registry]]\nid='vix'\nauthority-id='b'\nlocations=['https://b']\n"));
-    assert(!malformed.valid());
+    CHECK(!malformed.valid());
     malformed = load_registry_runtime_configuration(write_config(root / "unsupported-format.toml", "format=2\n"));
-    assert(!malformed.valid());
+    CHECK(!malformed.valid());
     malformed = load_registry_runtime_configuration(write_config(root / "duplicate-key.toml",
       "format=1\n[[trusted-key]]\nauthority-id='a'\nkey-id='k'\nalgorithm='ed25519'\npublic-key='" +
       std::string(64, 'a') + "'\n[[trusted-key]]\nauthority-id='a'\nkey-id='k'\nalgorithm='ed25519'\npublic-key='" +
       std::string(64, 'b') + "'\n"));
-    assert(!malformed.valid());
+    CHECK(!malformed.valid());
     malformed = load_registry_runtime_configuration(write_config(root / "bad-key.toml",
       "format=1\n[[trusted-key]]\nauthority-id='a'\nkey-id='k'\nalgorithm='ed25519'\npublic-key='bad'\n"));
-    assert(!malformed.valid());
+    CHECK(!malformed.valid());
     malformed = load_registry_runtime_configuration(write_config(root / "bad-algorithm.toml",
       "format=1\n[[trusted-key]]\nauthority-id='a'\nkey-id='k'\nalgorithm='rsa'\npublic-key='" +
       std::string(64, 'a') + "'\n"));
-    assert(!malformed.valid());
+    CHECK(!malformed.valid());
     malformed = load_registry_runtime_configuration(write_config(root / "http.toml",
       "format=1\n[[registry]]\nid='vix'\nauthority-id='a'\nlocations=['http://example.org']\n"));
-    assert(!malformed.valid());
+    CHECK(!malformed.valid());
     malformed = load_registry_runtime_configuration(write_config(root / "unknown-scheme.toml",
       "format=1\n[[registry]]\nid='vix'\nauthority-id='a'\nlocations=['ftp://example.org']\n"));
-    assert(!malformed.valid());
+    CHECK(!malformed.valid());
     malformed = load_registry_runtime_configuration(write_config(root / "remote-file.toml",
       "format=1\n[[registry]]\nid='vix'\nauthority-id='a'\nlocations=['file://host/path']\n"));
-    assert(!malformed.valid());
+    CHECK(!malformed.valid());
 
     const auto missing = load_registry_runtime_configuration(root / "missing.toml");
-    assert(missing.valid() && missing.configuration->registries.empty());
+    CHECK(missing.valid() && missing.configuration->registries.empty());
     const auto oldConfig = std::getenv("XDG_CONFIG_HOME") ? std::optional<std::string>{std::getenv("XDG_CONFIG_HOME")} : std::nullopt;
     const auto oldState = std::getenv("XDG_STATE_HOME") ? std::optional<std::string>{std::getenv("XDG_STATE_HOME")} : std::nullopt;
     const auto oldHome = std::getenv("HOME") ? std::optional<std::string>{std::getenv("HOME")} : std::nullopt;
@@ -248,15 +256,15 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     set_environment("XDG_CONFIG_HOME", (root / "xdg-config").string());
     set_environment("XDG_STATE_HOME", (root / "xdg-state").string());
     clear_environment("VIX_REGISTRY_CONFIG");
-    assert(registry_runtime_configuration_path() == root / "xdg-config/vix/registries.toml");
-    assert(metadata_state_path() == root / "xdg-state/vix/metadata");
+    CHECK(registry_runtime_configuration_path() == root / "xdg-config/vix/registries.toml");
+    CHECK(metadata_state_path() == root / "xdg-state/vix/metadata");
     set_environment("VIX_REGISTRY_CONFIG", path.string());
-    assert(registry_runtime_configuration_path() == path);
+    CHECK(registry_runtime_configuration_path() == path);
     clear_environment("VIX_REGISTRY_CONFIG");
     set_environment("XDG_CONFIG_HOME", "");
-    assert(registry_runtime_configuration_path() == root / ".config/vix/registries.toml");
+    CHECK(registry_runtime_configuration_path() == root / ".config/vix/registries.toml");
     set_environment("XDG_STATE_HOME", "");
-    assert(metadata_state_path() == root / ".local/state/vix/metadata");
+    CHECK(metadata_state_path() == root / ".local/state/vix/metadata");
     if (oldConfig) set_environment("XDG_CONFIG_HOME", *oldConfig); else clear_environment("XDG_CONFIG_HOME");
     if (oldState) set_environment("XDG_STATE_HOME", *oldState); else clear_environment("XDG_STATE_HOME");
     if (oldHome) set_environment("HOME", *oldHome); else clear_environment("HOME");
@@ -265,7 +273,7 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     RegistryRuntimeConfiguration empty;
     std::string diagnostic;
     auto runtime = OnlinePackageMetadataRuntime::create(empty, root / "metadata", root / "git", diagnostic);
-    assert(runtime && !runtime->has_registry("vix"));
+    CHECK(runtime && !runtime->has_registry("vix"));
     fs::remove_all(root);
   }
 
@@ -274,11 +282,11 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     namespace fs = std::filesystem;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
     const auto root = fs::temp_directory_path() / ("vix-command-flow-" + std::to_string(nonce));
-    assert(fs::create_directories(root));
+    CHECK(fs::create_directories(root));
     NativeProject project;
     project.name = "command-flow";
     const auto manifest = serialize_native_manifest(project);
-    assert(manifest.valid());
+    CHECK(manifest.valid());
     {
       std::ofstream output(root / "vix.toml", std::ios::binary);
       output << *manifest.text;
@@ -286,7 +294,7 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
       legacy << "ignored";
       std::ofstream legacyApp(root / "vix.app", std::ios::binary);
       legacyApp << "ignored app";
-      assert(output.good() && legacy.good() && legacyApp.good());
+      CHECK(output.good() && legacy.good() && legacyApp.good());
     }
 
     CommandMetadataSource source;
@@ -294,15 +302,15 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     Version registryVersion{1, 2, 0, std::nullopt};
     source.releases.push_back({identity, registryVersion, content_digest,
       registry_contract(identity, registryVersion)});
-    assert(run_native_add_command_with_source({"fmt/fmt", "--version", "compatible=1.0.0"}, root, source) == 0);
+    CHECK(run_native_add_command_with_source({"fmt/fmt", "--version", "compatible=1.0.0"}, root, source) == 0);
     auto resolvedLock = read_file(root / "vix.lock");
-    assert(!resolvedLock.empty() && source.registryCalls == 1);
+    CHECK(!resolvedLock.empty() && source.registryCalls == 1);
     const auto manifestAfterRegistryAdd = read_file(root / "vix.toml");
     const auto failedAdd = run_native_add_command_with_source(
       {"missing/pkg", "--version", "exact=1.0.0"}, root, source);
-    assert(failedAdd != 0);
-    assert(read_file(root / "vix.toml") == manifestAfterRegistryAdd);
-    assert(read_file(root / "vix.lock") == resolvedLock);
+    CHECK(failedAdd != 0);
+    CHECK(read_file(root / "vix.toml") == manifestAfterRegistryAdd);
+    CHECK(read_file(root / "vix.lock") == resolvedLock);
 
     const RegistryPackageIdentity inferredIdentity{"vix", "acme", "math"};
     const Version stableOlder{1, 0, 0, std::nullopt};
@@ -314,13 +322,13 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
       registry_contract(inferredIdentity, prereleaseNewer)});
     source.releases.push_back({inferredIdentity, stableNewest, content_digest,
       registry_contract(inferredIdentity, stableNewest)});
-    assert(run_native_add_command_with_source({"acme/math"}, root, source) == 0);
+    CHECK(run_native_add_command_with_source({"acme/math"}, root, source) == 0);
     auto inferredManifest = parse_native_manifest_file(root / "vix.toml");
-    assert(inferredManifest.valid());
+    CHECK(inferredManifest.valid());
     const auto &inferredRequirement = std::get<RegistryRequirement>(inferredManifest.value->packages.back().source);
-    assert(inferredRequirement.identity == inferredIdentity);
+    CHECK(inferredRequirement.identity == inferredIdentity);
     const auto &inferredVersion = std::get<CompatibleVersion>(inferredRequirement.version).version;
-    assert(inferredVersion == stableNewest);
+    CHECK(inferredVersion == stableNewest);
 
     const auto beforeNoStableManifest = read_file(root / "vix.toml");
     const auto beforeNoStableLock = read_file(root / "vix.lock");
@@ -328,19 +336,19 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     const Version onlyPrerelease{9, 0, 0, std::string{"rc.1"}};
     source.releases.push_back({noStableIdentity, onlyPrerelease, content_digest,
       registry_contract(noStableIdentity, onlyPrerelease)});
-    assert(run_native_add_command_with_source({"acme/preview-only"}, root, source) != 0);
-    assert(read_file(root / "vix.toml") == beforeNoStableManifest);
-    assert(read_file(root / "vix.lock") == beforeNoStableLock);
+    CHECK(run_native_add_command_with_source({"acme/preview-only"}, root, source) != 0);
+    CHECK(read_file(root / "vix.toml") == beforeNoStableManifest);
+    CHECK(read_file(root / "vix.lock") == beforeNoStableLock);
 
     const auto beforeGitDiscoveryFailureManifest = read_file(root / "vix.toml");
     const auto beforeGitDiscoveryFailureLock = read_file(root / "vix.lock");
     CommandGitDefaults missingGitDefaults;
     missingGitDefaults.fail = true;
-    assert(run_native_add_command_with_source({"https://example.invalid/org/unavailable.git"},
+    CHECK(run_native_add_command_with_source({"https://example.invalid/org/unavailable.git"},
       root, source, &missingGitDefaults) != 0);
-    assert(missingGitDefaults.calls == 1);
-    assert(read_file(root / "vix.toml") == beforeGitDiscoveryFailureManifest);
-    assert(read_file(root / "vix.lock") == beforeGitDiscoveryFailureLock);
+    CHECK(missingGitDefaults.calls == 1);
+    CHECK(read_file(root / "vix.toml") == beforeGitDiscoveryFailureManifest);
+    CHECK(read_file(root / "vix.lock") == beforeGitDiscoveryFailureLock);
 
     const std::string repository{"https://example.invalid/org/math.git"};
     const GitRevisionRequirement branch{BranchRevision{"main"}};
@@ -353,16 +361,16 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     gitDefaults.branch = "trunk";
     const GitRevisionRequirement trunk{BranchRevision{"trunk"}};
     source.git->requestedRevision = trunk;
-    assert(run_native_add_command_with_source({repository}, root, source, &gitDefaults) == 0);
-    assert(gitDefaults.calls == 1);
+    CHECK(run_native_add_command_with_source({repository}, root, source, &gitDefaults) == 0);
+    CHECK(gitDefaults.calls == 1);
     const auto manifestAfterBothAdds = read_file(root / "vix.toml");
-    assert(manifestAfterBothAdds != manifestAfterRegistryAdd);
+    CHECK(manifestAfterBothAdds != manifestAfterRegistryAdd);
     auto afterImplicitGit = parse_native_manifest_file(root / "vix.toml");
-    assert(afterImplicitGit.valid());
+    CHECK(afterImplicitGit.valid());
     const auto gitRoot = std::find_if(afterImplicitGit.value->packages.begin(), afterImplicitGit.value->packages.end(),
       [](const auto &requirement) { return std::holds_alternative<GitRequirement>(requirement.source); });
-    assert(gitRoot != afterImplicitGit.value->packages.end());
-    assert(std::get<BranchRevision>(std::get<GitRequirement>(gitRoot->source).revision).value == "trunk");
+    CHECK(gitRoot != afterImplicitGit.value->packages.end());
+    CHECK(std::get<BranchRevision>(std::get<GitRequirement>(gitRoot->source).revision).value == "trunk");
     const int discoveriesBeforeOverrides = gitDefaults.calls;
     const std::vector<std::pair<std::vector<std::string>, GitRevisionRequirement>> overrides{
       {{repository, "--branch", "main"}, BranchRevision{"main"}},
@@ -373,15 +381,15 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     for (const auto &[arguments, revision] : overrides)
     {
       const auto overrideRoot = root / ("explicit-git-" + std::to_string(overrideIndex++));
-      assert(fs::create_directories(overrideRoot));
+      CHECK(fs::create_directories(overrideRoot));
       std::ofstream output(overrideRoot / "vix.toml", std::ios::binary);
       output << *manifest.text;
       output.close();
-      assert(output.good());
+      CHECK(output.good());
       source.git->requestedRevision = revision;
-      assert(run_native_add_command_with_source(arguments, overrideRoot, source, &gitDefaults) == 0);
+      CHECK(run_native_add_command_with_source(arguments, overrideRoot, source, &gitDefaults) == 0);
     }
-    assert(gitDefaults.calls == discoveriesBeforeOverrides);
+    CHECK(gitDefaults.calls == discoveriesBeforeOverrides);
     source.git->requestedRevision = trunk;
     const auto beforeUpdateLock = read_file(root / "vix.lock");
 
@@ -390,13 +398,13 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
       registry_contract(identity, registryVersion)});
     const std::string updatedCommit{"1123456789abcdef0123456789abcdef01234567"};
     source.git->commit = updatedCommit;
-    assert(run_native_update_command_with_source({}, root, source) == 0);
-    assert(read_file(root / "vix.toml") == manifestAfterBothAdds);
-    assert(read_file(root / "vix.lock") != beforeUpdateLock);
+    CHECK(run_native_update_command_with_source({}, root, source) == 0);
+    CHECK(read_file(root / "vix.toml") == manifestAfterBothAdds);
+    CHECK(read_file(root / "vix.lock") != beforeUpdateLock);
 
-    assert(run_native_remove_command_with_source({"fmt/fmt"}, root, source) == 0);
+    CHECK(run_native_remove_command_with_source({"fmt/fmt"}, root, source) == 0);
     auto remaining = parse_native_manifest_file(root / "vix.toml");
-    assert(remaining.valid() && remaining.value->packages.size() == 2);
+    CHECK(remaining.valid() && remaining.value->packages.size() == 2);
     const auto hasRegistryRoot = [&](const RegistryPackageIdentity &expected)
     {
       return std::any_of(remaining.value->packages.begin(), remaining.value->packages.end(),
@@ -415,25 +423,25 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
           return git && git->normalizedRepository == expectedRepository;
         });
     };
-    assert(!hasRegistryRoot(identity));
-    assert(hasRegistryRoot(inferredIdentity));
-    assert(hasGitRoot(repository));
+    CHECK(!hasRegistryRoot(identity));
+    CHECK(hasRegistryRoot(inferredIdentity));
+    CHECK(hasGitRoot(repository));
     const int sourceCallsBeforeGitRemove = source.registryCalls + source.gitCalls;
-    assert(run_native_remove_command_with_source({repository}, root, source) == 0);
-    assert(source.registryCalls + source.gitCalls > sourceCallsBeforeGitRemove);
+    CHECK(run_native_remove_command_with_source({repository}, root, source) == 0);
+    CHECK(source.registryCalls + source.gitCalls > sourceCallsBeforeGitRemove);
     remaining = parse_native_manifest_file(root / "vix.toml");
-    assert(remaining.valid() && remaining.value->packages.size() == 1);
-    assert(!hasRegistryRoot(identity));
-    assert(hasRegistryRoot(inferredIdentity));
-    assert(!hasGitRoot(repository));
-    assert(fs::exists(root / "vix.lock"));
+    CHECK(remaining.valid() && remaining.value->packages.size() == 1);
+    CHECK(!hasRegistryRoot(identity));
+    CHECK(hasRegistryRoot(inferredIdentity));
+    CHECK(!hasGitRoot(repository));
+    CHECK(fs::exists(root / "vix.lock"));
 
     const int sourceCallsBeforeLastRemove = source.registryCalls + source.gitCalls;
-    assert(run_native_remove_command_with_source({"acme/math"}, root, source) == 0);
-    assert(source.registryCalls + source.gitCalls == sourceCallsBeforeLastRemove);
+    CHECK(run_native_remove_command_with_source({"acme/math"}, root, source) == 0);
+    CHECK(source.registryCalls + source.gitCalls == sourceCallsBeforeLastRemove);
     remaining = parse_native_manifest_file(root / "vix.toml");
-    assert(remaining.valid() && remaining.value->packages.empty());
-    assert(!fs::exists(root / "vix.lock"));
+    CHECK(remaining.valid() && remaining.value->packages.empty());
+    CHECK(!fs::exists(root / "vix.lock"));
     fs::remove_all(root);
   }
 }

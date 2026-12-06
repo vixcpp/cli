@@ -304,6 +304,42 @@ namespace
     return expression;
   }
 
+  static int execute_ctest_observed(const std::vector<std::string> &argv)
+  {
+    namespace process = vix::engine::process;
+    process::Command command;
+    command.argv = argv;
+    command.mergeStdErr = false;
+    process::ObservationOptions options;
+    // CTest owns its human-readable log. Forward it once, on its original
+    // stream; retain only a bounded prefix, not a second replay copy.
+    options.retainedBytes = 64 * 1024;
+    options.sink.write = [](void *, process::OutputStream stream, std::string_view bytes) noexcept {
+      FILE *sink = stream == process::OutputStream::stdout_stream ? stdout : stderr;
+      return std::fwrite(bytes.data(), 1, bytes.size(), sink) == bytes.size() &&
+        std::fflush(sink) == 0;
+    };
+    const auto result = process::observe(command, options);
+    const bool captureFailed = !result.captureComplete || result.sinkClosed;
+    if (!result.started || result.exitCode != 0 || captureFailed)
+    {
+      namespace d = vix::cli::diagnostics;
+      d::Diagnostic diagnostic;
+      diagnostic.identity = "runtime.unrecognized";
+      diagnostic.domainCode = "ctest.process";
+      diagnostic.origin = "CTest";
+      diagnostic.title = !result.started ? "unable to start CTest" :
+        captureFailed ? "CTest output capture is incomplete" :
+        "external tests exited with status " + std::to_string(result.exitCode);
+      if (!result.errorMessage.empty()) diagnostic.notes.push_back(result.errorMessage);
+      if (result.terminatingSignal != 0)
+        diagnostic.notes.push_back("terminated by signal " + std::to_string(result.terminatingSignal));
+      d::present_diagnostic(diagnostic, d::Category::runtime, std::cerr);
+      return result.exitCode == 0 ? 1 : result.exitCode;
+    }
+    return 0;
+  }
+
   static int run_normalized_cmake_tests(
       const vix::commands::TestsCommand::detail::Options &opt)
   {
@@ -334,15 +370,7 @@ namespace
     {
       const auto argv = vix::cli::project::cmake::ctest_execution_argv(
           backendDirectory, std::nullopt, std::nullopt, opt.ctestArgs);
-      vix::engine::process::Command command;
-      command.argv = argv;
-      command.mergeStdErr = true;
-      const auto result = vix::engine::process::execute(command);
-      if (!result.output.empty())
-        std::cout << result.output;
-      if (!result.success() && !result.errorMessage.empty())
-        error(result.errorMessage);
-      return result.success() ? 0 : (result.exitCode == 0 ? 1 : result.exitCode);
+      return execute_ctest_observed(argv);
     }
 
     const vix::cli::project::cmake::SnapshotRequest request{
@@ -426,20 +454,7 @@ namespace
     }
     const auto argv = vix::cli::project::cmake::ctest_execution_argv(
         request.buildRoot, request.configuration, exactName, nativeArguments);
-    vix::engine::process::Command command;
-    command.argv = argv;
-    command.mergeStdErr = true;
-    const auto result = vix::engine::process::execute(command);
-
-    if (!result.output.empty())
-      std::cout << result.output;
-    if (!result.success())
-    {
-      if (!result.errorMessage.empty())
-        error(result.errorMessage);
-      return result.exitCode == 0 ? 1 : result.exitCode;
-    }
-    return 0;
+    return execute_ctest_observed(argv);
   }
 
   static int run_tests_once(vix::commands::TestsCommand::detail::Options opt)

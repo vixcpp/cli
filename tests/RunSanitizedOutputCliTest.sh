@@ -107,3 +107,60 @@ if ! grep -Eq 'use_after_free\.cpp:[0-9]+' "$ROOT/uaf.stdout" "$ROOT/uaf.stderr"
   echo "default run diagnostic omitted the source location" >&2
   exit 1
 fi
+
+# Only the owned executable's private report may produce this semantic code.
+grep -Fq 'error[R0001]' "$ROOT/uaf.stderr" ||
+  { cat "$ROOT/uaf.stderr" >&2; echo 'owned ASan report was not adapted' >&2; exit 1; }
+grep -Fq 'related (deallocation)' "$ROOT/uaf.stderr" ||
+  { echo 'ASan deallocation role missing' >&2; exit 1; }
+grep -Fq 'related (allocation)' "$ROOT/uaf.stderr" ||
+  { echo 'ASan allocation role missing' >&2; exit 1; }
+
+# Explicit fixture toolchain selects recovery; the production compiler command
+# intentionally defaults to -fno-sanitize-recover=all and is unchanged.
+REAL_CXX="$(command -v c++)"
+cat >"$ROOT/recovering-cxx" <<SH
+#!/usr/bin/env bash
+exec "$REAL_CXX" "\$@" -fsanitize-recover=undefined
+SH
+chmod +x "$ROOT/recovering-cxx"
+cat >"$ROOT/recovering.cpp" <<'CPP'
+#include <climits>
+#include <cstdio>
+int main() {
+  volatile int value = INT_MAX;
+  volatile int first = value + 1;
+  volatile int second = value + 2;
+  std::printf("recovered %d %d\n", first, second);
+}
+CPP
+(
+  cd "$ROOT"
+  CXX="$ROOT/recovering-cxx" UBSAN_OPTIONS=halt_on_error=0:print_stacktrace=1 NO_COLOR=1 run_isolated recovering.cpp --ubsan
+) >"$ROOT/recovering.stdout" 2>"$ROOT/recovering.stderr"
+[[ "$(grep -c 'error\[R0002\]' "$ROOT/recovering.stderr")" == 2 ]] ||
+  { cat "$ROOT/recovering.stderr" >&2; echo 'recovering findings lost or duplicated' >&2; exit 1; }
+grep -Fq 'recovered ' "$ROOT/recovering.stdout" ||
+  { echo 'successful recovering program output lost' >&2; exit 1; }
+
+cat >"$ROOT/ownership.cpp" <<'CPP'
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+int main(int argc, char **argv) {
+  std::string line;
+  std::getline(std::cin, line);
+  std::cout << argc << '|' << argv[1] << '|' << line << '|'
+            << std::filesystem::current_path().filename().string() << '\n';
+  std::fputs("owned-stderr\n", stderr);
+}
+CPP
+mkdir -p "$ROOT/runtime"
+(
+  cd "$ROOT"
+  printf 'owned-input\n' | run_isolated ownership.cpp --cwd "$ROOT/runtime" -- 'argument $HOME ; with spaces'
+) >"$ROOT/ownership.stdout" 2>"$ROOT/ownership.stderr"
+grep -Fq '2|argument $HOME ; with spaces|owned-input|runtime' "$ROOT/ownership.stdout"
+grep -Fq 'owned-stderr' "$ROOT/ownership.stderr"
+! grep -Fq 'owned-stderr' "$ROOT/ownership.stdout"

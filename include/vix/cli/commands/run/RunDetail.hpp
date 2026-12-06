@@ -375,8 +375,17 @@ namespace vix::commands::RunCommand::detail
   /**
    * @brief Result of a captured live process execution.
    */
+  // Borrowed for the synchronous runner call. Direct exec preserves the fork
+  // child's identity across exec; shell command PIDs are never report owners.
+  struct RuntimeLaunch
+  {
+    std::vector<std::string> arguments; // executable at index zero
+    std::string cwd;
+  };
+
   struct LiveRunResult
   {
+    unsigned long long directChildPid = 0;
     int rawStatus = 0;
     int exitCode = 0;
 
@@ -535,7 +544,8 @@ namespace vix::commands::RunCommand::detail
       bool useSan = false,
       bool captureOnly = false,
       LiveOutputObserver outputObserver = {},
-      std::function<bool()> cancelForWatch = {});
+      std::function<bool()> cancelForWatch = {},
+      const RuntimeLaunch *directLaunch = nullptr);
 
   /**
    * @brief Emit buffered process output when it was not already shown live.

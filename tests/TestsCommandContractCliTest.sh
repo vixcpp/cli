@@ -63,6 +63,19 @@ fi
 grep -Fq 'CTEST_FAILURE_MARKER' <<<"$CTEST_FAILURE_OUT" ||
   fail "--ctest did not preserve failing test output"
 
+for mode in selected forwarded; do
+  args=(test --dir "$PROJECT")
+  if [[ "$mode" == forwarded ]]; then args+=(--ctest -R '^failure\.case$');
+  else args+=(failure.case); fi
+  if NO_COLOR=1 "$VIX_BIN" "${args[@]}" >"$ROOT/$mode.stdout" 2>"$ROOT/$mode.stderr"; then
+    fail "external failure unexpectedly succeeded"
+  else status=$?; fi
+  [[ "$status" -eq 8 ]] || fail "CTest status changed: $status"
+  [[ "$(grep -Fc 'CTEST_FAILURE_MARKER' "$ROOT/$mode.stdout")" -eq 1 ]] || fail "external output duplicated"
+  [[ "$(grep -Fc 'error[R0000]: external tests exited with status 8' "$ROOT/$mode.stderr")" -eq 1 ]] || fail "external semantic summary missing"
+  ! grep -Fq 'CTEST_FAILURE_MARKER' "$ROOT/$mode.stderr" || fail "external output replayed on stderr"
+done
+
 assert_parse_rejected() {
   local expected="$1"
   shift

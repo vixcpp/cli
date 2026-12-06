@@ -14,6 +14,10 @@
 #include <vix/cli/commands/run/RunDetail.hpp>
 #include <vix/cli/Style.hpp>
 #include <vix/env/Legacy.hpp>
+#include <vix/cli/diagnostics/SanitizerEvidence.hpp>
+#include <memory>
+#include <vix/cli/diagnostics/SanitizerDiagnostic.hpp>
+#include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -102,13 +106,15 @@ namespace vix::commands::RunCommand::detail
       bool useSan,
       [[maybe_unused]] bool captureOnly,
       LiveOutputObserver outputObserver,
-      std::function<bool()> cancelForWatch)
+      std::function<bool()> cancelForWatch,
+      const RuntimeLaunch *directLaunch)
   {
     (void)spinnerLabel;
     (void)passthroughRuntime;
     (void)timeoutSec;
     (void)useSan;
     (void)cancelForWatch;
+    (void)directLaunch;
 
     LiveRunResult result;
 
@@ -1168,7 +1174,9 @@ namespace vix::commands::RunCommand::detail
     }
 
     void child_exec_shell(const std::string &cmd, int masterFd, int slaveFd,
-                          int stderrWriteFd, bool useSan, bool inheritParentStdin)
+                          int stderrWriteFd, bool useSan, bool inheritParentStdin,
+                          const RuntimeLaunch *directLaunch, char *const *arguments,
+                          const std::string &reportPrefix)
     {
       struct sigaction saChild{};
       saChild.sa_handler = SIG_DFL;
@@ -1200,11 +1208,24 @@ namespace vix::commands::RunCommand::detail
                  "strict_init_order=1:"
                  "check_initialization_order=1:"
                  "color=never",
-                 1);
+                 0);
 
         ::setenv("UBSAN_OPTIONS",
                  "halt_on_error=1:print_stacktrace=1:color=never",
-                 1);
+                 0);
+      }
+
+      if (!reportPrefix.empty())
+      {
+        // This path is set only for the directly owned executable. Preserve
+        // caller runtime options, then make invocation ownership authoritative.
+        for (const char *name : {"ASAN_OPTIONS", "UBSAN_OPTIONS", "TSAN_OPTIONS"})
+        {
+          const char *previous = ::getenv(name);
+          const std::string options = std::string(previous ? previous : "") +
+            ":log_path=" + reportPrefix + ":color=never";
+          ::setenv(name, options.c_str(), 1);
+        }
       }
 
       ::close(masterFd);
@@ -1232,6 +1253,14 @@ namespace vix::commands::RunCommand::detail
       ::setrlimit(RLIMIT_CORE, &rl);
 #endif
 
+      if (directLaunch)
+      {
+        if (!directLaunch->cwd.empty() && ::chdir(directLaunch->cwd.c_str()) != 0)
+        { ::perror("vix: runtime working directory"); _exit(127); }
+        ::execv(arguments[0], arguments);
+        ::perror("vix: runtime exec");
+        _exit(127);
+      }
       ::execl("/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char *>(nullptr));
       _exit(127);
     }
@@ -1342,15 +1371,38 @@ namespace vix::commands::RunCommand::detail
       bool useSan,
       bool captureOnly,
       LiveOutputObserver outputObserver,
-      std::function<bool()> cancelForWatch)
+      std::function<bool()> cancelForWatch,
+      const RuntimeLaunch *directLaunch)
   {
     RuntimeSignalGuard signalGuard;
     LiveRunResult result;
+    std::vector<char *> arguments;
+    if (directLaunch)
+    {
+      if (directLaunch->arguments.empty() || directLaunch->arguments[0].empty())
+      { result.exitCode = 127; result.stderrText = "Missing runtime executable."; return result; }
+      for (const auto &argument : directLaunch->arguments)
+        arguments.push_back(const_cast<char *>(argument.c_str()));
+      arguments.push_back(nullptr);
+    }
 
+
+    std::unique_ptr<vix::cli::diagnostics::SanitizerReportDestination> reports;
+    std::string reportPrefix;
+    if (directLaunch && useSan)
+    {
+      std::error_code ec;
+      const auto parent = fs::temp_directory_path(ec);
+      if (!ec)
+      {
+        reports = std::make_unique<vix::cli::diagnostics::SanitizerReportDestination>(parent);
+        if (reports->available()) reportPrefix = reports->log_prefix().string();
+      }
+    }
     PtySession pty;
     if (!pty.open())
     {
-      if (cancelForWatch)
+      if (cancelForWatch || directLaunch)
       {
         result.exitCode = 1;
         result.stderrText = "Unable to create a cancellable process session for vix dev.";
@@ -1377,7 +1429,7 @@ namespace vix::commands::RunCommand::detail
     {
       close_safe(stderrPipe[0]);
       close_safe(stderrPipe[1]);
-      if (cancelForWatch)
+      if (cancelForWatch || directLaunch)
       {
         result.exitCode = 1;
         result.stderrText = "Unable to start a cancellable process for vix dev.";
@@ -1402,9 +1454,10 @@ namespace vix::commands::RunCommand::detail
           pty.slaveFd,
           stderrPipe[1],
           useSan,
-          inheritParentStdin);
+          inheritParentStdin, directLaunch, arguments.data(), reportPrefix);
     }
 
+    if (directLaunch) result.directChildPid = static_cast<unsigned long long>(pid);
     close_safe(pty.slaveFd);
     close_safe(stderrPipe[1]);
     ::setpgid(pid, pid);
@@ -1855,6 +1908,49 @@ namespace vix::commands::RunCommand::detail
 
     if (userInterrupted)
       result.exitCode = 130;
+
+    if (reports && reports->available() && haveStatus)
+    {
+      namespace d = vix::cli::diagnostics;
+      bool rawShown = false;
+      for (const auto kind : {d::SanitizerKind::address, d::SanitizerKind::undefined,
+                              d::SanitizerKind::thread})
+      {
+        const auto report = reports->inspect(result.directChildPid, kind);
+        if (report.status != d::ReportStatus::corroborated)
+        {
+          if (!rawShown && !report.evidence.empty())
+          { std::cerr << report.evidence; rawShown = true; }
+          if (report.status != d::ReportStatus::missing &&
+              report.status != d::ReportStatus::malformed && !rawShown)
+          {
+            d::Diagnostic unavailable;
+            unavailable.identity = "runtime.unrecognized";
+            unavailable.title = "runtime report collection is incomplete";
+            unavailable.notes = {"The invocation report failed ownership, size, or read validation; no sanitizer finding is inferred."};
+            d::present_diagnostic(unavailable, d::Category::runtime, std::cerr);
+            result.evidenceComplete = false;
+            rawShown = true;
+          }
+          continue;
+        }
+        // Forward the bounded original report once before private cleanup. Its
+        // stream is runtime evidence, not ordinary child stdout or stderr.
+        if (!rawShown)
+        { std::cerr << report.evidence; rawShown = true; }
+        const auto batch = d::sanitizer_diagnostics(report, kind);
+        for (const auto &finding : batch.findings)
+          d::present_diagnostic(finding, d::Category::runtime, std::cerr);
+        if (!batch.complete)
+        {
+          d::Diagnostic incomplete;
+          incomplete.identity = "runtime.unrecognized";
+          incomplete.title = "sanitizer diagnostic interpretation is incomplete";
+          d::present_diagnostic(incomplete, d::Category::runtime, std::cerr);
+        }
+        result.failureHandled = result.failureHandled || !batch.findings.empty();
+      }
+    }
 
     return result;
   }

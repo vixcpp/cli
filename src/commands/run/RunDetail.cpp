@@ -139,7 +139,7 @@ namespace vix::commands::RunCommand::detail
           "second_deadlock_stack=1:"
           "history_size=7:"
           "color=never",
-          1);
+          0);
       return;
     }
 
@@ -148,7 +148,7 @@ namespace vix::commands::RunCommand::detail
       ::setenv(
           "UBSAN_OPTIONS",
           "halt_on_error=1:print_stacktrace=1:color=never",
-          1);
+          0);
     }
 
     if (mode == DiagnosticMode::AddressUndefined || mode == DiagnosticMode::Address)
@@ -164,7 +164,7 @@ namespace vix::commands::RunCommand::detail
           "check_initialization_order=1:"
           "color=never:"
           "quiet=1",
-          1);
+          0);
     }
 #endif
   }

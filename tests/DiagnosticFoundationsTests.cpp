@@ -1,4 +1,5 @@
 #include <vix/cli/diagnostics/Catalog.hpp>
+#include <vix/cli/diagnostics/SanitizerDiagnostic.hpp>
 #include <vix/cli/diagnostics/Diagnostic.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
 #include <vix/cli/errors/ClangGccParser.hpp>
@@ -21,6 +22,43 @@ int main()
 {
   try
   {
+    d::ReportInspection recovering;
+    recovering.status = d::ReportStatus::corroborated;
+    recovering.evidence = "main.cpp:2:59: runtime error: signed integer overflow\n"
+      "other.cpp:7: runtime error: signed integer overflow\n";
+    for (std::size_t pos = 0; (pos = recovering.evidence.find("runtime error:", pos)) != std::string::npos; ++pos)
+      recovering.findings.push_back({pos, recovering.evidence.find('\n', pos) - pos});
+    const auto recovered = d::sanitizer_diagnostics(recovering, d::SanitizerKind::undefined);
+    require(recovered.findings.size() == 2 && recovered.complete, "recovering reports lost");
+    require(recovered.findings[0].identity == "runtime.undefined_signed_overflow" &&
+      recovered.findings[0].primary->column == 59 &&
+      !recovered.findings[1].primary->column, "reported coordinates changed");
+    recovering.status = d::ReportStatus::malformed;
+    require(d::sanitizer_diagnostics(recovering, d::SanitizerKind::undefined).findings.empty(),
+      "uncorroborated report was diagnosed");
+    d::ReportInspection asan;
+    asan.status = d::ReportStatus::corroborated;
+    asan.evidence = "ERROR: AddressSanitizer: heap-use-after-free\n"
+      " #0 in main main.cpp:5:10\nfreed by thread T0 here:\n #0 main.cpp:4:3\n"
+      "previously allocated by thread T0 here:\n #0 main.cpp:3:3\n";
+    asan.findings.push_back({0, asan.evidence.find('\n')});
+    const auto addressed = d::sanitizer_diagnostics(asan, d::SanitizerKind::address);
+    require(addressed.findings.size() == 1 && addressed.findings[0].related.size() == 2 &&
+      addressed.findings[0].related[0].location.role == "deallocation" &&
+      addressed.findings[0].related[1].location.role == "allocation", "ASan roles lost");
+    d::ReportInspection tsan;
+    tsan.status = d::ReportStatus::corroborated;
+    tsan.evidence = "WARNING: ThreadSanitizer: data race\n"
+      " Read of size 4 at address:\n #0 read source.cpp:9\n"
+      " Previous write of size 4 at address:\n #0 write source.cpp:4\n"
+      " Thread T2 created by main thread at:\n #0 main source.cpp:2\n";
+    tsan.findings.push_back({0, tsan.evidence.find('\n')});
+    const auto raced = d::sanitizer_diagnostics(tsan, d::SanitizerKind::thread);
+    require(raced.findings.size() == 1 && raced.findings[0].primary->line == 9 &&
+      !raced.findings[0].primary->column && raced.findings[0].related.size() == 2 &&
+      raced.findings[0].related[0].location.line == 4 &&
+      raced.findings[0].related[0].location.role == "conflicting access" &&
+      raced.findings[0].related[1].location.role == "thread creation", "TSan roles or unknown column lost");
     require(d::catalog_is_unique(), "catalog duplicate or incomplete entry");
     const auto projectRoot = std::filesystem::path(__FILE__).parent_path()
       .parent_path().parent_path().parent_path();
@@ -117,7 +155,20 @@ int main()
     std::ostringstream colored;
     d::present_diagnostic(diag, d::Category::compiler, colored,
                           {d::ColorMode::always, false});
-    const bool noColor = std::getenv("NO_COLOR") != nullptr;
+#ifdef _WIN32
+    char *savedNoColor = nullptr;
+    std::size_t savedNoColorSize = 0;
+    require(_dupenv_s(&savedNoColor, &savedNoColorSize, "NO_COLOR") == 0,
+            "read NO_COLOR failed");
+    const std::optional<std::string> priorNoColor = savedNoColor ?
+      std::optional<std::string>(savedNoColor) : std::nullopt;
+    std::free(savedNoColor);
+#else
+    const char *oldNoColor = std::getenv("NO_COLOR");
+    const std::optional<std::string> priorNoColor = oldNoColor ?
+      std::optional<std::string>(oldNoColor) : std::nullopt;
+#endif
+    const bool noColor = priorNoColor.has_value();
     const std::string coloredExpected =
       "\033[1;31merror[C0002]\033[0m: expected primary-expression\n"
       "  before ';'\n"
@@ -133,9 +184,6 @@ int main()
       require(colored.str() == coloredExpected,
               "color renderer golden changed");
     else require(colored.str().find('\033') == std::string::npos, "NO_COLOR ignored");
-    const char *oldNoColor = std::getenv("NO_COLOR");
-    const std::optional<std::string> priorNoColor = oldNoColor ?
-      std::optional<std::string>(oldNoColor) : std::nullopt;
 #ifdef _WIN32
     require(_putenv_s("NO_COLOR", "1") == 0, "set NO_COLOR failed");
 #else

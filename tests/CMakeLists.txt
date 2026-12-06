@@ -69,6 +69,7 @@ add_test(NAME vix_cli_clang_gcc_parser_tests COMMAND vix_cli_clang_gcc_parser_te
 
 add_executable(vix_cli_diagnostic_foundations_tests
   DiagnosticFoundationsTests.cpp
+  ../src/diagnostics/SanitizerDiagnostic.cpp
   ../src/diagnostics/Diagnostic.cpp
   ../src/diagnostics/Catalog.cpp
   ../src/diagnostics/Presentation.cpp

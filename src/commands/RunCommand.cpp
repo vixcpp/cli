@@ -385,6 +385,10 @@ namespace
         vix::commands::RunCommand::detail::want_any_sanitizer(
             opt.diagnosticMode);
 
+    vix::commands::RunCommand::detail::RuntimeLaunch launch;
+    launch.arguments.push_back(fs::absolute(exePath).string());
+    launch.arguments.insert(launch.arguments.end(), opt.runArgs.begin(), opt.runArgs.end());
+    launch.cwd = vix::commands::RunCommand::detail::normalize_cwd_if_needed(opt.cwd);
     const LiveRunResult rr =
         vix::commands::RunCommand::detail::run_cmd_live_filtered_capture(
             runCmd,
@@ -394,7 +398,7 @@ namespace
             useSanRuntime,
             false,
             {},
-            std::move(cancelForWatch));
+            std::move(cancelForWatch), &launch);
 
     int runExit = rr.exitCode;
 
@@ -406,6 +410,8 @@ namespace
       hint("ℹ Program interrupted by user (SIGINT).");
       return cancellableWatch ? 130 : 0;
     }
+
+    if (rr.failureHandled) return runExit;
 
     if (runExit != 0)
     {

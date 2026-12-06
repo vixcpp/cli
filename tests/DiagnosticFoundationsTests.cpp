@@ -1,4 +1,5 @@
 #include <vix/cli/diagnostics/Catalog.hpp>
+#include <vix/cli/diagnostics/CompilerRulePresentation.hpp>
 #include <vix/cli/diagnostics/SanitizerDiagnostic.hpp>
 #include <vix/cli/diagnostics/Diagnostic.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
@@ -22,6 +23,16 @@ int main()
 {
   try
   {
+    e::CompilerError compatibility;
+    compatibility.file = "unavailable.cpp";
+    compatibility.line = 8;
+    std::ostringstream compatibleOutput;
+    auto *previousOutput = std::cerr.rdbuf(compatibleOutput.rdbuf());
+    d::present_compiler_rule(compatibility, "reported issue", "check types");
+    std::cerr.rdbuf(previousOutput);
+    require(compatibleOutput.str().find("--> unavailable.cpp:8\n") != std::string::npos &&
+      compatibleOutput.str().find("unavailable.cpp:8:1") == std::string::npos,
+      "compiler compatibility boundary invented a column");
     d::ReportInspection recovering;
     recovering.status = d::ReportStatus::corroborated;
     recovering.evidence = "directory with spaces/main.cpp:2:59: runtime error: signed integer overflow\n"

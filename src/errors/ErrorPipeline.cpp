@@ -133,6 +133,15 @@ namespace vix::cli::errors
     return true;
   }
 
+  std::string ErrorPipeline::suggestion(const CompilerError &error) const
+  {
+    for (const auto &rule : templateRules_)
+      if (rule && rule->match(error)) return rule->suggestion(error);
+    for (const auto &rule : rules_)
+      if (rule && rule->match(error)) return rule->suggestion(error);
+    return {};
+  }
+
   bool ErrorPipeline::tryHandle(const std::vector<CompilerError> &errors, const ErrorContext &ctx) const
   {
     for (const auto &err : errors)

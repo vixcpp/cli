@@ -12,17 +12,14 @@
  *
  */
 #include <vix/cli/errors/IErrorRule.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
+#include <vix/cli/diagnostics/CompilerRulePresentation.hpp>
 
 #include <algorithm>
 #include <cctype>
-#include <iostream>
 #include <memory>
 #include <string>
 
-#include <vix/cli/Style.hpp>
 
-using namespace vix::cli::style;
 
 namespace vix::cli::errors
 {
@@ -65,27 +62,18 @@ namespace vix::cli::errors
       return hasExpected && (hasSemicolonToken || hasBeforeFallback);
     }
 
+    std::string suggestion(const vix::cli::errors::CompilerError &) const override
+    {
+      return "add a semicolon at the end of the statement, often on the previous line";
+    }
+
     bool handle(
         const CompilerError &err,
         const ErrorContext &ctx) const override
     {
-      std::cerr << RED
-                << "error: missing ';'"
-                << RESET << "\n";
-
-      printCodeFrame(err, ctx);
-
-      std::cerr << YELLOW
-                << "hint: "
-                << RESET
-                << "add a semicolon at the end of the statement, often on the previous line"
-                << "\n";
-
-      std::cerr << GREEN
-                << "at: "
-                << RESET
-                << err.file << ":" << err.line << ":" << err.column
-                << "\n";
+      (void)ctx;
+      vix::cli::diagnostics::present_compiler_rule(err,
+          "missing ';'", suggestion(err));
 
       return true;
     }

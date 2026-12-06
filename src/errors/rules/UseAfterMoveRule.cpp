@@ -12,7 +12,7 @@
  *
  */
 #include <vix/cli/errors/IErrorRule.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
+#include <vix/cli/diagnostics/CompilerRulePresentation.hpp>
 
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic push
@@ -27,13 +27,10 @@
 
 #include <algorithm>
 #include <cctype>
-#include <iostream>
 #include <memory>
 #include <string>
 
-#include <vix/cli/Style.hpp>
 
-using namespace vix::cli::style;
 
 namespace vix::cli::errors
 {
@@ -96,30 +93,19 @@ namespace vix::cli::errors
       return (afterMoved && useOf) || movedValue;
     }
 
+    std::string suggestion(const CompilerError &err) const override
+    {
+      return "'" + extract_moved_variable(err.message) +
+        "' was moved; reassign it before using it again";
+    }
+
     bool handle(
         const CompilerError &err,
         const ErrorContext &ctx) const override
     {
-      const std::string variableName =
-          extract_moved_variable(err.message);
-
-      std::cerr << RED
-                << "error: use-after-move"
-                << RESET << "\n";
-
-      printCodeFrame(err, ctx);
-
-      std::cerr << YELLOW
-                << "hint: "
-                << RESET
-                << "'" << variableName << "' was moved; reassign it before using it again"
-                << "\n";
-
-      std::cerr << GREEN
-                << "at: "
-                << RESET
-                << err.file << ":" << err.line << ":" << err.column
-                << "\n";
+      (void)ctx;
+      vix::cli::diagnostics::present_compiler_rule(err,
+          "use-after-move", suggestion(err));
 
       return true;
     }

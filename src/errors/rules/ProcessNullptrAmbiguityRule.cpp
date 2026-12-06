@@ -12,17 +12,14 @@
  *
  */
 #include <vix/cli/errors/IErrorRule.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
+#include <vix/cli/diagnostics/CompilerRulePresentation.hpp>
 
 #include <algorithm>
 #include <cctype>
-#include <iostream>
 #include <memory>
 #include <string>
 
-#include <vix/cli/Style.hpp>
 
-using namespace vix::cli::style;
 
 namespace vix::cli::errors
 {
@@ -65,27 +62,18 @@ namespace vix::cli::errors
       return noMatching || ambiguous;
     }
 
+    std::string suggestion(const vix::cli::errors::CompilerError &) const override
+    {
+      return "use an explicit cast or exact argument type to select the intended overload";
+    }
+
     bool handle(
         const CompilerError &err,
         const ErrorContext &ctx) const override
     {
-      std::cerr << RED
-                << "error: ambiguous process call"
-                << RESET << "\n";
-
-      printCodeFrame(err, ctx);
-
-      std::cerr << YELLOW
-                << "hint: "
-                << RESET
-                << "use an explicit cast or exact argument type to select the intended overload"
-                << "\n";
-
-      std::cerr << GREEN
-                << "at: "
-                << RESET
-                << err.file << ":" << err.line << ":" << err.column
-                << "\n";
+      (void)ctx;
+      vix::cli::diagnostics::present_compiler_rule(err,
+          "ambiguous process call", suggestion(err));
 
       return true;
     }

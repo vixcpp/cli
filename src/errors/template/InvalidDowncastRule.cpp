@@ -12,15 +12,12 @@
  *
  */
 #include <vix/cli/errors/template/ITemplateErrorRule.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
+#include <vix/cli/diagnostics/CompilerRulePresentation.hpp>
 
-#include <iostream>
 #include <memory>
 #include <string>
 
-#include <vix/cli/Style.hpp>
 
-using namespace vix::cli::style;
 
 namespace vix::cli::errors::template_rules
 {
@@ -85,27 +82,18 @@ namespace vix::cli::errors::template_rules
               icontains(message, "derived"));
     }
 
+    std::string suggestion(const vix::cli::errors::CompilerError &) const override
+    {
+      return "use dynamic_cast with a polymorphic base or avoid unsafe base-to-derived casts";
+    }
+
     bool handle(
         const vix::cli::errors::CompilerError &err,
         const vix::cli::errors::ErrorContext &ctx) const override
     {
-      std::cerr << RED
-                << "error: invalid downcast"
-                << RESET << "\n";
-
-      printCodeFrame(err, ctx);
-
-      std::cerr << YELLOW
-                << "hint: "
-                << RESET
-                << "use dynamic_cast with a polymorphic base or avoid unsafe base-to-derived casts"
-                << "\n";
-
-      std::cerr << GREEN
-                << "at: "
-                << RESET
-                << err.file << ":" << err.line << ":" << err.column
-                << "\n";
+      (void)ctx;
+      vix::cli::diagnostics::present_compiler_rule(err,
+          "invalid downcast", suggestion(err));
 
       return true;
     }

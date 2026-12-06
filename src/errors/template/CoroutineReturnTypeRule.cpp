@@ -12,15 +12,12 @@
  *
  */
 #include <vix/cli/errors/template/ITemplateErrorRule.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
+#include <vix/cli/diagnostics/CompilerRulePresentation.hpp>
 
-#include <iostream>
 #include <memory>
 #include <string>
 
-#include <vix/cli/Style.hpp>
 
-using namespace vix::cli::style;
 
 namespace vix::cli::errors::template_rules
 {
@@ -83,27 +80,18 @@ namespace vix::cli::errors::template_rules
               icontains(message, "promise_type"));
     }
 
+    std::string suggestion(const vix::cli::errors::CompilerError &) const override
+    {
+      return "use a coroutine return type that provides a valid promise_type";
+    }
+
     bool handle(
         const vix::cli::errors::CompilerError &err,
         const vix::cli::errors::ErrorContext &ctx) const override
     {
-      std::cerr << RED
-                << "error: invalid coroutine return type"
-                << RESET << "\n";
-
-      printCodeFrame(err, ctx);
-
-      std::cerr << YELLOW
-                << "hint: "
-                << RESET
-                << "use a coroutine return type that provides a valid promise_type"
-                << "\n";
-
-      std::cerr << GREEN
-                << "at: "
-                << RESET
-                << err.file << ":" << err.line << ":" << err.column
-                << "\n";
+      (void)ctx;
+      vix::cli::diagnostics::present_compiler_rule(err,
+          "invalid coroutine return type", suggestion(err));
 
       return true;
     }

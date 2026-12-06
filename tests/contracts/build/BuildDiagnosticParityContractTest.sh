@@ -76,4 +76,25 @@ CMAKE
     fail "$backend duplicate symbol was repeated on stdout"
 done
 
+# Preserve the existing ownership explanation through semantic construction.
+for backend in native external; do
+  project="$ROOT/$backend-warning"
+  cat >"$project/src/main.cpp" <<'CPP'
+#include <memory>
+int main() { auto owner = std::make_unique<int>(3); auto copy = owner; }
+CPP
+  if "$VIX_BIN" build --dir "$project" >"$project/stdout" 2>"$project/stderr"; then
+    fail "$backend invalid ownership copy succeeded"
+  fi
+  test "$(grep -Fc '= help: use std::move to transfer ownership or pass the std::unique_ptr by reference' "$project/stderr")" -eq 1 ||
+    fail "$backend specialized explanation was lost or duplicated"
+  ! grep -Fq 'hint: ' "$project/stderr" || fail "$backend legacy renderer also ran"
+done
+mkdir -p "$ROOT/home"
+if HOME="$ROOT/home" "$VIX_BIN" run "$ROOT/native-warning/src/main.cpp" --diagnostics=off >"$ROOT/direct.stdout" 2>"$ROOT/direct.stderr"; then
+  fail "direct-source invalid ownership copy succeeded"
+fi
+test "$(grep -Fc '= help: use std::move to transfer ownership or pass the std::unique_ptr by reference' "$ROOT/direct.stderr")" -eq 1 ||
+  fail "direct-source specialized explanation was lost or duplicated"
+
 echo "BuildDiagnosticParityContractTest passed"

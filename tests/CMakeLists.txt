@@ -69,6 +69,7 @@ add_test(NAME vix_cli_clang_gcc_parser_tests COMMAND vix_cli_clang_gcc_parser_te
 
 add_executable(vix_cli_diagnostic_foundations_tests
   DiagnosticFoundationsTests.cpp
+  ../src/diagnostics/CompilerRulePresentation.cpp
   ../src/diagnostics/SanitizerDiagnostic.cpp
   ../src/diagnostics/Diagnostic.cpp
   ../src/diagnostics/Catalog.cpp
@@ -849,6 +850,7 @@ file(GLOB VIX_COMPILER_DIAGNOSTIC_RULE_SOURCES
 
 add_executable(vix_cli_runtime_diagnostics_tests
   RuntimeDiagnosticsTests.cpp
+  ../src/diagnostics/CompilerRulePresentation.cpp
   ../src/diagnostics/Diagnostic.cpp
   ../src/diagnostics/Catalog.cpp
   ../src/diagnostics/Presentation.cpp
@@ -1257,3 +1259,8 @@ foreach(_vix_cli_test_target IN LISTS _vix_cli_test_targets)
     vix_enable_cli_warnings("${_vix_cli_test_target}")
   endif()
 endforeach()
+
+add_test(NAME vix_cli_diagnostic_presentation_boundary
+  COMMAND ${CMAKE_COMMAND}
+    -DCLI_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticPresentationBoundary.cmake)

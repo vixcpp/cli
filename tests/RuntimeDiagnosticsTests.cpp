@@ -1,6 +1,7 @@
 #include <vix/cli/errors/RawLogDetectors.hpp>
 #include <vix/cli/errors/ErrorContext.hpp>
 #include <vix/cli/errors/ErrorPipeline.hpp>
+#include <vix/cli/errors/RulesFactory.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -83,6 +84,94 @@ int main()
 {
   try
   {
+    const auto checkCompilerPresentation = [](const auto &rule) {
+      vix::cli::errors::CompilerError error;
+      error.file = "unavailable.cpp";
+      error.line = 8;
+      error.column = 0;
+      error.message = "fixture diagnostic";
+      vix::cli::errors::ErrorContext context;
+      std::ostringstream output;
+      auto *previous = std::cerr.rdbuf(output.rdbuf());
+      const bool handled = rule->handle(error, context);
+      std::cerr.rdbuf(previous);
+      if (!handled) throw std::runtime_error("compiler compatibility rule declined rendering");
+      expect_contains(output.str(), "error[C0000]:");
+      expect_contains(output.str(), "--> unavailable.cpp:8\n");
+      expect_not_contains(output.str(), "unavailable.cpp:8:1");
+      expect_not_contains(output.str(), "hint: ");
+      expect_not_contains(output.str(), "\033");
+      const auto help = rule->suggestion(error);
+      if (!help.empty()) expect_contains(output.str(), "= help: " + help);
+    };
+    checkCompilerPresentation(vix::cli::errors::makeCoutNotDeclaredRule());
+    checkCompilerPresentation(vix::cli::errors::makeDanglingStringViewRule());
+    checkCompilerPresentation(vix::cli::errors::makeDeleteMismatchRule());
+    checkCompilerPresentation(vix::cli::errors::makeHeaderNotFoundRule());
+    checkCompilerPresentation(vix::cli::errors::makeMissingSemicolonRule());
+    checkCompilerPresentation(vix::cli::errors::makeProcessNullptrAmbiguityRule());
+    checkCompilerPresentation(vix::cli::errors::makeReturnLocalRefRule());
+    checkCompilerPresentation(vix::cli::errors::makeSharedPtrRawPtrMisuseRule());
+    checkCompilerPresentation(vix::cli::errors::makeUniquePtrCopyRule());
+    checkCompilerPresentation(vix::cli::errors::makeUseAfterMoveRule());
+    checkCompilerPresentation(vix::cli::errors::makeUseOfUninitializedRule());
+    checkCompilerPresentation(vix::cli::errors::makeVectorOstreamRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeAllocatorValueTypeMismatchRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeAmbiguousOverloadRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeBadOverrideRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeConstQualifierRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeConstexprEvaluationFailureRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeCoroutineReturnTypeRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeCtadFailureRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeDeletedFunctionRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeDependentTypenameRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeInaccessibleMemberRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeIncompleteTypeRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeInvalidAwaitableRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeInvalidDowncastRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeInvalidInitializerListRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeInvalidPromiseTypeRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeInvalidReferenceBindingRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeInvalidTemplateTemplateArgumentRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeInvalidUseOfVoidRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeLambdaCaptureLifetimeRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeMissingBeginEndRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeMissingCoReturnRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeMoveOnlyCopyRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeNarrowingConversionRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeNoMatchingOverloadWithConstraintsRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeNoMemberAwaitReadyRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeNoMemberAwaitResumeRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeNoMemberAwaitSuspendRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeNoTypeNamedRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeNoViableConversionRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeNonVirtualDestructorDeleteRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeObjectSlicingRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeOperatorNotFoundRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makePrivateConstructorRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeRequiresExpressionFailureRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeStaticAssertFailureRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeSubstitutionFailureRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeTemplateArgumentMismatchRule());
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeTupleVariantAccessRule());
+
+    checkCompilerPresentation(vix::cli::errors::template_rules::makeConceptConstraintFailureRule());
+    vix::cli::errors::ErrorPipeline explanations;
+    vix::cli::errors::CompilerError explained;
+    explained.message = "use of deleted function 'std::unique_ptr<int>::unique_ptr(const std::unique_ptr<int>&)'";
+    std::ostringstream explanationOutput;
+    auto *priorOutput = std::cerr.rdbuf(explanationOutput.rdbuf());
+    const auto ownershipHelp = explanations.suggestion(explained);
+    std::cerr.rdbuf(priorOutput);
+    expect_contains(ownershipHelp, "std::move to transfer ownership");
+    if (!explanationOutput.str().empty()) throw std::runtime_error("data-only rule rendered output");
+    explained.message = "template argument deduction/substitution failed";
+    expect_contains(explanations.suggestion(explained), "template constraints");
+    explained.message = "no member named 'await_ready' in 'Task'";
+    expect_contains(explanations.suggestion(explained), "define await_ready()");
+    explained.message = "unknown backend diagnostic";
+    if (!explanations.suggestion(explained).empty()) throw std::runtime_error("unknown diagnostic gained a speculative suggestion");
+
     const std::string addressInUse = diagnose(
         "13:16:41 [vix] [error] [http] listener init failed on port 8081: Address already in use\n"
         "terminate called after throwing an instance of 'std::runtime_error'\n"
@@ -114,10 +203,22 @@ int main()
     expect_contains(uninitialized, "uninitialized memory read");
     expect_not_contains(uninitialized, "log:");
 
-    setenv("VIX_LOG_LEVEL", "debug", 1);
+#ifdef _WIN32
+    if (_putenv_s("VIX_LOG_LEVEL", "debug") != 0)
+      throw std::runtime_error("set log level failed");
+#else
+    if (setenv("VIX_LOG_LEVEL", "debug", 1) != 0)
+      throw std::runtime_error("set log level failed");
+#endif
     const std::string debugUninitialized = diagnose(
         "WARNING: MemorySanitizer: use-of-uninitialized-value\n");
-    unsetenv("VIX_LOG_LEVEL");
+#ifdef _WIN32
+    if (_putenv_s("VIX_LOG_LEVEL", "") != 0)
+      throw std::runtime_error("clear log level failed");
+#else
+    if (unsetenv("VIX_LOG_LEVEL") != 0)
+      throw std::runtime_error("clear log level failed");
+#endif
     expect_contains(debugUninitialized, "log:");
     expect_contains(diagnose("Segmentation fault (core dumped)\n"),
                     "segmentation fault");

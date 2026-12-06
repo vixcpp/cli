@@ -368,7 +368,9 @@ namespace
         related.message = note.message;
         finding.related.push_back(std::move(related));
       }
-      const auto hint = hint_for_compiler_error(err);
+      static const vix::cli::errors::ErrorPipeline explanations;
+      auto hint = explanations.suggestion(err);
+      if (hint.empty()) hint = hint_for_compiler_error(err);
       if (!hint.empty()) finding.helps.push_back(hint);
       if (!batch.add(std::move(finding))) break;
     }

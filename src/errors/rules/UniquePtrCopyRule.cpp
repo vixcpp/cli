@@ -12,17 +12,14 @@
  *
  */
 #include <vix/cli/errors/IErrorRule.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
+#include <vix/cli/diagnostics/CompilerRulePresentation.hpp>
 
 #include <algorithm>
 #include <cctype>
-#include <iostream>
 #include <memory>
 #include <string>
 
-#include <vix/cli/Style.hpp>
 
-using namespace vix::cli::style;
 
 namespace vix::cli::errors
 {
@@ -75,27 +72,18 @@ namespace vix::cli::errors
       return deletedFunction || copyClue;
     }
 
+    std::string suggestion(const vix::cli::errors::CompilerError &) const override
+    {
+      return "use std::move to transfer ownership or pass the std::unique_ptr by reference";
+    }
+
     bool handle(
         const CompilerError &err,
         const ErrorContext &ctx) const override
     {
-      std::cerr << RED
-                << "error: std::unique_ptr cannot be copied"
-                << RESET << "\n";
-
-      printCodeFrame(err, ctx);
-
-      std::cerr << YELLOW
-                << "hint: "
-                << RESET
-                << "use std::move to transfer ownership or pass the std::unique_ptr by reference"
-                << "\n";
-
-      std::cerr << GREEN
-                << "at: "
-                << RESET
-                << err.file << ":" << err.line << ":" << err.column
-                << "\n";
+      (void)ctx;
+      vix::cli::diagnostics::present_compiler_rule(err,
+          "std::unique_ptr cannot be copied", suggestion(err));
 
       return true;
     }

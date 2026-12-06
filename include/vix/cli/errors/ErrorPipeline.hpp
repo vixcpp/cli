@@ -27,6 +27,7 @@ namespace vix::cli::errors
   {
   public:
     ErrorPipeline();
+    [[nodiscard]] std::string suggestion(const CompilerError &error) const;
     bool tryHandle(const std::vector<CompilerError> &errors, const ErrorContext &ctx) const;
 
   private:

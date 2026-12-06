@@ -12,15 +12,12 @@
  *
  */
 #include <vix/cli/errors/template/ITemplateErrorRule.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
+#include <vix/cli/diagnostics/CompilerRulePresentation.hpp>
 
-#include <iostream>
 #include <memory>
 #include <string>
 
-#include <vix/cli/Style.hpp>
 
-using namespace vix::cli::style;
 
 namespace vix::cli::errors::template_rules
 {
@@ -76,27 +73,18 @@ namespace vix::cli::errors::template_rules
              icontains(message, "dependent scope");
     }
 
+    std::string suggestion(const vix::cli::errors::CompilerError &) const override
+    {
+      return "add typename before dependent type names like T::value_type or T::iterator";
+    }
+
     bool handle(
         const vix::cli::errors::CompilerError &err,
         const vix::cli::errors::ErrorContext &ctx) const override
     {
-      std::cerr << RED
-                << "error: missing typename"
-                << RESET << "\n";
-
-      printCodeFrame(err, ctx);
-
-      std::cerr << YELLOW
-                << "hint: "
-                << RESET
-                << "add typename before dependent type names like T::value_type or T::iterator"
-                << "\n";
-
-      std::cerr << GREEN
-                << "at: "
-                << RESET
-                << err.file << ":" << err.line << ":" << err.column
-                << "\n";
+      (void)ctx;
+      vix::cli::diagnostics::present_compiler_rule(err,
+          "missing typename", suggestion(err));
 
       return true;
     }

@@ -12,15 +12,12 @@
  *
  */
 #include <vix/cli/errors/template/ITemplateErrorRule.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
+#include <vix/cli/diagnostics/CompilerRulePresentation.hpp>
 
-#include <iostream>
 #include <memory>
 #include <string>
 
-#include <vix/cli/Style.hpp>
 
-using namespace vix::cli::style;
 
 namespace vix::cli::errors::template_rules
 {
@@ -79,27 +76,18 @@ namespace vix::cli::errors::template_rules
              icontains(message, "expected a constant of type");
     }
 
+    std::string suggestion(const vix::cli::errors::CompilerError &) const override
+    {
+      return "check the number of template arguments and whether each one should be a type, value, or template";
+    }
+
     bool handle(
         const vix::cli::errors::CompilerError &err,
         const vix::cli::errors::ErrorContext &ctx) const override
     {
-      std::cerr << RED
-                << "error: template argument mismatch"
-                << RESET << "\n";
-
-      printCodeFrame(err, ctx);
-
-      std::cerr << YELLOW
-                << "hint: "
-                << RESET
-                << "check the number of template arguments and whether each one should be a type, value, or template"
-                << "\n";
-
-      std::cerr << GREEN
-                << "at: "
-                << RESET
-                << err.file << ":" << err.line << ":" << err.column
-                << "\n";
+      (void)ctx;
+      vix::cli::diagnostics::present_compiler_rule(err,
+          "template argument mismatch", suggestion(err));
 
       return true;
     }

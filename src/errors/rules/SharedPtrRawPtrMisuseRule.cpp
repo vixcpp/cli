@@ -12,17 +12,14 @@
  *
  */
 #include <vix/cli/errors/IErrorRule.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
+#include <vix/cli/diagnostics/CompilerRulePresentation.hpp>
 
 #include <algorithm>
 #include <cctype>
-#include <iostream>
 #include <memory>
 #include <string>
 
-#include <vix/cli/Style.hpp>
 
-using namespace vix::cli::style;
 
 namespace vix::cli::errors
 {
@@ -72,27 +69,18 @@ namespace vix::cli::errors
       return rawPtrMisuse;
     }
 
+    std::string suggestion(const vix::cli::errors::CompilerError &) const override
+    {
+      return "create shared ownership with std::make_shared or pass an existing std::shared_ptr";
+    }
+
     bool handle(
         const CompilerError &err,
         const ErrorContext &ctx) const override
     {
-      std::cerr << RED
-                << "error: invalid std::shared_ptr ownership"
-                << RESET << "\n";
-
-      printCodeFrame(err, ctx);
-
-      std::cerr << YELLOW
-                << "hint: "
-                << RESET
-                << "create shared ownership with std::make_shared or pass an existing std::shared_ptr"
-                << "\n";
-
-      std::cerr << GREEN
-                << "at: "
-                << RESET
-                << err.file << ":" << err.line << ":" << err.column
-                << "\n";
+      (void)ctx;
+      vix::cli::diagnostics::present_compiler_rule(err,
+          "invalid std::shared_ptr ownership", suggestion(err));
 
       return true;
     }

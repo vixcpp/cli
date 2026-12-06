@@ -22,13 +22,17 @@ namespace vix::cli::errors::template_rules
 {
   /// A single friendly template error rule.
   /// - match(): decides if this rule applies to a compiler error
-  /// - handle(): prints a custom friendly message and returns true if handled
+  /// - suggestion(): returns interpretation data without output
+  /// - handle(): compatibility presentation through the common diagnostic boundary
   class ITemplateErrorRule
   {
   public:
     virtual ~ITemplateErrorRule() = default;
 
     virtual bool match(const vix::cli::errors::CompilerError &err) const = 0;
+
+    // Interpretation data only; the semantic adapter owns presentation.
+    virtual std::string suggestion(const CompilerError &) const { return {}; }
 
     virtual bool handle(
         const vix::cli::errors::CompilerError &err,

@@ -1257,6 +1257,9 @@ namespace vix::commands::RunCommand::detail
 
       if (directLaunch)
       {
+        if (directLaunch->lineBufferedVixOutput &&
+            ::setenv("VIX_STDOUT_MODE", "line", 1) != 0)
+        { ::perror("vix: runtime environment"); _exit(127); }
         if (!directLaunch->cwd.empty() && ::chdir(directLaunch->cwd.c_str()) != 0)
         { ::perror("vix: runtime working directory"); _exit(127); }
         ::execv(arguments[0], arguments);

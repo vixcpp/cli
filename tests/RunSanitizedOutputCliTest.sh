@@ -164,3 +164,45 @@ mkdir -p "$ROOT/runtime"
 grep -Fq '2|argument $HOME ; with spaces|owned-input|runtime' "$ROOT/ownership.stdout"
 grep -Fq 'owned-stderr' "$ROOT/ownership.stderr"
 ! grep -Fq 'owned-stderr' "$ROOT/ownership.stdout"
+
+# A local compiled dependency selects the existing CMake-backed script route.
+# The dependency is entirely local: no registry or network access is needed.
+FALLBACK="$ROOT/fallback"
+mkdir -p "$FALLBACK/.vix/deps/fixture.dep/include/fixture"
+printf '#pragma once\n' >"$FALLBACK/.vix/deps/fixture.dep/include/fixture/dep.hpp"
+cat >"$FALLBACK/vix.lock" <<'JSON'
+{"dependencies":[{"id":"fixture/dep","header_only":false,"include_roots":["include"]}]}
+JSON
+cat >"$FALLBACK/.vix/vix_deps.cmake" <<'CMAKE'
+add_library(vix_deps INTERFACE)
+add_library(vix::deps ALIAS vix_deps)
+target_include_directories(vix_deps INTERFACE "${CMAKE_CURRENT_LIST_DIR}/deps/fixture.dep/include")
+CMAKE
+for fixture in use_after_free fake_sanitizer ownership; do
+  { printf '#include <fixture/dep.hpp>\n'; cat "$ROOT/$fixture.cpp"; } >"$FALLBACK/$fixture.cpp"
+done
+(
+  cd "$FALLBACK"
+  printf 'owned-input\n' | run_isolated ownership.cpp --cwd "$ROOT/runtime" -- 'argument $HOME ; with spaces'
+) >"$ROOT/fallback.stdout" 2>"$ROOT/fallback.stderr"
+grep -Fq '2|argument $HOME ; with spaces|owned-input|runtime' "$ROOT/fallback.stdout"
+grep -Fq 'owned-stderr' "$ROOT/fallback.stderr"
+! grep -Fq 'owned-stderr' "$ROOT/fallback.stdout"
+for fixture in use_after_free fake_sanitizer; do
+  if (cd "$FALLBACK"; NO_COLOR=1 run_isolated "$fixture.cpp") \
+      >"$ROOT/fallback-$fixture.stdout" 2>"$ROOT/fallback-$fixture.stderr"; then
+    echo "CMake-backed $fixture unexpectedly succeeded" >&2; exit 1
+  else
+    status=$?
+  fi
+  if [[ "$fixture" == use_after_free ]]; then
+    [[ "$(grep -c 'error\[R0001\]' "$ROOT/fallback-$fixture.stderr")" == 1 ]]
+    grep -Fq 'related (allocation)' "$ROOT/fallback-$fixture.stderr"
+    grep -Fq 'related (deallocation)' "$ROOT/fallback-$fixture.stderr"
+  else
+    [[ "$status" == 7 ]]
+    grep -Fq 'fake.cpp:3:59' "$ROOT/fallback-$fixture.stdout"
+    grep -Fq 'ERROR: AddressSanitizer' "$ROOT/fallback-$fixture.stderr"
+    ! grep -Eq 'error\[R000[123]\]' "$ROOT/fallback-$fixture.stderr"
+  fi
+done

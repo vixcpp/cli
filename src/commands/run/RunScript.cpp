@@ -1197,15 +1197,23 @@ namespace vix::commands::RunCommand::detail
 
       const bool useSanRuntime = want_any_sanitizer(opt.diagnosticMode);
 
+      RuntimeLaunch launch;
+      launch.arguments.push_back(fs::absolute(state.exePath).string());
+      launch.arguments.insert(launch.arguments.end(), opt.runArgs.begin(), opt.runArgs.end());
+      launch.cwd = normalize_cwd_if_needed(opt.cwd);
+      launch.lineBufferedVixOutput = true;
+
       LiveRunResult rr = run_cmd_live_filtered_capture(
           cmdRun,
           "",
           isInteractive,
           effective_timeout_sec(opt),
           useSanRuntime,
-          false);
+          false, {}, {}, &launch);
 
       int runCode = normalize_exit_code(rr.exitCode);
+      if (rr.failureHandled)
+        return runCode;
 
       std::string out = rr.stdoutText;
       std::string err = rr.stderrText;

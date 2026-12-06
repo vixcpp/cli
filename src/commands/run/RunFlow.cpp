@@ -103,7 +103,7 @@ namespace vix::commands::RunCommand::detail
     {
       if (i + 1 >= args.size())
       {
-        error("Missing value for " + flag);
+        error("Missing value for " + flag, vix::cli::diagnostics::Category::arguments);
         opt.parseFailed = true;
         opt.parseExitCode = 2;
         return {};
@@ -136,7 +136,7 @@ namespace vix::commands::RunCommand::detail
       if (opt.compilerFingerprint != "fast" &&
           opt.compilerFingerprint != "strict")
       {
-        error("Invalid value for --compiler-fingerprint: " + opt.compilerFingerprint);
+        error("Invalid value for --compiler-fingerprint: " + opt.compilerFingerprint, vix::cli::diagnostics::Category::arguments);
         hint("Valid values: fast, strict");
         opt.parseFailed = true;
         opt.parseExitCode = 2;
@@ -165,7 +165,7 @@ namespace vix::commands::RunCommand::detail
 
     if (!opt.runPreset.empty())
     {
-      error("--run-preset is not supported by vix run.");
+      error("--run-preset is not supported by vix run.", vix::cli::diagnostics::Category::arguments);
       hint("Build the desired preset with `vix build --preset <name>`, then run it with `vix run`.");
       opt.parseFailed = true;
       opt.parseExitCode = 2;
@@ -193,7 +193,7 @@ namespace vix::commands::RunCommand::detail
       const fs::path p{arg};
       if (p.extension() == ".vix")
       {
-        error("vix run no longer accepts .vix run manifests.");
+        error("vix run no longer accepts .vix run manifests.", vix::cli::diagnostics::Category::arguments);
         opt.parseFailed = true;
         opt.parseExitCode = 2;
       }
@@ -278,7 +278,7 @@ namespace vix::commands::RunCommand::detail
       {
         if (!diagnosticError.empty())
         {
-          error(diagnosticError);
+          error(diagnosticError, vix::cli::diagnostics::Category::arguments);
           opt.parseFailed = true;
           opt.parseExitCode = 2;
           return opt;
@@ -318,7 +318,7 @@ namespace vix::commands::RunCommand::detail
         opt.dir = take_eq_value(a, "--dir=");
         if (opt.dir.empty())
         {
-          error("Missing value for --dir <path>");
+          error("Missing value for --dir <path>", vix::cli::diagnostics::Category::arguments);
           opt.parseFailed = true;
           opt.parseExitCode = 2;
           return opt;
@@ -475,7 +475,7 @@ namespace vix::commands::RunCommand::detail
         if (opt.parseFailed) return opt;
         if (value.empty())
         {
-          error("Empty value for " + a);
+          error("Empty value for " + a, vix::cli::diagnostics::Category::arguments);
           opt.parseFailed = true;
           opt.parseExitCode = 2;
           return opt;
@@ -491,7 +491,7 @@ namespace vix::commands::RunCommand::detail
         const std::string value = a.substr(equal + 1);
         if (value.empty())
         {
-          error("Missing value for " + a.substr(0, equal));
+          error("Missing value for " + a.substr(0, equal), vix::cli::diagnostics::Category::arguments);
           opt.parseFailed = true;
           opt.parseExitCode = 2;
           return opt;
@@ -533,7 +533,7 @@ namespace vix::commands::RunCommand::detail
           opt.autoDeps = AutoDepsMode::Local;
         else
         {
-          error("Invalid value for --auto-deps: " + v);
+          error("Invalid value for --auto-deps: " + v, vix::cli::diagnostics::Category::arguments);
           hint("Valid values: local, up");
           opt.parseFailed = true;
           opt.parseExitCode = 2;
@@ -574,7 +574,7 @@ namespace vix::commands::RunCommand::detail
           continue;
         }
 
-        error("Unknown option: " + a);
+        error("Unknown option: " + a, vix::cli::diagnostics::Category::arguments);
         hint("Use: vix run --help");
         opt.parseFailed = true;
         opt.parseExitCode = 2;

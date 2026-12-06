@@ -18,14 +18,9 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
-
-#include <vix/cli/Style.hpp>
-
-using namespace vix::cli::style;
 
 namespace vix::cli::errors::runtime
 {
@@ -38,55 +33,6 @@ namespace vix::cli::errors::runtime
       AddressSanitizerStackOverflow,
       GenericStackOverflow,
     };
-
-    std::string trim_copy(const std::string &value)
-    {
-      std::size_t begin = 0;
-
-      while (begin < value.size() &&
-             std::isspace(
-                 static_cast<unsigned char>(value[begin])) != 0)
-      {
-        ++begin;
-      }
-
-      std::size_t end = value.size();
-
-      while (end > begin &&
-             std::isspace(
-                 static_cast<unsigned char>(value[end - 1])) != 0)
-      {
-        --end;
-      }
-
-      return value.substr(begin, end - begin);
-    }
-
-    std::string lowercase_copy(std::string value)
-    {
-      for (char &character : value)
-      {
-        character = static_cast<char>(
-            std::tolower(
-                static_cast<unsigned char>(character)));
-      }
-
-      return value;
-    }
-
-    bool technical_details_enabled()
-    {
-      const char *level = vix::env::legacy::getenv("VIX_LOG_LEVEL");
-
-      if (level == nullptr || *level == '\0')
-        return false;
-
-      const std::string value =
-          lowercase_copy(trim_copy(level));
-
-      return value == "debug" ||
-             value == "trace";
-    }
 
     StackOverflowKind classify_issue(
         const std::string &log)
@@ -221,70 +167,6 @@ namespace vix::cli::errors::runtime
              icontains(log, "stack exhausted");
     }
 
-    void print_error(
-        const std::string &message,
-        const std::string &description)
-    {
-      std::cerr << RED
-                << "runtime error: "
-                << message
-                << RESET
-                << "\n";
-
-      if (!description.empty())
-      {
-        std::cerr << "  "
-                  << description
-                  << "\n";
-      }
-    }
-
-    void print_hints_and_location(
-        const std::string &hint,
-        const std::string &secondaryHint,
-        const RuntimeLocation &location)
-    {
-      std::vector<std::string> hints;
-
-      if (!hint.empty())
-        hints.push_back(hint);
-
-      if (!secondaryHint.empty())
-        hints.push_back(secondaryHint);
-
-      const std::string at =
-          location.valid()
-              ? make_at_text(
-                    location,
-                    std::filesystem::path{})
-              : std::string{};
-
-      if (hints.empty() && at.empty())
-        return;
-
-      std::cerr << "\n";
-
-      print_runtime_hints_and_at(
-          hints,
-          at);
-    }
-
-    void print_debug_details(
-        const std::string &log)
-    {
-      if (!technical_details_enabled())
-        return;
-
-      std::cerr << "\n"
-                << GRAY
-                << "technical details:"
-                << RESET
-                << "\n";
-
-      print_runtime_log_excerpt(
-          log,
-          24);
-    }
   } // namespace
 
   class StackOverflowRule final
@@ -300,7 +182,7 @@ namespace vix::cli::errors::runtime
       return looks_like_stack_overflow_log(log);
     }
 
-    bool handle(
+    diagnostics::Diagnostic interpret(
         const std::string &log,
         const std::filesystem::path &sourceFile) const override
     {
@@ -334,33 +216,11 @@ namespace vix::cli::errors::runtime
                 source_patterns_for_large_stack_allocation());
       }
 
-      print_error(
-          message,
-          description);
-
-      if (location.valid())
-      {
-        std::cerr << "\n";
-
-        const auto error =
-            make_runtime_location(
-                location.file,
-                location.line,
-                location.column,
-                message);
-
-        print_runtime_codeframe(error);
-      }
-
-      print_hints_and_location(
-          hint,
-          secondaryHint,
-          location);
-
-      print_debug_details(log);
-
-      return true;
+      auto finding = make_runtime_diagnostic("StackOverflowRule", message, description, location,
+          {hint, secondaryHint});
+      return finding;
     }
+
   };
 
   std::unique_ptr<IRuntimeErrorRule>

@@ -1,3 +1,4 @@
+#include <vix/cli/diagnostics/IssueAdapters.hpp>
 /**
  *
  *  @file TestsCommand.cpp
@@ -524,7 +525,8 @@ namespace
               finding, vix::cli::diagnostics::Category::runtime, std::cerr);
         }
         else
-          error("native tests failed: " + result.diagnostic);
+          { const auto finding = vix::cli::diagnostics::from_native_failure(result, "Native tests failed");
+            vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::runtime, std::cerr); }
       }
       return result.exitCode;
     }
@@ -544,8 +546,11 @@ namespace vix::commands::TestsCommand
     const auto opt = vix::commands::TestsCommand::detail::parse(args);
     if (opt.parseFailed)
     {
-      error(opt.parseError);
-      hint("Use: vix test --help");
+      vix::cli::diagnostics::Diagnostic finding;
+      finding.title = opt.parseError;
+      finding.helps.push_back("Use: vix test --help");
+      vix::cli::diagnostics::present_diagnostic(
+          finding, vix::cli::diagnostics::Category::arguments, std::cerr);
       return 2;
     }
     g_stop.store(false);

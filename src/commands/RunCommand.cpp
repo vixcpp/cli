@@ -1,3 +1,4 @@
+#include <vix/cli/diagnostics/IssueAdapters.hpp>
 /**
  *
  *  @file RunCommand.cpp
@@ -777,7 +778,7 @@ namespace vix::commands::RunCommand
         {
           if (!diagnosticError.empty())
           {
-            error(diagnosticError);
+            error(diagnosticError, vix::cli::diagnostics::Category::arguments);
             return false;
           }
           normalized.push_back(arg);
@@ -800,14 +801,14 @@ namespace vix::commands::RunCommand
         {
           if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].front() == '-')
           {
-            error("Missing value for " + arg);
+            error("Missing value for " + arg, vix::cli::diagnostics::Category::arguments);
             return false;
           }
           normalized.push_back(arg);
           const auto value = args[++i];
           if (arg == "--env" && (value.find('=') == std::string::npos || value.front() == '='))
           {
-            error("--env requires KEY=VALUE with a non-empty key.");
+            error("--env requires KEY=VALUE with a non-empty key.", vix::cli::diagnostics::Category::arguments);
             return false;
           }
           normalized.push_back(value);
@@ -818,7 +819,7 @@ namespace vix::commands::RunCommand
           const auto equal = arg.find('=');
           if (equal + 1 == arg.size())
           {
-            error("Missing value for " + arg.substr(0, equal));
+            error("Missing value for " + arg.substr(0, equal), vix::cli::diagnostics::Category::arguments);
             return false;
           }
           if (arg.rfind("--env=", 0) == 0)
@@ -826,7 +827,7 @@ namespace vix::commands::RunCommand
             const auto assignment = arg.substr(6);
             if (assignment.find('=') == std::string::npos || assignment.front() == '=')
             {
-              error("--env requires KEY=VALUE with a non-empty key.");
+              error("--env requires KEY=VALUE with a non-empty key.", vix::cli::diagnostics::Category::arguments);
               return false;
             }
           }
@@ -837,7 +838,7 @@ namespace vix::commands::RunCommand
         {
           if (i + 1 >= args.size() || args[i + 1] == "--")
           {
-            error("Missing value for " + arg);
+            error("Missing value for " + arg, vix::cli::diagnostics::Category::arguments);
             return false;
           }
           normalized.push_back(arg);
@@ -850,7 +851,7 @@ namespace vix::commands::RunCommand
           const auto equal = arg.find('=');
           if (equal + 1 == arg.size())
           {
-            error("Missing value for " + arg.substr(0, equal));
+            error("Missing value for " + arg.substr(0, equal), vix::cli::diagnostics::Category::arguments);
             return false;
           }
           normalized.push_back(arg);
@@ -858,30 +859,33 @@ namespace vix::commands::RunCommand
         }
         if (!arg.empty() && arg.front() == '-')
         {
-          error("Unknown run option: " + arg);
-          hint("Use: vix run --help");
+          vix::cli::diagnostics::Diagnostic finding;
+          finding.title = "Unknown run option: " + arg;
+          finding.helps.push_back("Use: vix run --help");
+          vix::cli::diagnostics::present_diagnostic(
+              finding, vix::cli::diagnostics::Category::arguments, std::cerr);
           return false;
         }
         if (targetSelected)
         {
-          error("Run accepts one target or source file; pass program arguments after --.");
+          error("Run accepts one target or source file; pass program arguments after --.", vix::cli::diagnostics::Category::arguments);
           return false;
         }
         const auto inputPath = fs::path{arg};
         if (inputPath.extension() == ".cc" || inputPath.extension() == ".cxx")
         {
-          error("Single-source run accepts a .cpp file in format 1.");
+          error("Single-source run accepts a .cpp file in format 1.", vix::cli::diagnostics::Category::arguments);
           return false;
         }
         std::error_code inputError;
         if (inputPath.extension() != ".cpp" && fs::is_regular_file(inputPath, inputError) && !inputError)
         {
-          error("vix run does not accept an arbitrary binary path; select a project target or .cpp source.");
+          error("vix run does not accept an arbitrary binary path; select a project target or .cpp source.", vix::cli::diagnostics::Category::arguments);
           return false;
         }
         if ((inputPath.has_parent_path() || inputPath.extension() == ".exe") && inputPath.extension() != ".cpp")
         {
-          error("vix run accepts a project target or .cpp source, not an arbitrary binary path.");
+          error("vix run accepts a project target or .cpp source, not an arbitrary binary path.", vix::cli::diagnostics::Category::arguments);
           return false;
         }
         targetSelected = true;
@@ -889,7 +893,7 @@ namespace vix::commands::RunCommand
       }
       if (verboseSelected && quietSelected)
       {
-        error("--verbose and --quiet cannot be used together.");
+        error("--verbose and --quiet cannot be used together.", vix::cli::diagnostics::Category::arguments);
         return false;
       }
       return true;
@@ -1075,10 +1079,18 @@ namespace vix::commands::RunCommand
           handled = opt.diagnosticMode != vix::engine::SanitizerMode::None &&
               vix::cli::errors::RawLogDetectors::hasAuthoritativeRuntimeEvidence(runtimeLog, {}) &&
               vix::cli::errors::RawLogDetectors::handleRuntimeCrash(runtimeLog, {}, "native run", {});
+          if (!handled && result.code == vix::cli::project::native::NativeDevelopmentErrorCode::build_failure)
+            handled = vix::cli::ErrorHandler::printBuildErrors(
+                result.output + result.stderrOutput, {}, "Native run build failed");
           if (!handled)
-            error("native run failed: " + result.diagnostic);
+          {
+            const auto finding = vix::cli::diagnostics::from_native_failure(result, "Native run failed");
+            vix::cli::diagnostics::present_diagnostic(
+                finding, vix::cli::diagnostics::Category::runtime, std::cerr);
+          }
         }
         if (!result.output.empty() && !handled) std::cout << result.output;
+        if (!result.stderrOutput.empty() && !handled) std::cerr << result.stderrOutput;
         return result.exitCode;
       }
 

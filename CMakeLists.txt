@@ -67,6 +67,9 @@ add_executable(vix::cli ALIAS vix_cli)
 # surface. It reuses the same distribution verification/runtime sources.
 add_executable(vix_installer
   tools/vix-installer/main.cpp
+  src/diagnostics/Diagnostic.cpp
+  src/diagnostics/Catalog.cpp
+  src/diagnostics/Presentation.cpp
   src/distribution/Distribution.cpp
   src/distribution/Runtime.cpp
   src/project/native/CanonicalHash.cpp

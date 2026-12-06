@@ -1,3 +1,4 @@
+#include <vix/cli/diagnostics/IssueAdapters.hpp>
 /**
  *
  *  @file BuildCommand.cpp
@@ -3162,7 +3163,7 @@ namespace vix::commands::BuildCommand
     }
 
     static std::vector<build::BuildWarning> collect_all_build_warnings(
-        const std::string &output)
+        const std::string &output, bool &complete)
     {
       std::istringstream in(output);
       std::string line;
@@ -3174,6 +3175,11 @@ namespace vix::commands::BuildCommand
         if (!looks_like_compiler_warning(line))
           continue;
 
+        if (warnings.size() == 64 || line.size() > 4096)
+        {
+          complete = false;
+          break;
+        }
         const auto parsed = build::parse_build_warning(line);
 
         if (parsed)
@@ -3202,10 +3208,21 @@ namespace vix::commands::BuildCommand
         const process::Options &opt,
         const process::Plan &plan)
     {
-      const std::string log =
-          util::read_text_file_or_empty(plan.buildLog);
+      // Bound retained input before parsing. Keep the original backend file;
+      // this inspection budget is not a disk quota or an exact warning count.
+      constexpr std::size_t inspectionBytes = 1024 * 1024;
+      std::ifstream input(plan.buildLog, std::ios::binary);
+      std::string log(inspectionBytes, '\0');
+      input.read(log.data(), static_cast<std::streamsize>(log.size()));
+      log.resize(static_cast<std::size_t>(input.gcount()));
+      bool complete = !input.bad() && input.peek() == std::char_traits<char>::eof();
+      if (!complete)
+      {
+        const auto newline = log.rfind('\n');
+        log.resize(newline == std::string::npos ? 0 : newline + 1);
+      }
 
-      if (log.empty())
+      if (log.empty() && complete)
       {
         error("No build log found.");
         hint("Run `vix build` first.");
@@ -3213,7 +3230,17 @@ namespace vix::commands::BuildCommand
       }
 
       const std::vector<build::BuildWarning> warnings =
-          collect_all_build_warnings(log);
+          collect_all_build_warnings(log, complete);
+      if (!complete)
+      {
+        vix::cli::diagnostics::Diagnostic finding;
+        finding.severity = vix::cli::diagnostics::Severity::note;
+        finding.title = "Warning history inspection is incomplete";
+        finding.notes.push_back("Only a bounded prefix of the backend log was inspected; totals below refer to retained findings");
+        finding.helps.push_back("Inspect the original backend log: " + plan.buildLog.string());
+        vix::cli::diagnostics::present_diagnostic(
+            finding, vix::cli::diagnostics::Category::build, std::cerr);
+      }
 
       if (warnings.empty())
       {
@@ -3226,7 +3253,7 @@ namespace vix::commands::BuildCommand
 
         build::print_build_success(
             std::cout,
-            "No compiler warnings found");
+            complete ? "No compiler warnings found" : "No warnings retained in the inspected prefix");
 
         return 0;
       }
@@ -3242,17 +3269,19 @@ namespace vix::commands::BuildCommand
       const std::size_t limit = opt.warningsLimit == 0 ? 10 : opt.warningsLimit;
       const std::size_t page = opt.warningsPage == 0 ? 1 : opt.warningsPage;
 
-      const std::size_t start = (page - 1) * limit;
+      // Check before multiplying user-controlled pagination values.
+      const bool pageOverflow = page - 1 > total / limit;
+      const std::size_t start = pageOverflow ? total : (page - 1) * limit;
 
       if (start >= total)
       {
         error("Warnings page is out of range.");
         hint("Total warnings: " + std::to_string(total));
-        hint("Last page: " + std::to_string((total + limit - 1) / limit));
+        hint("Last page: " + std::to_string(1 + (total - 1) / limit));
         return 1;
       }
 
-      const std::size_t end = std::min(start + limit, total);
+      const std::size_t end = start + std::min(limit, total - start);
 
       std::vector<build::BuildWarning> pageWarnings;
       pageWarnings.reserve(end - start);
@@ -3261,11 +3290,11 @@ namespace vix::commands::BuildCommand
         pageWarnings.push_back(warnings[i]);
 
       build::print_build_warnings_summary(
-          std::cout,
+          std::cerr,
           pageWarnings,
           total);
 
-      const std::size_t lastPage = (total + limit - 1) / limit;
+      const std::size_t lastPage = 1 + (total - 1) / limit;
 
       build::print_build_success(
           std::cout,
@@ -4999,7 +5028,7 @@ namespace vix::commands::BuildCommand
         {
           if (!diagnosticError.empty())
           {
-            error(diagnosticError);
+            error(diagnosticError, vix::cli::diagnostics::Category::arguments);
             return false;
           }
           normalized.push_back(arg);
@@ -5007,7 +5036,7 @@ namespace vix::commands::BuildCommand
         }
         if (arg == "--")
         {
-          error("Raw build arguments are not public; use the explicit single-file argument options when available.");
+          error("Raw build arguments are not public; use the explicit single-file argument options when available.", vix::cli::diagnostics::Category::arguments);
           return false;
         }
         if (arg == "-h" || arg == "--help" || arg == "--verbose" || arg == "-q" || arg == "--quiet" || arg == "--clean")
@@ -5026,7 +5055,7 @@ namespace vix::commands::BuildCommand
             if (i + 1 >= args.size() || args[i + 1].empty() ||
                 (!allowOptionValue && args[i + 1].front() == '-') || args[i + 1] == "--")
             {
-              error("Missing value for " + flag);
+              error("Missing value for " + flag, vix::cli::diagnostics::Category::arguments);
               return false;
             }
             normalized.push_back(internalName ? internalName : name);
@@ -5038,7 +5067,7 @@ namespace vix::commands::BuildCommand
           {
             if (arg.size() == prefix.size())
             {
-              error("Missing value for " + flag);
+              error("Missing value for " + flag, vix::cli::diagnostics::Category::arguments);
               return false;
             }
             normalized.push_back(std::string(internalName ? internalName : name) + "=" + arg.substr(prefix.size()));
@@ -5048,10 +5077,10 @@ namespace vix::commands::BuildCommand
         };
         if (arg == "-d" || arg == "--dir")
         {
-          if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].front() == '-') { error("Missing value for --dir"); return false; }
+          if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].front() == '-') { error("Missing value for --dir", vix::cli::diagnostics::Category::arguments); return false; }
           normalized.push_back("--dir"); normalized.push_back(args[++i]); continue;
         }
-        if (arg.rfind("--dir=", 0) == 0) { if (arg.size() == 6) { error("Missing value for --dir"); return false; } normalized.push_back(arg); continue; }
+        if (arg.rfind("--dir=", 0) == 0) { if (arg.size() == 6) { error("Missing value for --dir", vix::cli::diagnostics::Category::arguments); return false; } normalized.push_back(arg); continue; }
         if (take_option_value("--cmake", nullptr, true) ||
             take_option_value("--compiler-arg", nullptr, true) ||
             take_option_value("--linker-arg", nullptr, true))
@@ -5062,10 +5091,10 @@ namespace vix::commands::BuildCommand
           return false;
         if (arg == "-j" || arg == "--jobs")
         {
-          if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].front() == '-') { error("Missing value for --jobs"); return false; }
+          if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].front() == '-') { error("Missing value for --jobs", vix::cli::diagnostics::Category::arguments); return false; }
           normalized.push_back("--jobs"); normalized.push_back(args[++i]); continue;
         }
-        if (arg.rfind("--jobs=", 0) == 0) { if (arg.size() == 7) { error("Missing value for --jobs"); return false; } normalized.push_back(arg); continue; }
+        if (arg.rfind("--jobs=", 0) == 0) { if (arg.size() == 7) { error("Missing value for --jobs", vix::cli::diagnostics::Category::arguments); return false; } normalized.push_back(arg); continue; }
         if (take_option_value("--platform", "--target")) continue;
         if (arg == "--platform" || arg.rfind("--platform=", 0) == 0) return false;
         if (take_option_value("--out")) continue;
@@ -5073,19 +5102,22 @@ namespace vix::commands::BuildCommand
         if (arg == "--release") { normalized.push_back("--preset"); normalized.push_back("release"); continue; }
         if (!arg.empty() && arg.front() == '-')
         {
-          error("Unknown build option: " + arg);
-          hint("Use: vix build --help");
+          vix::cli::diagnostics::Diagnostic finding;
+          finding.title = "Unknown build option: " + arg;
+          finding.helps.push_back("Use: vix build --help");
+          vix::cli::diagnostics::present_diagnostic(
+              finding, vix::cli::diagnostics::Category::arguments, std::cerr);
           return false;
         }
         if (targetSelected || sourceSelected)
         {
-          error("Only one target or source file may be selected.");
+          error("Only one target or source file may be selected.", vix::cli::diagnostics::Category::arguments);
           return false;
         }
         const auto extension = std::filesystem::path(arg).extension();
         if (extension == ".cc" || extension == ".cxx")
         {
-          error("Single-source build accepts a .cpp file in format 1.");
+          error("Single-source build accepts a .cpp file in format 1.", vix::cli::diagnostics::Category::arguments);
           return false;
         }
         if (extension == ".cpp")
@@ -5102,7 +5134,7 @@ namespace vix::commands::BuildCommand
       }
       if (verboseSelected && quietSelected)
       {
-        error("--verbose and --quiet cannot be used together.");
+        error("--verbose and --quiet cannot be used together.", vix::cli::diagnostics::Category::arguments);
         return false;
       }
       return true;
@@ -5300,7 +5332,8 @@ namespace vix::commands::BuildCommand
           std::cout << (rendered ?
             without_presented_compiler_findings(built.output, false) : built.output);
         if (!rendered)
-          error("native build failed: " + built.diagnostic);
+          { const auto finding = vix::cli::diagnostics::from_native_failure(built, "Native build failed");
+            vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::build, std::cerr); }
       }
       else if (!opt.quiet)
       {
@@ -5312,7 +5345,14 @@ namespace vix::commands::BuildCommand
         success("Build succeeded.");
       }
       if (!built.captureComplete)
-        std::cerr << "  = note: native build diagnostic capture is incomplete; inspect the retained backend logs\n";
+      {
+        vix::cli::diagnostics::Diagnostic finding;
+        finding.severity = vix::cli::diagnostics::Severity::note;
+        finding.title = "native build diagnostic capture is incomplete";
+        finding.helps.push_back("Inspect the retained backend logs");
+        vix::cli::diagnostics::present_diagnostic(
+            finding, vix::cli::diagnostics::Category::build, std::cerr);
+      }
       buildCode = built.exitCode;
     }
     else

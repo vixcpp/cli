@@ -16,9 +16,9 @@
 #include <vix/cli/diagnostics/Presentation.hpp>
 #include <vix/env/Legacy.hpp>
 #include <vix/cli/errors/BuildFailureClassification.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
 #include <vix/cli/errors/CompilerError.hpp>
 #include <vix/cli/errors/runtime/IRuntimeErrorRule.hpp>
+#include <vix/cli/errors/runtime/RuntimeRuleUtils.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -33,9 +33,7 @@
 #include <string_view>
 #include <vector>
 
-#include <vix/cli/Style.hpp>
 
-using namespace vix::cli::style;
 
 namespace vix::cli::errors
 {
@@ -208,178 +206,9 @@ namespace vix::cli::errors
       return lines;
     }
 
-    std::string_view trim_view(std::string_view text) noexcept
-    {
-      while (!text.empty() &&
-             std::isspace(static_cast<unsigned char>(text.front())) != 0)
-      {
-        text.remove_prefix(1);
-      }
+    static std::optional<std::vector<std::string>> read_file_lines(const std::filesystem::path &path)
+    { return runtime::read_file_lines(path); }
 
-      while (!text.empty() &&
-             std::isspace(static_cast<unsigned char>(text.back())) != 0)
-      {
-        text.remove_suffix(1);
-      }
-
-      return text;
-    }
-
-    bool starts_with(std::string_view text, std::string_view prefix) noexcept
-    {
-      return text.size() >= prefix.size() &&
-             text.substr(0, prefix.size()) == prefix;
-    }
-
-    std::vector<std::string> excerpt_window(
-        const std::vector<std::string> &lines,
-        std::size_t center,
-        std::size_t before,
-        std::size_t after,
-        std::size_t maxLines)
-    {
-      std::vector<std::string> out;
-
-      if (lines.empty())
-        return out;
-
-      const std::size_t start = center > before ? center - before : 0;
-      const std::size_t end = std::min(lines.size(), center + after + 1);
-
-      for (std::size_t i = start; i < end && out.size() < maxLines; ++i)
-        out.push_back(lines[i]);
-
-      return out;
-    }
-
-    void print_excerpt(
-        const std::string &log,
-        std::size_t maxLines = 12)
-    {
-      const auto lines = split_lines(log);
-
-      std::size_t firstHit = lines.size();
-
-      for (std::size_t i = 0; i < lines.size(); ++i)
-      {
-        const std::string_view trimmed =
-            trim_view(std::string_view(lines[i]));
-
-        const bool interesting =
-            icontains(lines[i], "ERROR:") ||
-            icontains(lines[i], "SUMMARY:") ||
-            icontains(lines[i], "runtime error:") ||
-            icontains(lines[i], "AddressSanitizer") ||
-            icontains(lines[i], "UndefinedBehaviorSanitizer") ||
-            icontains(lines[i], "LeakSanitizer") ||
-            icontains(lines[i], "ThreadSanitizer") ||
-            icontains(lines[i], "MemorySanitizer") ||
-            starts_with(trimmed, "#") ||
-            starts_with(trimmed, "==") ||
-            icontains(lines[i], "Segmentation fault") ||
-            icontains(lines[i], "SIGSEGV") ||
-            icontains(lines[i], "SIGABRT") ||
-            icontains(lines[i], "Aborted") ||
-            icontains(lines[i], "assert") ||
-            icontains(lines[i], "terminate") ||
-            icontains(lines[i], "what():");
-
-        if (interesting)
-        {
-          firstHit = i;
-          break;
-        }
-      }
-
-      const auto window =
-          firstHit != lines.size()
-              ? excerpt_window(lines, firstHit, 2, 10, maxLines)
-              : excerpt_window(lines, 0, 0, maxLines - 1, maxLines);
-
-      if (window.empty())
-        return;
-
-      std::cerr << "\n";
-      std::cerr << RED << "log:" << RESET << "\n";
-
-      for (const auto &line : window)
-      {
-        if (starts_with(trim_view(line), "==") &&
-            icontains(line, "ABORTING"))
-        {
-          continue;
-        }
-
-        std::cerr << "  " << line << "\n";
-      }
-
-      std::cerr << "\n";
-    }
-
-    void print_header(std::string_view title)
-    {
-      std::cerr << RED
-                << title
-                << RESET << "\n";
-    }
-
-    void print_hint_at_bottom(
-        std::string_view hint,
-        std::string_view at)
-    {
-      if (!hint.empty())
-      {
-        std::cerr << YELLOW
-                  << "hint: "
-                  << RESET
-                  << hint
-                  << "\n";
-      }
-
-      if (!at.empty())
-      {
-        std::cerr << GREEN
-                  << "at: "
-                  << RESET
-                  << at
-                  << "\n";
-      }
-    }
-
-    void print_codeframe_then_bottom_default(
-        const CompilerError &location,
-        std::string_view hint)
-    {
-      ErrorContext context;
-
-      CodeFrameOptions options;
-      options.contextLines = 2;
-      options.maxLineWidth = 120;
-      options.tabWidth = 4;
-
-      printCodeFrame(location, context, options);
-
-      print_hint_at_bottom(
-          hint,
-          location.file + ":" + std::to_string(location.line));
-    }
-
-    static std::optional<std::vector<std::string>> read_file_lines(
-        const std::filesystem::path &path)
-    {
-      std::ifstream input(path);
-
-      if (!input)
-        return std::nullopt;
-
-      std::vector<std::string> lines;
-      std::string line;
-
-      while (std::getline(input, line))
-        lines.push_back(line);
-
-      return lines;
-    }
 
     std::string trim_linker_text(std::string text)
     {
@@ -577,27 +406,13 @@ namespace vix::cli::errors
              value == "trace";
     }
 
-    void print_linker_debug_details(
-        const std::string &buildLog)
-    {
-      if (!linker_technical_details_enabled())
-        return;
 
-      std::cerr << "\n"
-                << GRAY
-                << "technical details:"
-                << RESET
-                << "\n";
-
-      print_excerpt(
-          buildLog,
-          20);
-    }
 
     bool handleLinkerErrors(
-        const std::string &buildLog,
+        const std::string &rawLog,
         const std::filesystem::path &sourceFile)
     {
+      const std::string buildLog = rawLog.substr(0, 1024 * 1024);
       const std::optional<std::string> symbol =
           try_extract_undefined_symbol(
               buildLog);
@@ -622,82 +437,35 @@ namespace vix::cli::errors
       if (!symbol && !hasLinkerFailure)
         return false;
 
+      diagnostics::Diagnostic finding;
+      finding.identity = symbol ? "linker.unresolved_symbol" : "linker.unrecognized";
+      finding.origin = "linker interpreter";
+      finding.basis = diagnostics::ClaimBasis::interpreted;
       if (symbol)
       {
-        const bool looksLikeFunction =
-            symbol->find('(') != std::string::npos;
-
-        print_header(
-            looksLikeFunction
-                ? "link error: function has no implementation"
-                : "link error: missing definition");
-
-        if (looksLikeFunction)
+        const bool function = symbol->find('(') != std::string::npos;
+        finding.title = function ? "function has no implementation" : "missing definition";
+        finding.notes = {"The symbol `" + *symbol + "` is used by the program, but the linker could not find its compiled definition."};
+        finding.helps = {function ? "add the function definition, or link the .cpp file or library that contains it" :
+          "add the missing definition, or link the .cpp file or library that provides this symbol"};
+        if (const auto candidate = try_find_linker_symbol_location(sourceFile, *symbol))
         {
-          std::cerr
-              << "  The function `"
-              << *symbol
-              << "` is used by the program, but the linker could not find its function body.\n";
+          diagnostics::SourceLocation location;
+          location.file = candidate->file;
+          location.basis = diagnostics::ClaimBasis::inferred;
+          finding.primary = std::move(location);
+          finding.notes.push_back("Symbol found in this source file; the linker did not report an exact failure position.");
         }
-        else
-        {
-          std::cerr
-              << "  The symbol `"
-              << *symbol
-              << "` is used by the program, but the linker could not find its compiled definition.\n";
-        }
-
-        const std::string hint =
-            looksLikeFunction
-                ? "add the function definition, or link the .cpp file or library that contains it"
-                : "add the missing definition, or link the .cpp file or library that provides this symbol";
-
-        const auto location =
-            try_find_linker_symbol_location(
-                sourceFile,
-                *symbol);
-
-        if (location)
-        {
-          print_codeframe_then_bottom_default(
-              *location,
-              hint);
-        }
-        else
-        {
-          std::cerr << "\n";
-
-          print_hint_at_bottom(
-              hint,
-              "");
-        }
-
-        print_linker_debug_details(
-            buildLog);
-
-        return true;
       }
-
-      /*
-       * We know the linker failed but could not extract a useful
-       * unresolved symbol. Keep this case understandable without
-       * pretending we know more than the linker told us.
-       */
-      print_header(
-          "link error: linking failed");
-
-      std::cerr
-          << "  Compilation succeeded, but the final executable could not be created.\n";
-
-      std::cerr << "\n";
-
-      print_hint_at_bottom(
-          "check that every required .cpp file and library is included in the build",
-          "");
-
-      print_linker_debug_details(
-          buildLog);
-
+      else
+      {
+        finding.title = "linking failed";
+        finding.notes = {"Compilation succeeded, but the final executable could not be created."};
+        finding.helps = {"check that every required .cpp file and library is included in the build"};
+      }
+      if (rawLog.size() > buildLog.size()) finding.notes.push_back("Linker interpretation incomplete: input limit reached.");
+      if (linker_technical_details_enabled()) finding.notes.push_back("linker log:\n" + buildLog.substr(0, 2048));
+      diagnostics::present_diagnostic(finding, diagnostics::Category::linker, std::cerr);
       return true;
     }
 
@@ -760,19 +528,31 @@ namespace vix::cli::errors
     }
 
     bool handle_runtime_rules(
-        const std::string &log,
+        const std::string &rawLog,
         const std::filesystem::path &sourceFile,
         const RuntimeCrashEvidence &evidence)
     {
+      constexpr std::size_t inputLimit = 1024 * 1024;
+      const std::string log = rawLog.substr(0, inputLimit);
+      const auto present = [&](const runtime::IRuntimeErrorRule &rule) {
+        auto finding = rule.interpret(log, sourceFile);
+        if (rawLog.size() > inputLimit)
+          finding.notes.push_back("Runtime interpretation is incomplete: input limit reached; consult original evidence.");
+        if (runtime::runtime_technical_details_enabled())
+          finding.notes.push_back("runtime log:\n" + log.substr(0, 2048) +
+              (log.size() > 2048 ? "\n(excerpt incomplete)" : ""));
+        diagnostics::present_diagnostic(finding, diagnostics::Category::runtime, std::cerr);
+        return true;
+      };
       if (has_authoritative_division_by_zero_evidence(log, evidence))
       {
         const auto divisionByZero = runtime::makeDivisionByZeroRule();
 
         if (evidence.terminatedBySignal && evidence.termSignal == SIGFPE)
-          return divisionByZero->handle(log, sourceFile);
+          return present(*divisionByZero);
 
         if (divisionByZero->match(log, sourceFile))
-          return divisionByZero->handle(log, sourceFile);
+          return present(*divisionByZero);
       }
 
       const auto rules = make_runtime_rules();
@@ -780,7 +560,7 @@ namespace vix::cli::errors
       for (const auto &rule : rules)
       {
         if (rule && rule->match(log, sourceFile))
-          return rule->handle(log, sourceFile);
+          return present(*rule);
       }
 
       return false;
@@ -926,36 +706,21 @@ namespace vix::cli::errors
       return "inspect the error lines in the runtime log";
     }
 
-    bool handleGenericRuntimeFallback(
-        const std::string &runtimeLog,
+    bool handleGenericRuntimeFallback(const std::string &rawLog,
         const std::filesystem::path &sourceFile)
     {
-      const auto extracted = extract_best_runtime_error_line(runtimeLog);
-
-      const std::string title =
-          simplify_runtime_error_title(
-              extracted.value_or("program reported an error"));
-
-      const std::string hint =
-          choose_generic_runtime_hint(runtimeLog, title);
-
-      std::cerr << RED
-                << "runtime error: "
-                << title
-                << RESET << "\n";
-
       (void)sourceFile;
-
-      print_hint_at_bottom(
-          hint,
-          "");
-
-      if (runtime_technical_details_enabled() &&
-          !runtimeLog.empty())
-      {
-        print_excerpt(runtimeLog);
-      }
-
+      const std::string runtimeLog = rawLog.substr(0, 1024 * 1024);
+      const auto extracted = extract_best_runtime_error_line(runtimeLog);
+      diagnostics::Diagnostic finding;
+      finding.identity = "runtime.unrecognized";
+      finding.origin = "runtime fallback";
+      finding.basis = diagnostics::ClaimBasis::interpreted;
+      finding.title = simplify_runtime_error_title(extracted.value_or("program reported an error"));
+      finding.helps = {choose_generic_runtime_hint(runtimeLog, finding.title)};
+      if (rawLog.size() > runtimeLog.size()) finding.notes.push_back("Runtime interpretation incomplete: input limit reached.");
+      if (runtime_technical_details_enabled()) finding.notes.push_back("runtime log:\n" + runtimeLog.substr(0, 2048));
+      diagnostics::present_diagnostic(finding, diagnostics::Category::runtime, std::cerr);
       return true;
     }
 

@@ -13,7 +13,7 @@
 #ifndef VIX_RUNTIME_RULE_UTILS_HPP
 #define VIX_RUNTIME_RULE_UTILS_HPP
 
-#include <vix/cli/errors/CompilerError.hpp>
+#include <vix/cli/diagnostics/Diagnostic.hpp>
 
 #include <filesystem>
 #include <optional>
@@ -26,7 +26,8 @@ namespace vix::cli::errors::runtime
   {
     std::filesystem::path file{};
     int line = 0;
-    int column = 1;
+    int column = 0;
+    bool inferred = false;
 
     [[nodiscard]] bool valid() const noexcept
     {
@@ -52,26 +53,9 @@ namespace vix::cli::errors::runtime
       const std::filesystem::path &sourceFile,
       const std::vector<std::string> &sourcePatterns);
 
-  std::string make_at_text(
-      const RuntimeLocation &location,
-      const std::filesystem::path &sourceFile);
-
-  vix::cli::errors::CompilerError make_runtime_location(
-      const std::filesystem::path &sourceFile,
-      int line,
-      int column,
-      const std::string &message);
-
-  void print_runtime_codeframe(
-      const vix::cli::errors::CompilerError &err);
-
-  void print_runtime_hints_and_at(
-      const std::vector<std::string> &hints,
-      const std::string &at);
-
-  void print_runtime_log_excerpt(
-      const std::string &log,
-      std::size_t maxLines = 14);
+  diagnostics::Diagnostic make_runtime_diagnostic(
+      std::string rule, std::string title, std::string description,
+      const RuntimeLocation &location, std::vector<std::string> hints);
 } // namespace vix::cli::errors::runtime
 
 #endif

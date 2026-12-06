@@ -15,14 +15,9 @@
 #include <vix/cli/errors/runtime/RuntimeRuleUtils.hpp>
 
 #include <filesystem>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
-
-#include <vix/cli/Style.hpp>
-
-using namespace vix::cli::style;
 
 namespace vix::cli::errors::runtime
 {
@@ -68,56 +63,6 @@ namespace vix::cli::errors::runtime
       return "check the active alternative with std::holds_alternative<T>() or use std::get_if<T>()";
     }
 
-    void print_error(
-        const std::string &message,
-        const std::string &description)
-    {
-      std::cerr << RED
-                << "runtime error: "
-                << message
-                << RESET
-                << "\n";
-
-      if (!description.empty())
-      {
-        std::cerr << "  "
-                  << description
-                  << "\n";
-      }
-    }
-
-    void print_hint_and_location(
-        const std::string &hint,
-        const RuntimeLocation &location)
-    {
-      std::vector<std::string> hints;
-
-      if (!hint.empty())
-        hints.push_back(hint);
-
-      /*
-       * Print "at:" only when Vix found a real or useful
-       * source location.
-       *
-       * Do not fall back to "source: main.cpp", because the
-       * source file alone is not an error location.
-       */
-      const std::string at =
-          location.valid()
-              ? make_at_text(
-                    location,
-                    std::filesystem::path{})
-              : std::string{};
-
-      if (hints.empty() && at.empty())
-        return;
-
-      std::cerr << "\n";
-
-      print_runtime_hints_and_at(
-          hints,
-          at);
-    }
   } // namespace
 
   class BadVariantAccessRule final
@@ -133,7 +78,7 @@ namespace vix::cli::errors::runtime
       return looks_like_bad_variant_access_log(log);
     }
 
-    bool handle(
+    diagnostics::Diagnostic interpret(
         const std::string &log,
         const std::filesystem::path &sourceFile) const override
     {
@@ -164,28 +109,11 @@ namespace vix::cli::errors::runtime
                 source_patterns_for_bad_variant_access());
       }
 
-      print_error(
-          message,
-          description);
-
-      if (location.valid())
-      {
-        const auto error =
-            make_runtime_location(
-                location.file,
-                location.line,
-                location.column,
-                message);
-
-        print_runtime_codeframe(error);
-      }
-
-      print_hint_and_location(
-          choose_hint(),
-          location);
-
-      return true;
+      auto finding = make_runtime_diagnostic("BadVariantAccessRule", message, description, location,
+          {choose_hint()});
+      return finding;
     }
+
   };
 
   std::unique_ptr<IRuntimeErrorRule>

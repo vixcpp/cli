@@ -772,9 +772,13 @@ namespace vix::commands::RunCommand::detail
       const std::string msg = strip_prefix(eLine, "error:");
       const std::string tip = tipLine.empty() ? "" : strip_prefix(tipLine, "tip:");
 
-      std::cerr << "  " << RED << "✖" << RESET << " " << msg << "\n";
+      vix::cli::diagnostics::Diagnostic finding;
+      finding.title = msg;
+      finding.origin = "script build";
       if (!tip.empty())
-        std::cerr << "  " << GRAY << "➜" << RESET << " " << tip << "\n";
+        finding.helps.push_back(tip);
+      vix::cli::diagnostics::present_diagnostic(
+          finding, vix::cli::diagnostics::Category::build, std::cerr);
 
       return true;
     }
@@ -1614,8 +1618,7 @@ namespace vix::commands::RunCommand::detail
                     build.stdoutText,
                     build.stderrText))
             {
-              std::cerr
-                  << "warning: unable to persist direct script failure cache\n";
+              vix::cli::build::print_build_warning(std::cerr, "unable to persist direct script failure cache");
             }
 
             bool handled = false;
@@ -1637,7 +1640,7 @@ namespace vix::commands::RunCommand::detail
 
           const auto persistenceStart = std::chrono::steady_clock::now();
           if (!persist_direct_script_cache_metadata(directPlan))
-            std::cerr << "warning: unable to persist direct script cache metadata\n";
+            vix::cli::build::print_build_warning(std::cerr, "unable to persist direct script cache metadata");
           if (const char *trace = vix::env::legacy::getenv("VIX_PERF_TRACE");
               trace && std::string(trace) == "1")
           {

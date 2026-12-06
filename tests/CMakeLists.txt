@@ -370,7 +370,7 @@ elseif (TARGET vix_env)
   target_link_libraries(vix_cli_native_package_command_runtime_tests PRIVATE vix_env)
 endif()
 find_package(Threads REQUIRED)
-target_link_libraries(vix_cli_native_package_command_runtime_tests PRIVATE Threads::Threads)
+target_link_libraries(vix_cli_native_package_command_runtime_tests PRIVATE Threads::Threads vix::engine)
 if (TARGET vix_warnings)
   target_link_libraries(vix_cli_native_package_command_runtime_tests PRIVATE vix_warnings)
 endif()
@@ -1082,6 +1082,9 @@ add_test(
 )
 
 add_executable(vix_cli_native_package_publication_tests
+  ../src/diagnostics/Diagnostic.cpp
+  ../src/diagnostics/Catalog.cpp
+  ../src/diagnostics/Presentation.cpp
   NativePackagePublicationTests.cpp
   ../src/project/native/PackagePublication.cpp
   ../src/project/native/PackageContentDigest.cpp

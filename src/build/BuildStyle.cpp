@@ -93,60 +93,7 @@ namespace vix::cli::build
       return value.find('.') != std::string::npos;
     }
 
-    static std::string make_pointer_line(std::size_t column)
-    {
-      if (column == 0)
-        return "";
 
-      std::string out;
-      out.append(column > 1 ? column - 1 : 0, ' ');
-      out.push_back('^');
-      return out;
-    }
-
-    static std::string label_color(const std::string &label)
-    {
-      if (label == "error:")
-        return style::ERROR_TEXT;
-
-      if (label == "hint:")
-        return style::WARNING;
-
-      if (label == "location:")
-        return style::ACCENT;
-
-      if (label == "code:")
-        return style::LABEL;
-
-      if (label == "message:")
-        return style::LABEL;
-
-      return style::LABEL;
-    }
-
-    static void print_label(
-        std::ostream &out,
-        const std::string &label)
-    {
-      out << "  "
-          << colorize(label_color(label).c_str(), label)
-          << "\n";
-    }
-
-    static void print_compact_optional_line(
-        std::ostream &out,
-        const std::string &label,
-        const std::string &value)
-    {
-      if (value.empty())
-        return;
-
-      out << "  "
-          << colorize(label_color(label).c_str(), label)
-          << " "
-          << value
-          << "\n";
-    }
 
     static std::string trim_copy(std::string value)
     {
@@ -421,6 +368,14 @@ namespace vix::cli::build
       BuildMessageKind kind,
       const std::string &message)
   {
+    if (kind == BuildMessageKind::Error || kind == BuildMessageKind::Warning)
+    {
+      diagnostics::Diagnostic finding;
+      finding.title = message;
+      finding.severity = kind == BuildMessageKind::Warning ? diagnostics::Severity::warning : diagnostics::Severity::error;
+      diagnostics::present_diagnostic(finding, diagnostics::Category::build, out);
+      return;
+    }
     out << "  "
         << build_message_prefix(kind)
         << " "
@@ -524,73 +479,38 @@ namespace vix::cli::build
     out << "\n";
   }
 
-  void print_build_diagnostic(
-      std::ostream &out,
-      const BuildDiagnostic &diagnostic)
+  void print_build_diagnostic(std::ostream &out, const BuildDiagnostic &diagnostic)
   {
-    const std::string title =
-        diagnostic.title.empty()
-            ? std::string("Build failed")
-            : diagnostic.title;
-
-    out << "  "
-        << style::ERROR_TEXT
-        << style::BOLD
-        << "✖ "
-        << title
-        << style::RESET
-        << "\n";
-
-    print_compact_optional_line(out, "message:", diagnostic.message);
-
+    diagnostics::Diagnostic finding;
+    finding.identity = "build.unrecognized";
+    finding.domainCode = "BuildDiagnostic";
+    finding.origin = "build backend";
+    finding.title = diagnostic.title.empty() ? "Build failed" : diagnostic.title;
+    if (!diagnostic.message.empty()) finding.notes.push_back(diagnostic.message);
+    if (!diagnostic.error.empty()) finding.notes.push_back(diagnostic.error);
+    if (!diagnostic.hint.empty()) finding.helps.push_back(diagnostic.hint);
     if (diagnostic.has_location())
     {
-      out << "  "
-          << colorize(label_color("location:").c_str(), "location:")
-          << " "
-          << colorize(style::PATH, format_build_location(diagnostic.location))
-          << "\n";
+      diagnostics::SourceLocation source;
+      source.file = diagnostic.location.file.string();
+      if (diagnostic.location.line) source.line = diagnostic.location.line;
+      if (diagnostic.location.column) source.column = diagnostic.location.column;
+      finding.primary = std::move(source);
     }
-
-    print_compact_optional_line(out, "error:", diagnostic.error);
-
+    // The legacy frame does not identify a verified snapshot/column convention.
+    // Preserve its excerpt as backend evidence, without manufacturing a caret.
     if (diagnostic.has_code_frame())
     {
-      print_label(out, "code:");
-
-      const std::size_t firstLine =
-          diagnostic.codeFrame.location.line > diagnostic.codeFrame.lines.size()
-              ? diagnostic.codeFrame.location.line - diagnostic.codeFrame.lines.size() + 1
-              : 1;
-
-      for (std::size_t i = 0; i < diagnostic.codeFrame.lines.size(); ++i)
+      std::string excerpt = "backend excerpt:\n";
+      for (const auto &line : diagnostic.codeFrame.lines)
       {
-        const std::size_t lineNumber = firstLine + i;
-
-        out << "    "
-            << colorize(style::LINE_NUMBER, std::to_string(lineNumber))
-            << " | "
-            << colorize(style::CODE, diagnostic.codeFrame.lines[i])
-            << "\n";
-
-        if (lineNumber == diagnostic.codeFrame.location.line)
-        {
-          const std::string pointer =
-              make_pointer_line(diagnostic.codeFrame.location.column);
-
-          if (!pointer.empty())
-          {
-            out << "      | "
-                << colorize(style::ERROR_TEXT, pointer)
-                << "\n";
-          }
-        }
+        if (line.size() > 2048 || excerpt.size() + line.size() + 1 > 2048)
+        { excerpt += "(excerpt incomplete)"; break; }
+        excerpt += line + "\n";
       }
-
-      out << "\n";
+      finding.notes.push_back(std::move(excerpt));
     }
-
-    print_compact_optional_line(out, "hint:", diagnostic.hint);
+    diagnostics::present_diagnostic(finding, diagnostics::Category::build, out);
   }
 
   std::string format_build_location(
@@ -784,80 +704,40 @@ namespace vix::cli::build
     return humanize_build_warning(std::move(warning));
   }
 
-  void print_build_warnings_summary(
-      std::ostream &out,
-      const std::vector<BuildWarning> &warnings,
-      std::size_t total)
+  void print_build_warnings_summary(std::ostream &out,
+      const std::vector<BuildWarning> &warnings, std::size_t total)
   {
-    if (total == 0)
-      return;
-
-    out << "  "
-        << colorize(style::WARNING, "warning")
-        << " "
-        << colorize(style::BOLD, std::to_string(total))
-        << " compiler warning"
-        << (total > 1 ? "s" : "")
-        << "\n";
-
-    const std::size_t shown = warnings.size();
-
-    for (const BuildWarning &warning : warnings)
+    if (total == 0) return;
+    const auto shown = std::min<std::size_t>(warnings.size(), 64);
+    for (std::size_t i = 0; i < shown; ++i)
     {
-      out << "    "
-          << colorize(style::WARNING, "•")
-          << " ";
-
+      const auto &warning = warnings[i];
+      diagnostics::Diagnostic finding;
+      finding.identity = "compiler.unrecognized";
+      finding.domainCode = "BuildWarningKind:" + std::to_string(static_cast<int>(warning.kind));
+      finding.severity = diagnostics::Severity::warning;
+      finding.origin = "compiler warning history";
+      finding.title = warning.message.empty() ? warning.raw : warning.message;
+      if (!warning.hint.empty()) finding.helps.push_back(warning.hint);
+      if (!warning.flag.empty()) finding.notes.push_back(warning.flag);
       if (warning.has_location())
       {
-        out << colorize(style::PATH, warning.file.filename().string());
-
-        if (warning.line > 0)
-        {
-          out << style::MUTED << ":" << style::RESET
-              << colorize(style::LINE_NUMBER, std::to_string(warning.line));
-
-          if (warning.column > 0)
-            out << style::MUTED << ":" << style::RESET
-                << colorize(style::LINE_NUMBER, std::to_string(warning.column));
-        }
-
-        out << "\n";
+        diagnostics::SourceLocation source;
+        source.file = warning.file.string();
+        if (warning.line) source.line = warning.line;
+        if (warning.column) source.column = warning.column;
+        finding.primary = std::move(source);
       }
-
-      out << "      "
-          << (warning.message.empty() ? warning.raw : warning.message)
-          << "\n";
-
-      if (!warning.hint.empty())
-      {
-        out << "      "
-            << colorize(style::WARNING, "hint:")
-            << " "
-            << warning.hint
-            << "\n";
-      }
+      diagnostics::present_diagnostic(finding, diagnostics::Category::compiler, out);
     }
-
     if (total > shown)
     {
-      out << "    "
-          << colorize(style::MUTED, "• ")
-          << colorize(
-                 style::MUTED,
-                 std::to_string(total - shown) +
-                     " more warning" +
-                     ((total - shown) > 1 ? "s" : "") +
-                     " hidden")
-          << "\n";
+      diagnostics::Diagnostic incomplete;
+      incomplete.severity = diagnostics::Severity::warning;
+      incomplete.title = "Additional compiler warnings are not displayed";
+      incomplete.helps = {"Inspect the retained backend build log"};
+      diagnostics::present_diagnostic(incomplete, diagnostics::Category::compiler, out);
     }
-
-    out << "    "
-        << colorize(style::WARNING, "hint:")
-        << " run "
-        << colorize(style::ACCENT, "vix build --warnings")
-        << " to view all warnings"
-        << "\n\n";
   }
 
   BuildWarning humanize_build_warning(BuildWarning warning)

@@ -12,6 +12,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <vix/cli/diagnostics/Presentation.hpp>
+#include <vix/cli/Style.hpp>
 #include <iterator>
 #include <string_view>
 #include <system_error>
@@ -473,14 +475,19 @@ namespace vix::cli::project::native
   {
     if (!arguments.empty())
     {
-      std::cerr << "vix: usage: vix publish\n";
+      style::error("vix: usage: vix publish", diagnostics::Category::arguments);
       return 2;
     }
     const auto configPath = registry_publication_configuration_path();
     const auto configuration = load_registry_publication_directory(configPath);
     if (!configuration.valid())
     {
-      std::cerr << "vix: publish error " << static_cast<int>(configuration.code) << ": " << configuration.diagnostic << '\n';
+      diagnostics::Diagnostic finding;
+      finding.identity = "package.unrecognized";
+      finding.domainCode = "PackagePublicationErrorCode:" + std::to_string(static_cast<int>(configuration.code));
+      finding.origin = "package publication";
+      finding.title = configuration.diagnostic;
+      diagnostics::present_diagnostic(finding, diagnostics::Category::package, std::cerr);
       return 1;
     }
     RequestsPackagePublicationTransport transport;
@@ -492,7 +499,12 @@ namespace vix::cli::project::native
       }, transport);
     if (!result.valid())
     {
-      std::cerr << "vix: publish error " << static_cast<int>(result.code) << ": " << result.diagnostic << '\n';
+      diagnostics::Diagnostic finding;
+      finding.identity = "package.unrecognized";
+      finding.domainCode = "PackagePublicationErrorCode:" + std::to_string(static_cast<int>(result.code));
+      finding.origin = "package publication";
+      finding.title = result.diagnostic;
+      diagnostics::present_diagnostic(finding, diagnostics::Category::package, std::cerr);
       return 1;
     }
     const auto &submission = *result.submission;

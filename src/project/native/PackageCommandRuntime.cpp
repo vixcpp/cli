@@ -1,4 +1,7 @@
 #include <vix/cli/project/native/PackageCommandRuntime.hpp>
+#include <vix/cli/diagnostics/IssueAdapters.hpp>
+#include <vix/cli/diagnostics/Presentation.hpp>
+#include <vix/cli/Style.hpp>
 #include <vix/env/Legacy.hpp>
 
 #include <vix/cli/project/native/GitPackageMetadataSource.hpp>
@@ -150,7 +153,7 @@ namespace vix::cli::project::native
 
     int report_parse_issue(const PackageCommandParseIssue &issue)
     {
-      std::cerr << "vix: " << issue.message << '\n';
+      diagnostics::present_diagnostic(diagnostics::from_package_parse_issue(issue), diagnostics::Category::arguments, std::cerr);
       return 2;
     }
 
@@ -162,10 +165,14 @@ namespace vix::cli::project::native
         return 0;
       }
       if (!result.issues.empty())
-        std::cerr << "vix: dependency mutation error " << static_cast<int>(result.issues.front().code)
-          << " [" << result.issues.front().subject << "]: " << result.issues.front().message << '\n';
-      else
-        std::cerr << "vix: dependency mutation failed\n";
+      {
+        for (std::size_t i = 0; i < std::min<std::size_t>(result.issues.size(), 64); ++i)
+          diagnostics::present_diagnostic(diagnostics::from_mutation_issue(result.issues[i]),
+              diagnostics::Category::package, std::cerr);
+        if (result.issues.size() > 64)
+          style::error("Dependency diagnostics incomplete; finding limit reached.", diagnostics::Category::package);
+      }
+      else style::error("dependency mutation failed", diagnostics::Category::package);
       return 1;
     }
 
@@ -575,14 +582,14 @@ namespace vix::cli::project::native
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
-    { std::cerr << "vix: native-project-required (vix.toml not found)\n"; return 1; }
+    { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
     const auto project = parse_native_manifest_file(manifest);
     if (!project.valid())
-    { std::cerr << "vix: invalid vix.toml: " << project.issues.front().message << '\n'; return 1; }
+    { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }
     std::string inferenceDiagnostic;
     auto requirement = infer_add_requirement(*parsed.value, source, gitDefaults, inferenceDiagnostic);
     if (!requirement)
-    { std::cerr << "vix: " << inferenceDiagnostic << '\n'; return 1; }
+    { style::error(inferenceDiagnostic, diagnostics::Category::package); return 1; }
     NativeDependencyMutationService service{workingDirectory, source};
     return report_mutation_result(service.add(std::move(*requirement)));
   }
@@ -594,10 +601,10 @@ namespace vix::cli::project::native
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
-    { std::cerr << "vix: native-project-required (vix.toml not found)\n"; return 1; }
+    { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
     const auto project = parse_native_manifest_file(manifest);
     if (!project.valid())
-    { std::cerr << "vix: invalid vix.toml: " << project.issues.front().message << '\n'; return 1; }
+    { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }
     NativeDependencyMutationService service{workingDirectory, source};
     return report_mutation_result(service.remove_identity(parsed.value->identity));
   }
@@ -609,10 +616,10 @@ namespace vix::cli::project::native
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
-    { std::cerr << "vix: native-project-required (vix.toml not found)\n"; return 1; }
+    { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
     const auto project = parse_native_manifest_file(manifest);
     if (!project.valid())
-    { std::cerr << "vix: invalid vix.toml: " << project.issues.front().message << '\n'; return 1; }
+    { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }
     NativeDependencyMutationService service{workingDirectory, source};
     return report_mutation_result(service.update());
   }
@@ -623,15 +630,15 @@ namespace vix::cli::project::native
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
-    { std::cerr << "vix: native-project-required (vix.toml not found)\n"; return 1; }
+    { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
     const auto project = parse_native_manifest_file(manifest);
     if (!project.valid())
-    { std::cerr << "vix: invalid vix.toml: " << project.issues.front().message << '\n'; return 1; }
+    { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }
     const auto config = load_default_registry_config();
-    if (!config.valid()) { std::cerr << "vix: invalid Registry runtime configuration: " << config.diagnostic << '\n'; return 1; }
+    if (!config.valid()) { style::error("invalid Registry runtime configuration: " + config.diagnostic, diagnostics::Category::registry); return 1; }
     std::string diagnostic;
     auto runtime = make_runtime(*config.configuration, diagnostic);
-    if (!runtime) { std::cerr << "vix: cannot initialize online metadata runtime: " << diagnostic << '\n'; return 1; }
+    if (!runtime) { style::error("cannot initialize online metadata runtime: " + diagnostic, diagnostics::Category::package); return 1; }
     const RegistryPackageIdentity *registryIdentity = parsed.value->implicitStableRegistry ?
       &*parsed.value->implicitStableRegistry : nullptr;
     if (parsed.value->requirement)
@@ -639,7 +646,7 @@ namespace vix::cli::project::native
         registryIdentity = &registry->identity;
     if (registryIdentity)
       if (!runtime->has_registry(registryIdentity->registry))
-      { std::cerr << "vix: registry_not_configured: " << registryIdentity->registry << '\n'; return 1; }
+      { style::error("registry_not_configured: " + registryIdentity->registry, diagnostics::Category::registry); return 1; }
     return run_native_add_command_with_source(arguments, workingDirectory, runtime->source(), runtime.get());
   }
 
@@ -649,7 +656,7 @@ namespace vix::cli::project::native
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
-    { std::cerr << "vix: native-project-required (vix.toml not found)\n"; return 1; }
+    { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
     const auto currentProject = parse_native_manifest_file(manifest);
     if (!currentProject.valid())
     {
@@ -672,16 +679,16 @@ namespace vix::cli::project::native
       return report_mutation_result(service.remove_identity(parsed.value->identity));
     }
     const auto config = load_default_registry_config();
-    if (!config.valid()) { std::cerr << "vix: invalid Registry runtime configuration: " << config.diagnostic << '\n'; return 1; }
+    if (!config.valid()) { style::error("invalid Registry runtime configuration: " + config.diagnostic, diagnostics::Category::registry); return 1; }
     std::string diagnostic;
     auto runtime = make_runtime(*config.configuration, diagnostic);
-    if (!runtime) { std::cerr << "vix: cannot initialize online metadata runtime: " << diagnostic << '\n'; return 1; }
+    if (!runtime) { style::error("cannot initialize online metadata runtime: " + diagnostic, diagnostics::Category::package); return 1; }
     for (auto it = currentProject.value->packages.begin(); it != currentProject.value->packages.end(); ++it)
     {
       if (it == target) continue;
       if (const auto *registry = std::get_if<RegistryRequirement>(&it->source))
         if (!runtime->has_registry(registry->identity.registry))
-        { std::cerr << "vix: registry_not_configured: " << registry->identity.registry << '\n'; return 1; }
+        { style::error("registry_not_configured: " + registry->identity.registry, diagnostics::Category::registry); return 1; }
     }
     return run_native_remove_command_with_source(arguments, workingDirectory, runtime->source());
   }
@@ -692,10 +699,10 @@ namespace vix::cli::project::native
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
-    { std::cerr << "vix: native-project-required (vix.toml not found)\n"; return 1; }
+    { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
     const auto project = parse_native_manifest_file(manifest);
     if (!project.valid())
-    { std::cerr << "vix: invalid vix.toml: " << project.issues.front().message << '\n'; return 1; }
+    { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }
     if (project.value->packages.empty())
     {
       NoMetadataSource noMetadata;
@@ -703,13 +710,13 @@ namespace vix::cli::project::native
       return report_mutation_result(service.update());
     }
     const auto config = load_default_registry_config();
-    if (!config.valid()) { std::cerr << "vix: invalid Registry runtime configuration: " << config.diagnostic << '\n'; return 1; }
+    if (!config.valid()) { style::error("invalid Registry runtime configuration: " + config.diagnostic, diagnostics::Category::registry); return 1; }
     std::string diagnostic;
     auto runtime = make_runtime(*config.configuration, diagnostic);
-    if (!runtime) { std::cerr << "vix: cannot initialize online metadata runtime: " << diagnostic << '\n'; return 1; }
+    if (!runtime) { style::error("cannot initialize online metadata runtime: " + diagnostic, diagnostics::Category::package); return 1; }
     std::string missing;
     if (!requirement_registries_configured(*project.value, *runtime, missing))
-    { std::cerr << "vix: registry_not_configured: " << missing << '\n'; return 1; }
+    { style::error("registry_not_configured: " + missing, diagnostics::Category::registry); return 1; }
     return run_native_update_command_with_source(arguments, workingDirectory, runtime->source());
   }
 }

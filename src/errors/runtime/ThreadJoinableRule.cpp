@@ -15,16 +15,11 @@
 #include <vix/cli/errors/runtime/RuntimeRuleUtils.hpp>
 
 #include <filesystem>
-#include <iostream>
 #include <memory>
 #include <optional>
 #include <regex>
 #include <string>
 #include <vector>
-
-#include <vix/cli/Style.hpp>
-
-using namespace vix::cli::style;
 
 namespace vix::cli::errors::runtime
 {
@@ -174,76 +169,23 @@ namespace vix::cli::errors::runtime
       return looks_like_joinable_thread_log(log);
     }
 
-    bool handle(
+    diagnostics::Diagnostic interpret(
         const std::string &log,
         const std::filesystem::path &sourceFile) const override
     {
-      const std::string message = "joinable std::thread destroyed";
-
-      std::cerr << RED
-                << "runtime error: "
-                << message
-                << RESET << "\n";
-
       const auto suspect = find_suspected_unjoined_thread(sourceFile);
-
-      if (suspect)
-      {
-        const auto err = make_runtime_location(
-            sourceFile,
-            suspect->line,
-            suspect->column,
-            "thread '" + suspect->name + "' may leave scope without join() or detach()");
-
-        print_runtime_codeframe(err);
-
-        print_runtime_hints_and_at(
-            {
-                make_thread_hint(*suspect),
-                "prefer std::jthread for RAII thread shutdown when possible",
-            },
-            sourceFile.string() + ":" + std::to_string(suspect->line));
-
-        print_runtime_log_excerpt(log, 18);
-
-        return true;
-      }
-
-      RuntimeLocation location =
-          find_best_runtime_location(log, sourceFile);
-
+      auto location = find_best_runtime_location(log, sourceFile);
       if (!location.valid())
-      {
-        location =
-            find_best_runtime_location_or_source_hint(
-                log,
-                sourceFile,
-                source_patterns_for_joinable_thread());
-      }
-
-      if (location.valid())
-      {
-        const auto err = make_runtime_location(
-            location.file,
-            location.line,
-            location.column,
-            message);
-
-        print_runtime_codeframe(err);
-      }
-
-      print_runtime_hints_and_at(
-          {
-              "join or detach every started std::thread before it leaves scope",
-              "prefer std::jthread for RAII thread shutdown when possible",
-              "do not ignore the runtime log: std::thread destruction calls std::terminate when the thread is still joinable",
-          },
-          make_at_text(location, sourceFile));
-
-      print_runtime_log_excerpt(log, 18);
-
-      return true;
+        location = find_best_runtime_location_or_source_hint(log, sourceFile,
+            source_patterns_for_joinable_thread());
+      auto finding = make_runtime_diagnostic("ThreadJoinableRule", "joinable std::thread destroyed", "", location,
+          {"join or detach every started std::thread before it leaves scope",
+           "prefer std::jthread for RAII thread shutdown when possible",
+           "std::thread destruction calls std::terminate when the thread is still joinable"});
+      if (suspect) finding.helps.push_back(make_thread_hint(*suspect));
+      return finding;
     }
+
   };
 
   std::unique_ptr<IRuntimeErrorRule> makeThreadJoinableRule()

@@ -15,14 +15,9 @@
 #include <vix/cli/errors/runtime/RuntimeRuleUtils.hpp>
 
 #include <filesystem>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
-
-#include <vix/cli/Style.hpp>
-
-using namespace vix::cli::style;
 
 namespace vix::cli::errors::runtime
 {
@@ -58,26 +53,17 @@ namespace vix::cli::errors::runtime
              (looks_like_load_failure(log) && icontains(log, "not found"));
     }
 
-    bool handle(
+    diagnostics::Diagnostic interpret(
         const std::string &log,
         const std::filesystem::path &sourceFile) const override
     {
       (void)log;
       (void)sourceFile;
-
-      std::cerr << RED
-                << "runtime error: required resource not found"
-                << RESET << "\n";
-
-      print_runtime_hints_and_at(
-          {
-              "check the path used to load the resource",
-              "ensure the file exists relative to the working directory or configured asset root",
-          },
-          "");
-
-      return true;
+      return make_runtime_diagnostic("ResourceNotFoundRule", "required resource not found", "", {},
+          {"check the path used to load the resource",
+           "ensure the file exists relative to the working directory or configured asset root"});
     }
+
   };
 
   std::unique_ptr<IRuntimeErrorRule> makeResourceNotFoundRule()

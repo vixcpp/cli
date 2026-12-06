@@ -13,6 +13,7 @@
 #ifndef VIX_I_RUNTIME_ERROR_RULE_HPP
 #define VIX_I_RUNTIME_ERROR_RULE_HPP
 
+#include <vix/cli/diagnostics/Diagnostic.hpp>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -21,7 +22,7 @@ namespace vix::cli::errors::runtime
 {
   /// A single friendly runtime error rule.
   /// - match(): decides if this rule applies to a runtime log
-  /// - handle(): prints a custom friendly message and returns true if handled
+  /// - interpret(): constructs semantic data; callers enforce provenance and presentation.
   class IRuntimeErrorRule
   {
   public:
@@ -31,7 +32,7 @@ namespace vix::cli::errors::runtime
         const std::string &log,
         const std::filesystem::path &sourceFile) const = 0;
 
-    virtual bool handle(
+    virtual diagnostics::Diagnostic interpret(
         const std::string &log,
         const std::filesystem::path &sourceFile) const = 0;
   };

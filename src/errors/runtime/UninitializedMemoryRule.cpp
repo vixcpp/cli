@@ -15,14 +15,9 @@
 #include <vix/cli/errors/runtime/RuntimeRuleUtils.hpp>
 
 #include <filesystem>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
-
-#include <vix/cli/Style.hpp>
-
-using namespace vix::cli::style;
 
 namespace vix::cli::errors::runtime
 {
@@ -74,7 +69,7 @@ namespace vix::cli::errors::runtime
       return looks_like_uninitialized_log(log);
     }
 
-    bool handle(
+    diagnostics::Diagnostic interpret(
         const std::string &log,
         const std::filesystem::path &sourceFile) const override
     {
@@ -90,33 +85,13 @@ namespace vix::cli::errors::runtime
             source_patterns_for_uninitialized());
       }
 
-      std::cerr << RED
-                << "runtime error: "
-                << message
-                << RESET << "\n";
-
-      if (location.valid())
-      {
-        const auto err = make_runtime_location(
-            location.file,
-            location.line,
-            location.column,
-            message);
-
-        print_runtime_codeframe(err);
-      }
-
-      print_runtime_hints_and_at(
+      return make_runtime_diagnostic("UninitializedMemoryRule", message, "", location,
           {
               choose_hint(log),
               "prefer default member initializers and value-initialized objects like T{}",
-          },
-          make_at_text(location, sourceFile));
-
-      print_runtime_log_excerpt(log, 20);
-
-      return true;
+          });
     }
+
   };
 
   std::unique_ptr<IRuntimeErrorRule> makeUninitializedMemoryRule()

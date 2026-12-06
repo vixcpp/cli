@@ -28,6 +28,12 @@ check_failure(1 "A similar command exists: \"build\"" buid --help)
 check_failure(1 "unknown help topic" help completely-unknown-command)
 check_failure(1 "\\x1b[31m" "unknown${escape}[31m")
 
+check_failure(2 "= help: Use: vix run --help" run --unknown-fixture-option)
+check_failure(2 "= help: Use: vix build --help" build --unknown-fixture-option)
+check_failure(2 "= help: Use: vix test --help" test --unknown-fixture-option)
+check_failure(2 "Usage: vix new" new)
+check_failure(2 "usage: vix add" add)
+
 # Preserve the existing policy: an invalid environment log level is reported,
 # but does not prevent a successful help request.
 set(ENV{VIX_LOG_LEVEL} "bad${escape}[31m")

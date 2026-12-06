@@ -3,6 +3,7 @@
 #include <vix/cli/project/native/Lockfile.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/diagnostics/IssueAdapters.hpp>
+#include <vix/cli/project/native/NativeDevelopmentRuntime.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <algorithm>
@@ -466,6 +467,24 @@ int main()
   namespace d = vix::cli::diagnostics;
   const ParseIssue malformed{ParseErrorCode::toml_syntax_error, "project.name",
     "missing closing bracket", ValidationLocation{"vix.toml", 3, 7}};
+  NativeDevelopmentResult nativeFailure;
+  nativeFailure.code = NativeDevelopmentErrorCode::build_failure;
+  nativeFailure.projectError = vix::cli::project::ProjectError::configuration_required;
+  nativeFailure.diagnostic = "raw backend evidence";
+  nativeFailure.captureComplete = false;
+  const auto nativeDiagnostic = d::from_native_failure(nativeFailure, "Native build failed");
+  CHECK(nativeDiagnostic.domainCode == "NativeDevelopmentErrorCode:" +
+      std::to_string(static_cast<int>(NativeDevelopmentErrorCode::build_failure)));
+  CHECK(nativeDiagnostic.notes.size() == 2);
+  CHECK(nativeDiagnostic.notes[0] == "project issue: configuration_required");
+  CHECK(nativeDiagnostic.notes[1] == "Process evidence capture is incomplete");
+  CHECK(nativeDiagnostic.title == "Native build failed");
+  NativeDependencyMutationIssue mutationIssue{};
+  mutationIssue.message = "mutation fixture";
+  mutationIssue.subject = "fixture/package";
+  const auto mutationDiagnostic = d::from_mutation_issue(mutationIssue);
+  CHECK(mutationDiagnostic.title == mutationIssue.message);
+  CHECK(mutationDiagnostic.notes[0] == "subject: fixture/package");
   const auto manifestDiagnostic = d::from_parse_issue(malformed);
   if (manifestDiagnostic.identity != "manifest.toml_syntax_error" ||
       manifestDiagnostic.domainCode != "toml_syntax_error" ||

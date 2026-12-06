@@ -2,6 +2,7 @@
 #include <vix/cli/commands/RunCommand.hpp>
 
 #include <iostream>
+#include <vix/cli/Style.hpp>
 #include <filesystem>
 #include <vector>
 
@@ -15,7 +16,7 @@ namespace vix::commands::DevCommand
       const std::filesystem::path input{arguments[index]};
       if (input.extension() == ".cpp" || input.extension() == ".cc" || input.extension() == ".cxx")
       {
-        std::cerr << "vix dev accepts a project target, not a single source file.\n";
+        vix::cli::style::error("vix dev accepts a project target, not a single source file.", vix::cli::diagnostics::Category::arguments);
         return 2;
       }
     }

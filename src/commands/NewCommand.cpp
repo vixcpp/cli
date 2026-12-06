@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <iostream>
+#include <vix/cli/Style.hpp>
 #include <string>
 #include <vector>
 
@@ -19,7 +20,7 @@ namespace vix::commands::NewCommand
   {
     if (arguments.size() != 1 || arguments.front().empty() || arguments.front().front() == '-')
     {
-      std::cerr << "Usage: vix new <path>\n";
+      vix::cli::style::error("Usage: vix new <path>", vix::cli::diagnostics::Category::arguments);
       return 2;
     }
 
@@ -33,12 +34,12 @@ namespace vix::commands::NewCommand
     {
       if (!fs::is_directory(destination, error) || error)
       {
-        std::cerr << "vix new: destination is not a directory: " << destination << '\n';
+        vix::cli::style::error("vix new: destination is not a directory: " + destination.string());
         return 1;
       }
       if (!gen::dir_is_empty(destination))
       {
-        std::cerr << "vix new: destination is not empty: " << destination << '\n';
+        vix::cli::style::error("vix new: destination is not empty: " + destination.string());
         return 1;
       }
     }
@@ -47,7 +48,7 @@ namespace vix::commands::NewCommand
     if (!gen::ensure_dir(destination, diagnostic) ||
         !gen::generate_native_project(destination, projectName, diagnostic))
     {
-      std::cerr << "vix new: project creation failed: " << diagnostic << '\n';
+      vix::cli::style::error("vix new: project creation failed: " + diagnostic);
       return 1;
     }
 

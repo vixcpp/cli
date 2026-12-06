@@ -2,10 +2,15 @@
 # They must not regain independent terminal formatting.
 file(GLOB rule_sources
   "${CLI_SOURCE_DIR}/src/errors/rules/*.cpp"
-  "${CLI_SOURCE_DIR}/src/errors/template/*.cpp")
-list(APPEND rule_sources "${CLI_SOURCE_DIR}/src/diagnostics/SanitizerDiagnostic.cpp")
+  "${CLI_SOURCE_DIR}/src/errors/template/*.cpp"
+  "${CLI_SOURCE_DIR}/src/errors/runtime/*Rule.cpp")
+list(APPEND rule_sources "${CLI_SOURCE_DIR}/src/diagnostics/SanitizerDiagnostic.cpp"
+  "${CLI_SOURCE_DIR}/src/errors/runtime/RuntimeRuleUtils.cpp")
 foreach(source IN LISTS rule_sources)
   file(READ "${source}" contents)
+  # Classifiers contain literal source patterns such as "sprintf(". Those
+  # are evidence, not calls. Remove literals before inspecting code tokens.
+  string(REGEX REPLACE "\"([^\"\\\\]|\\\\.)*\"" "\"literal\"" contents "${contents}")
   if(contents MATCHES "std::(cerr|cout)[ \t\r\n]*<<|printCodeFrame\\(|fprintf\\(|printf\\(|puts\\(|present_diagnostic\\(")
     message(FATAL_ERROR "Migrated interpreter bypasses the diagnostic boundary: ${source}")
   endif()
@@ -36,3 +41,29 @@ endif()
 if(NOT runtime_process MATCHES "process::observe[(]")
   message(FATAL_ERROR "Windows runtime must use Engine observation")
 endif()
+
+# Operational compatibility helpers must delegate to the same presenter.
+foreach(relative IN ITEMS src/main.cpp src/commands/NewCommand.cpp
+    src/commands/DevCommand.cpp src/commands/UpgradeCommand.cpp
+    src/project/native/PackageCommandRuntime.cpp
+    src/project/native/PackagePublication.cpp tools/vix-installer/main.cpp)
+  file(READ "${CLI_SOURCE_DIR}/${relative}" contents)
+  if(contents MATCHES "std::cerr[ \t\r\n]*<<")
+    message(FATAL_ERROR "Migrated operational route regained direct rendering: ${relative}")
+  endif()
+endforeach()
+file(READ "${CLI_SOURCE_DIR}/include/vix/cli/Style.hpp" style)
+if(NOT style MATCHES "present_diagnostic[(]")
+  message(FATAL_ERROR "Style error compatibility must delegate to the semantic presenter")
+endif()
+# The old code-frame function has no production consumers. Keep its historical
+# focused test, but reject its resurrection as an independent command renderer.
+file(GLOB_RECURSE production_sources "${CLI_SOURCE_DIR}/src/*.cpp")
+foreach(source IN LISTS production_sources)
+  if(NOT source MATCHES "/errors/CodeFrame.cpp$")
+    file(READ "${source}" contents)
+    if(contents MATCHES "printCodeFrame[(]")
+      message(FATAL_ERROR "Retired code-frame renderer regained a caller: ${source}")
+    endif()
+  endif()
+endforeach()

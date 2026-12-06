@@ -2,6 +2,8 @@
 #include <vix_installer_provisioned.hpp>
 
 #include <iostream>
+#include <vix/cli/diagnostics/IssueAdapters.hpp>
+#include <vix/cli/Style.hpp>
 #include <vector>
 
 namespace
@@ -37,11 +39,11 @@ int main(int argc, char **argv)
   const bool validateOnly = argc == 2 && std::string_view{argv[1]} == "--validate-provisioning";
   if (argc != 1 && !validateOnly)
   {
-    std::cerr << "Usage: vix-installer [--validate-provisioning]\n";
+    vix::cli::style::error(std::string("Usage: vix-installer [--validate-provisioning]"), vix::cli::diagnostics::Category::arguments);
     return 2;
   }
 #ifdef _WIN32
-  std::cerr << "vix-installer: managed installation is not supported on this platform yet.\n";
+  vix::cli::style::error(std::string("vix-installer: managed installation is not supported on this platform yet."), vix::cli::diagnostics::Category::toolchain);
   return 1;
 #else
   try
@@ -53,15 +55,13 @@ int main(int argc, char **argv)
     const auto sourceConfig = parse_distribution_source_config(sourceText);
     if (!sourceConfig.valid())
     {
-      std::cerr << "vix-installer: official distribution source was not provisioned: "
-                << sourceConfig.error->message << '\n';
+      { auto finding = vix::cli::diagnostics::from_distribution_error(*sourceConfig.error); finding.notes.push_back("vix-installer: official distribution source was not provisioned: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
       return 1;
     }
     const auto trustStore = parse_release_trust_store(trustText);
     if (!trustStore.valid())
     {
-      std::cerr << "vix-installer: trusted release authority was not provisioned: "
-                << trustStore.error->message << '\n';
+      { auto finding = vix::cli::diagnostics::from_distribution_error(*trustStore.error); finding.notes.push_back("vix-installer: trusted release authority was not provisioned: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
       return 1;
     }
     if (validateOnly)
@@ -75,7 +75,7 @@ int main(int argc, char **argv)
     if (!host.valid() || !home.valid() || !exposed.valid())
     {
       const auto &error = !host.valid() ? host.error.value() : !home.valid() ? home.error.value() : exposed.error.value();
-      std::cerr << "vix-installer: " << error.message << '\n';
+      vix::cli::diagnostics::present_diagnostic(vix::cli::diagnostics::from_distribution_error(error), vix::cli::diagnostics::Category::toolchain, std::cerr);
       return 1;
     }
 
@@ -88,7 +88,7 @@ int main(int argc, char **argv)
     const auto result = runtime.install(*home.value, *trustStore.value, *exposed.value, *host.value, "stable");
     if (!result.valid())
     {
-      std::cerr << "vix-installer: " << result.error->message << '\n';
+      { auto finding = vix::cli::diagnostics::from_distribution_error(*result.error); finding.notes.push_back("vix-installer: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
       return 1;
     }
     std::cout << "Installed Vix " << result.value->version << " at " << result.value->installationRoot
@@ -97,7 +97,7 @@ int main(int argc, char **argv)
   }
   catch (const std::exception &error)
   {
-    std::cerr << "vix-installer: installation failed: " << error.what() << '\n';
+    vix::cli::style::error(std::string("vix-installer: installation failed: ") + error.what(), vix::cli::diagnostics::Category::toolchain);
     return 1;
   }
 #endif

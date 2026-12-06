@@ -3,6 +3,7 @@
 #include <vix/cli/errors/ErrorPipeline.hpp>
 #include <vix/cli/errors/RulesFactory.hpp>
 #include <vix/cli/errors/runtime/RuntimeRuleUtils.hpp>
+#include <vix/cli/errors/runtime/IRuntimeErrorRule.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -173,6 +174,62 @@ int main()
     explained.message = "unknown backend diagnostic";
     if (!explanations.suggestion(explained).empty()) throw std::runtime_error("unknown diagnostic gained a speculative suggestion");
 
+    // Every legacy runtime rule is now a data producer, tested independently
+    // of precedence and of the caller's provenance gate.
+    int runtimePredicateFailures = 0;
+    const auto checkRuntimeRule = [&](const auto &rule, const std::string &name,
+                                     const std::string &log) {
+      std::ostringstream captured;
+      auto *previous = std::cerr.rdbuf(captured.rdbuf());
+      const auto finding = rule->interpret(log, {});
+      std::cerr.rdbuf(previous);
+      if (!captured.str().empty() || finding.title.empty() ||
+          finding.domainCode != name || !vix::cli::diagnostics::within_limits(finding))
+        throw std::runtime_error("runtime data contract: " + name);
+      if (!rule->match(log, {}) || rule->match("ordinary successful program output", {}))
+        { std::cerr << "runtime predicate fixture: " << name << "\n"; ++runtimePredicateFailures; }
+    };
+    checkRuntimeRule(vix::cli::errors::runtime::makeThreadJoinableRule(), "ThreadJoinableRule", "terminate called without an active exception std::thread");
+    checkRuntimeRule(vix::cli::errors::runtime::makeDataRaceRule(), "DataRaceRule", "WARNING: ThreadSanitizer: data race");
+    checkRuntimeRule(vix::cli::errors::runtime::makeDeadlockRule(), "DeadlockRule", "WARNING: ThreadSanitizer: lock-order-inversion");
+    checkRuntimeRule(vix::cli::errors::runtime::makeConditionVariableMisuseRule(), "ConditionVariableMisuseRule", "condition_variable wait failed");
+    checkRuntimeRule(vix::cli::errors::runtime::makeMutexMisuseRule(), "MutexMisuseRule", "unlock of an unlocked mutex");
+    checkRuntimeRule(vix::cli::errors::runtime::makeFuturePromiseRule(), "FuturePromiseRule", "std::future_error: Broken promise");
+    checkRuntimeRule(vix::cli::errors::runtime::makeThreadCreationFailureRule(), "ThreadCreationFailureRule", "Resource temporarily unavailable std::thread");
+    checkRuntimeRule(vix::cli::errors::runtime::makeDetachedThreadLifetimeRule(), "DetachedThreadLifetimeRule", "stack-use-after-scope detached thread");
+    checkRuntimeRule(vix::cli::errors::runtime::makeEmptyContainerFrontBackRule(), "EmptyContainerFrontBackRule", "front() called on empty vector");
+    checkRuntimeRule(vix::cli::errors::runtime::makeOutOfRangeAccessRule(), "OutOfRangeAccessRule", "std::out_of_range what(): index");
+    checkRuntimeRule(vix::cli::errors::runtime::makeInvalidIteratorDereferenceRule(), "InvalidIteratorDereferenceRule", "attempt to dereference a past-the-end iterator");
+    checkRuntimeRule(vix::cli::errors::runtime::makeIteratorInvalidationRule(), "IteratorInvalidationRule", "invalidated iterator");
+    checkRuntimeRule(vix::cli::errors::runtime::makeStringViewDanglingRuntimeRule(), "StringViewDanglingRuntimeRule", "string_view stack-use-after-scope");
+    checkRuntimeRule(vix::cli::errors::runtime::makeSpanLifetimeRule(), "SpanLifetimeRule", "span stack-use-after-scope");
+    checkRuntimeRule(vix::cli::errors::runtime::makeDoubleFreeRule(), "DoubleFreeRule", "double free");
+    checkRuntimeRule(vix::cli::errors::runtime::makeInvalidFreeRule(), "InvalidFreeRule", "free(): invalid pointer");
+    checkRuntimeRule(vix::cli::errors::runtime::makeUseAfterFreeRule(), "UseAfterFreeRule", "heap-use-after-free");
+    checkRuntimeRule(vix::cli::errors::runtime::makeMemoryLeakRule(), "MemoryLeakRule", "LeakSanitizer: detected memory leaks");
+    checkRuntimeRule(vix::cli::errors::runtime::makeBufferOverflowRule(), "BufferOverflowRule", "heap-buffer-overflow");
+    checkRuntimeRule(vix::cli::errors::runtime::makeStackOverflowRule(), "StackOverflowRule", "AddressSanitizer: stack-overflow");
+    checkRuntimeRule(vix::cli::errors::runtime::makeNullPointerRule(), "NullPointerRule", "member access within null pointer");
+    checkRuntimeRule(vix::cli::errors::runtime::makeDivisionByZeroRule(), "DivisionByZeroRule", "division by zero");
+    checkRuntimeRule(vix::cli::errors::runtime::makeIntegerOverflowRule(), "IntegerOverflowRule", "signed integer overflow");
+    checkRuntimeRule(vix::cli::errors::runtime::makeUninitializedMemoryRule(), "UninitializedMemoryRule", "use-of-uninitialized-value");
+    checkRuntimeRule(vix::cli::errors::runtime::makeMisalignedAccessRule(), "MisalignedAccessRule", "misaligned address");
+    checkRuntimeRule(vix::cli::errors::runtime::makeInvalidCastRule(), "InvalidCastRule", "std::bad_cast");
+    checkRuntimeRule(vix::cli::errors::runtime::makePureVirtualCallRule(), "PureVirtualCallRule", "pure virtual method called");
+    checkRuntimeRule(vix::cli::errors::runtime::makeFilesystemRuntimeRule(), "FilesystemRuntimeRule", "filesystem error");
+    checkRuntimeRule(vix::cli::errors::runtime::makePermissionDeniedRule(), "PermissionDeniedRule", "Permission denied");
+    checkRuntimeRule(vix::cli::errors::runtime::makeResourceNotFoundRule(), "ResourceNotFoundRule", "No such file or directory");
+    checkRuntimeRule(vix::cli::errors::runtime::makeAddressAlreadyInUseRule(), "AddressAlreadyInUseRule", "Address already in use");
+    checkRuntimeRule(vix::cli::errors::runtime::makeBrokenPipeRule(), "BrokenPipeRule", "Broken pipe");
+    checkRuntimeRule(vix::cli::errors::runtime::makeTimeoutRuntimeRule(), "TimeoutRuntimeRule", "Connection timed out");
+    checkRuntimeRule(vix::cli::errors::runtime::makeJsonParseRuntimeRule(), "JsonParseRuntimeRule", "json.exception.parse_error");
+    checkRuntimeRule(vix::cli::errors::runtime::makeConfigParseRuntimeRule(), "ConfigParseRuntimeRule", "configuration parse error");
+    checkRuntimeRule(vix::cli::errors::runtime::makeUncaughtExceptionRuntimeRule(), "UncaughtExceptionRuntimeRule", "terminate called after throwing an instance of 'std::runtime_error'");
+    checkRuntimeRule(vix::cli::errors::runtime::makeSegfaultRule(), "SegfaultRule", "Segmentation fault");
+    checkRuntimeRule(vix::cli::errors::runtime::makeAbortRule(), "AbortRule", "Aborted");
+
+    if (runtimePredicateFailures) throw std::runtime_error("runtime predicate fixtures failed");
+
     const std::string addressInUse = diagnose(
         "13:16:41 [vix] [error] [http] listener init failed on port 8081: Address already in use\n"
         "terminate called after throwing an instance of 'std::runtime_error'\n"
@@ -242,6 +299,19 @@ int main()
       output << "int value = 1;\n";
     }
 
+    const auto unknownColumn = vix::cli::errors::runtime::makeDivisionByZeroRule()->interpret(
+        source.string() + ":2: runtime error: division by zero", source);
+    if (!unknownColumn.primary || unknownColumn.primary->line != 2 || unknownColumn.primary->column)
+      throw std::runtime_error("unknown column was invented");
+    {
+      std::ofstream output(source, std::ios::app);
+      output << "int quotient = 1 / 2;\n";
+    }
+    const auto inferred = vix::cli::errors::runtime::makeDivisionByZeroRule()->interpret("division by zero", source);
+    if (!inferred.primary || inferred.primary->basis != vix::cli::diagnostics::ClaimBasis::inferred ||
+        inferred.primary->line || inferred.primary->column || inferred.primary->sourceLine)
+      throw std::runtime_error("inferred source gained precise coordinates or excerpt");
+
     const std::string ordinaryDivisionText =
         "error: division by zero\n";
     std::ostringstream ordinaryCapture;
@@ -276,7 +346,7 @@ int main()
         source.string() + ":2:7: runtime error: division by zero\n",
         source,
         {false, 0, true});
-    expect_contains(ubsanDivision, "runtime error: division by zero");
+    expect_contains(ubsanDivision, "error[R0000]: division by zero");
 
     const std::string sanitizer = diagnose(
         "ERROR: AddressSanitizer: heap-buffer-overflow\n"
@@ -296,7 +366,7 @@ int main()
     }
     const auto overflowLocation =
         vix::cli::errors::runtime::find_best_runtime_location(
-            source.string() + ":999999999999999999999999:7\n", source);
+            "#1 in main " + source.string() + ":999999999999999999999999:7\n", source);
     if (overflowLocation.valid())
       throw std::runtime_error("overflowed source line accepted");
 

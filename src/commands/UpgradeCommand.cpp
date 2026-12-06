@@ -7,6 +7,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <vix/cli/diagnostics/IssueAdapters.hpp>
+#include <vix/cli/Style.hpp>
 #include <iterator>
 
 namespace vix::commands
@@ -103,17 +105,17 @@ namespace vix::commands
   {
     if (!args.empty())
     {
-      std::cerr << "Usage: vix upgrade\n";
+      vix::cli::style::error(std::string("Usage: vix upgrade"), vix::cli::diagnostics::Category::arguments);
       return 2;
     }
 #ifdef _WIN32
-    std::cerr << "vix: managed self-upgrade is not supported on this platform yet.\n";
+    vix::cli::style::error(std::string("vix: managed self-upgrade is not supported on this platform yet."), vix::cli::diagnostics::Category::toolchain);
     return 1;
 #else
     const auto receiptPath = receipt_path_for_executable(vix::env::legacy::getenv("VIX_CLI_PATH"));
     if (receiptPath.empty())
     {
-      std::cerr << "vix: installation receipt is unavailable; reinstall through a managed distribution before using upgrade.\n";
+      vix::cli::style::error("vix: installation receipt is unavailable; reinstall through a managed distribution before using upgrade.", vix::cli::diagnostics::Category::toolchain);
       return 1;
     }
     std::ifstream receiptInput(receiptPath, std::ios::binary);
@@ -121,14 +123,14 @@ namespace vix::commands
     const auto receipt = parse_install_receipt(receiptText);
     if (!receipt.valid())
     {
-      std::cerr << "vix: upgrade failed: " << receipt.error->message << '\n';
+      { auto finding = vix::cli::diagnostics::from_distribution_error(*receipt.error); finding.notes.push_back("vix: upgrade failed: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
       return 1;
     }
     const fs::path root{receipt.value->installationRoot};
     const auto previousVersion = version_text(receipt.value->version);
     if (root.empty())
     {
-      std::cerr << "vix: upgrade failed: installation receipt has no installation root.\n";
+      vix::cli::style::error(std::string("vix: upgrade failed: installation receipt has no installation root."), vix::cli::diagnostics::Category::toolchain);
       return 1;
     }
     if (receipt.value->installKind == InstallKind::managed)
@@ -137,13 +139,13 @@ namespace vix::commands
       const auto runningExecutable = resolve_executable(vix::env::legacy::getenv("VIX_CLI_PATH"));
       if (runningExecutable.empty())
       {
-        std::cerr << "vix: cannot identify the running managed executable.\n";
+        vix::cli::style::error(std::string("vix: cannot identify the running managed executable."), vix::cli::diagnostics::Category::toolchain);
         return 1;
       }
       const auto activeExecutable = fs::canonical(root / "current" / "bin" / "vix", ec);
       if (ec || runningExecutable != activeExecutable)
       {
-        std::cerr << "vix: installation receipt does not match the active managed executable.\n";
+        vix::cli::style::error(std::string("vix: installation receipt does not match the active managed executable."), vix::cli::diagnostics::Category::toolchain);
         return 1;
       }
     }
@@ -151,13 +153,13 @@ namespace vix::commands
     const auto configPath = distribution_source_config_path(root / "current");
     if (!configPath.valid())
     {
-      std::cerr << "vix: " << configPath.error->message << '\n';
+      { auto finding = vix::cli::diagnostics::from_distribution_error(*configPath.error); finding.notes.push_back("vix: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
       return 1;
     }
     const auto config = load_distribution_source_config(*configPath.value);
     if (receipt.value->installKind == InstallKind::managed && !config.valid())
     {
-      std::cerr << "vix: upgrade failed: " << config.error->message << '\n';
+      { auto finding = vix::cli::diagnostics::from_distribution_error(*config.error); finding.notes.push_back("vix: upgrade failed: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
       return 1;
     }
     DistributionSourceConfig sourceConfig;
@@ -172,13 +174,13 @@ namespace vix::commands
     const auto host = detect_host_platform();
     if (!host.valid())
     {
-      std::cerr << "vix: upgrade failed: " << host.error->message << '\n';
+      { auto finding = vix::cli::diagnostics::from_distribution_error(*host.error); finding.notes.push_back("vix: upgrade failed: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
       return 1;
     }
     const auto result = runtime.run(receiptPath, trustPath, *host.value);
     if (!result.valid())
     {
-      std::cerr << "vix: upgrade failed: " << result.error->message << '\n';
+      { auto finding = vix::cli::diagnostics::from_distribution_error(*result.error); finding.notes.push_back("vix: upgrade failed: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
       return 1;
     }
     switch (result.value->kind)
@@ -191,12 +193,10 @@ namespace vix::commands
                 << result.value->version.value_or("the new version") << ".\n";
       return 0;
     case RuntimeOutcomeKind::externally_managed:
-      std::cerr << "This Vix installation is managed externally"
-                << (result.value->externalOwner ? " by " + *result.value->externalOwner : std::string{})
-                << ". Use that package manager to upgrade it.\n";
+      vix::cli::style::error(std::string("This Vix installation is managed externally") + (result.value->externalOwner ? " by " + *result.value->externalOwner : std::string{}) + ". Use that package manager to upgrade it.", vix::cli::diagnostics::Category::toolchain);
       return 1;
     case RuntimeOutcomeKind::unmanaged_install:
-      std::cerr << "This Vix installation is not managed; replace it using its original installation method.\n";
+      vix::cli::style::error("This Vix installation is not managed; replace it using its original installation method.", vix::cli::diagnostics::Category::toolchain);
       return 1;
     }
     return 1;

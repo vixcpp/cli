@@ -15,6 +15,7 @@
 
 #include <iostream>
 #include <string>
+#include <vix/cli/diagnostics/Presentation.hpp>
 
 namespace vix::cli::style
 {
@@ -46,9 +47,16 @@ namespace vix::cli::style
   inline constexpr const char *MAGENTA = "\033[1;95m";
   inline constexpr const char *PAD = "  ";
 
-  inline void error(const std::string &msg)
+  // Compatibility for string-only operational callers. Structured issues use
+  // their domain adapters; this entry has no independent formatting policy.
+  inline void error(const std::string &msg,
+                    diagnostics::Category category = diagnostics::Category::runtime,
+                    std::ostream &sink = std::cerr)
   {
-    std::cerr << PAD << ERROR_TEXT << "✖ " << msg << RESET << "\n";
+    diagnostics::Diagnostic finding;
+    finding.origin = "CLI operation";
+    finding.title = msg;
+    diagnostics::present_diagnostic(finding, category, sink);
   }
 
   inline void success(const std::string &msg)

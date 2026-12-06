@@ -13,14 +13,11 @@
  */
 #include <vix/cli/errors/runtime/RuntimeRuleUtils.hpp>
 #include <vix/env/Legacy.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
-#include <vix/cli/errors/ErrorContext.hpp>
 
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <iostream>
 #include <optional>
 #include <limits>
 #include <sstream>
@@ -33,9 +30,8 @@
 #include <cctype>
 #include <filesystem>
 
-#include <vix/cli/Style.hpp>
 
-using namespace vix::cli::style;
+
 
 namespace vix::cli::errors::runtime
 {
@@ -152,7 +148,7 @@ namespace vix::cli::errors::runtime
       if (!parsedLine)
         return location;
 
-      int column = 1;
+      int column = 0;
 
       if (afterLine < text.size() && text[afterLine] == ':')
       {
@@ -297,8 +293,7 @@ namespace vix::cli::errors::runtime
           if (location.valid() &&
               location.file.is_absolute() &&
               has_source_extension(location.file) &&
-              !is_system_source_path(location.file) &&
-              is_probably_text_file(location.file))
+              !is_system_source_path(location.file))
           {
             return location;
           }
@@ -392,8 +387,16 @@ namespace vix::cli::errors::runtime
     std::vector<std::string> lines;
     std::string line;
 
-    while (std::getline(ifs, line))
-      lines.push_back(line);
+    std::size_t bytes = 0;
+    char c;
+    while (ifs.get(c))
+    {
+      if (++bytes > 1024 * 1024 || lines.size() >= 16384) return std::nullopt;
+      if (c == '\n') { lines.push_back(std::move(line)); line.clear(); }
+      else line.push_back(c);
+    }
+    if (ifs.bad()) return std::nullopt;
+    if (!line.empty()) lines.push_back(std::move(line));
 
     return lines;
   }
@@ -411,8 +414,7 @@ namespace vix::cli::errors::runtime
     std::filesystem::path fallbackSource =
         sourceFile;
 
-    if (!fallbackSource.empty() &&
-        !is_probably_text_file(fallbackSource))
+    if (!fallbackSource.empty() && !has_source_extension(fallbackSource))
     {
       fallbackSource.clear();
     }
@@ -427,7 +429,8 @@ namespace vix::cli::errors::runtime
        *
        *   #1 ... /project/src/main.cpp:16
        */
-      if (line.find('#') == std::string::npos)
+      if (line.find('#') == std::string::npos &&
+          line.find(": runtime error:") == std::string::npos)
         continue;
 
       RuntimeLocation location =
@@ -501,6 +504,7 @@ namespace vix::cli::errors::runtime
 
         RuntimeLocation hinted{};
         hinted.file = sourceFile;
+        hinted.inferred = true;
         hinted.line = static_cast<int>(i + 1);
         hinted.column = static_cast<int>(pos + 1);
 
@@ -511,153 +515,33 @@ namespace vix::cli::errors::runtime
     return {};
   }
 
-  std::string make_at_text(
-      const RuntimeLocation &location,
-      [[maybe_unused]] const std::filesystem::path &sourceFile)
+  diagnostics::Diagnostic make_runtime_diagnostic(
+      std::string rule, std::string title, std::string description,
+      const RuntimeLocation &location, std::vector<std::string> hints)
   {
-    if (location.valid() &&
-        is_probably_text_file(location.file))
+    diagnostics::Diagnostic finding;
+    finding.identity = "runtime.unrecognized";
+    finding.domainCode = std::move(rule);
+    finding.origin = "runtime interpreter";
+    finding.basis = diagnostics::ClaimBasis::interpreted;
+    finding.title = std::move(title);
+    if (!description.empty()) finding.notes.push_back(std::move(description));
+    for (auto &hint : hints)
+      if (!hint.empty()) finding.helps.push_back(std::move(hint));
+    if (location.valid())
     {
-      return location.file.string() +
-             ":" +
-             std::to_string(location.line);
-    }
-
-    return {};
-  }
-
-  vix::cli::errors::CompilerError make_runtime_location(
-      const std::filesystem::path &sourceFile,
-      int line,
-      int column,
-      const std::string &message)
-  {
-    vix::cli::errors::CompilerError err;
-    err.file = sourceFile.string();
-    err.line = line;
-    err.column = column;
-    err.message = message;
-    return err;
-  }
-
-  void print_runtime_codeframe(
-      const vix::cli::errors::CompilerError &err)
-  {
-    const std::filesystem::path file = err.file;
-
-    /*
-     * Last safety boundary: even if a rule accidentally returns
-     * an executable path, CodeFrame must never print it.
-     */
-    if (!is_probably_text_file(file))
-      return;
-
-    ErrorContext ctx;
-
-    CodeFrameOptions opt;
-    opt.contextLines = 2;
-    opt.maxLineWidth = 120;
-    opt.tabWidth = 4;
-    opt.leadingBlankLine = false;
-
-    printCodeFrame(err, ctx, opt);
-  }
-
-  void print_runtime_hints_and_at(
-      const std::vector<std::string> &hints,
-      const std::string &at)
-  {
-    for (const auto &hintText : hints)
-    {
-      std::cerr << YELLOW
-                << "hint: "
-                << RESET
-                << hintText
-                << "\n";
-    }
-
-    if (!at.empty())
-    {
-      std::cerr << GREEN
-                << "at: "
-                << RESET
-                << at
-                << "\n";
-    }
-  }
-
-  void print_runtime_log_excerpt(
-      const std::string &log,
-      std::size_t maxLines)
-  {
-    if (!runtime_technical_details_enabled() ||
-        log.empty() || maxLines == 0)
-      return;
-
-    std::istringstream input(log);
-    std::vector<std::string> lines;
-    std::string line;
-
-    while (std::getline(input, line))
-      lines.push_back(line);
-
-    if (lines.empty())
-      return;
-
-    std::size_t firstInteresting = lines.size();
-
-    for (std::size_t i = 0; i < lines.size(); ++i)
-    {
-      const std::string &current = lines[i];
-
-      const bool interesting =
-          icontains(current, "terminate called") ||
-          icontains(current, "terminate called without an active exception") ||
-          icontains(current, "std::terminate") ||
-          icontains(current, "std::thread") ||
-          icontains(current, "thread::~thread") ||
-          icontains(current, "~thread") ||
-          icontains(current, "what():") ||
-          icontains(current, "Aborted") ||
-          icontains(current, "SIGABRT") ||
-          icontains(current, "core dumped") ||
-          icontains(current, "websocket") ||
-          icontains(current, "LowLevelServer") ||
-          icontains(current, "Session") ||
-          icontains(current, "#");
-
-      if (interesting)
+      diagnostics::SourceLocation source;
+      source.file = location.file.string();
+      source.basis = location.inferred ? diagnostics::ClaimBasis::inferred :
+                                       diagnostics::ClaimBasis::backend_reported;
+      if (!location.inferred)
       {
-        firstInteresting = i;
-        break;
+        source.line = static_cast<std::size_t>(location.line);
+        if (location.column > 0) source.column = static_cast<std::size_t>(location.column);
       }
+      else finding.notes.push_back("Source file inferred from an operation search; exact failure position is unknown.");
+      finding.primary = std::move(source);
     }
-
-    const std::size_t start =
-        firstInteresting == lines.size()
-            ? 0
-            : (firstInteresting >= 2 ? firstInteresting - 2 : 0);
-
-    const std::size_t end =
-        std::min(lines.size(), start + maxLines);
-
-    if (start >= end)
-      return;
-
-    std::cerr << "\n"
-              << RED
-              << "runtime log:"
-              << RESET
-              << "\n";
-
-    for (std::size_t i = start; i < end; ++i)
-    {
-      if (lines[i].empty())
-        continue;
-
-      std::cerr << "  " << lines[i] << "\n";
-    }
-
-    std::cerr << "\n";
+    return finding;
   }
 } // namespace vix::cli::errors::runtime

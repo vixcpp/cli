@@ -12,6 +12,7 @@
  *
  */
 #include <vix/cli/CLI.hpp>
+#include <vix/cli/Style.hpp>
 #include <exception>
 #include <iostream>
 
@@ -24,12 +25,12 @@ int main(int argc, char **argv)
   }
   catch (const std::exception &ex)
   {
-    std::cerr << "[FATAL] Uncaught exception: " << ex.what() << std::endl;
+    vix::cli::style::error(std::string("Uncaught exception: ") + ex.what());
     return 1;
   }
   catch (...)
   {
-    std::cerr << "[FATAL] Unknown error occurred." << std::endl;
+    vix::cli::style::error("Unknown error occurred.");
     return 1;
   }
 }

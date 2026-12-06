@@ -67,7 +67,7 @@ namespace vix::cli::util
 
   inline void err_line(std::ostream &os, std::string_view msg)
   {
-    os << "  " << ERROR_TEXT << "✖" << RESET << " " << msg << "\n";
+    style::error(std::string(msg), diagnostics::Category::runtime, os);
   }
 
   inline std::string dim(std::string_view s)

@@ -1,9 +1,51 @@
 #include <vix/cli/diagnostics/IssueAdapters.hpp>
 
 #include <string>
+#include <vix/cli/project/native/NativeDevelopmentRuntime.hpp>
 
 namespace vix::cli::diagnostics
 {
+  Diagnostic from_native_failure(const project::native::NativeDevelopmentResult &result,
+                                        std::string title)
+  {
+    Diagnostic finding;
+    finding.domainCode = "NativeDevelopmentErrorCode:" + std::to_string(static_cast<int>(result.code));
+    finding.origin = "native project orchestration";
+    finding.title = std::move(title);
+    if (result.projectError)
+      finding.notes.push_back("project issue: " + std::string(project::to_string(*result.projectError)));
+    // Build failure diagnostics contain raw backend logs, already forwarded
+    // separately; do not replay them as the title of another diagnostic.
+    if (result.code != project::native::NativeDevelopmentErrorCode::build_failure &&
+        !result.diagnostic.empty())
+      finding.notes.push_back(result.diagnostic);
+    if (!result.captureComplete)
+      finding.notes.push_back("Process evidence capture is incomplete");
+    return finding;
+  }
+
+  Diagnostic from_package_parse_issue(const project::native::PackageCommandParseIssue &issue)
+  {
+    Diagnostic finding;
+    finding.identity = "arguments.unrecognized";
+    finding.domainCode = "PackageCommandParseCode:" + std::to_string(static_cast<int>(issue.code));
+    finding.origin = "package argument parser";
+    finding.title = issue.message;
+    return finding;
+  }
+
+  Diagnostic from_mutation_issue(const project::native::NativeDependencyMutationIssue &issue)
+  {
+    Diagnostic finding;
+    finding.identity = "package.unrecognized";
+    finding.domainCode = "NativeDependencyMutationCode:" + std::to_string(static_cast<int>(issue.code));
+    finding.origin = "dependency mutation";
+    finding.title = issue.message;
+    if (!issue.subject.empty()) finding.notes.push_back("subject: " + issue.subject);
+    return finding;
+  }
+
+
   Diagnostic from_parse_issue(const project::native::ParseIssue &issue)
   {
     Diagnostic diagnostic;

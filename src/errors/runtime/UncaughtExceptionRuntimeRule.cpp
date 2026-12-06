@@ -18,14 +18,9 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
-
-#include <vix/cli/Style.hpp>
-
-using namespace vix::cli::style;
 
 namespace vix::cli::errors::runtime
 {
@@ -52,32 +47,6 @@ namespace vix::cli::errors::runtime
       }
 
       return value.substr(begin, end - begin);
-    }
-
-    std::string lowercase_copy(std::string value)
-    {
-      for (char &character : value)
-      {
-        character = static_cast<char>(
-            std::tolower(
-                static_cast<unsigned char>(character)));
-      }
-
-      return value;
-    }
-
-    bool technical_details_enabled()
-    {
-      const char *level = vix::env::legacy::getenv("VIX_LOG_LEVEL");
-
-      if (level == nullptr || *level == '\0')
-        return false;
-
-      const std::string value =
-          lowercase_copy(trim_copy(level));
-
-      return value == "debug" ||
-             value == "trace";
     }
 
     std::string extract_exception_type(
@@ -385,94 +354,6 @@ namespace vix::cli::errors::runtime
       return false;
     }
 
-    void print_error(
-        const std::string &title,
-        const std::string &reason,
-        const std::string &exceptionType)
-    {
-      std::cerr << RED
-                << "runtime error: "
-                << title
-                << RESET
-                << "\n";
-
-      if (!reason.empty())
-      {
-        std::cerr << "  "
-                  << reason
-                  << "\n";
-
-        return;
-      }
-
-      const std::string fallback =
-          fallback_description_for_exception(
-              exceptionType);
-
-      if (!fallback.empty())
-      {
-        std::cerr << "  "
-                  << fallback
-                  << "\n";
-      }
-    }
-
-    void print_hint_and_location(
-        const std::string &hint,
-        const RuntimeLocation &location)
-    {
-      std::vector<std::string> hints;
-
-      if (!hint.empty())
-        hints.push_back(hint);
-
-      /*
-       * Do not use sourceFile as a fallback here.
-       *
-       * "source: main.cpp" is not an exact runtime location.
-       * Print "at:" only when Vix has a real file and line.
-       */
-      const std::string at =
-          location.valid()
-              ? make_at_text(
-                    location,
-                    std::filesystem::path{})
-              : std::string{};
-
-      if (hints.empty() && at.empty())
-        return;
-
-      std::cerr << "\n";
-
-      print_runtime_hints_and_at(
-          hints,
-          at);
-    }
-
-    void print_debug_details(
-        const std::string &log,
-        const std::string &exceptionType)
-    {
-      if (!technical_details_enabled())
-        return;
-
-      std::cerr << "\n"
-                << GRAY
-                << "technical details:"
-                << RESET
-                << "\n";
-
-      if (!exceptionType.empty())
-      {
-        std::cerr << "  exception: "
-                  << exceptionType
-                  << "\n";
-      }
-
-      print_runtime_log_excerpt(
-          log,
-          20);
-    }
   } // namespace
 
   class UncaughtExceptionRuntimeRule final
@@ -488,7 +369,7 @@ namespace vix::cli::errors::runtime
       return looks_like_uncaught_exception_log(log);
     }
 
-    bool handle(
+    diagnostics::Diagnostic interpret(
         const std::string &log,
         const std::filesystem::path &sourceFile) const override
     {
@@ -528,38 +409,12 @@ namespace vix::cli::errors::runtime
               log,
               sourceFile);
 
-      print_error(
-          title,
-          reason,
-          exceptionType);
-
-      if (location.valid())
-      {
-        const auto error =
-            make_runtime_location(
-                location.file,
-                location.line,
-                location.column,
-                title);
-
-        print_runtime_codeframe(error);
-      }
-
-      print_hint_and_location(
-          hint,
-          location);
-
-      /*
-       * Native C++ details remain available through:
-       *
-       * VIX_LOG_LEVEL=debug vix run ...
-       */
-      print_debug_details(
-          log,
-          exceptionType);
-
-      return true;
+      auto finding = make_runtime_diagnostic("UncaughtExceptionRuntimeRule", title, reason.empty() ? fallback_description_for_exception(exceptionType) : reason, location,
+          {hint});
+      if (!exceptionType.empty()) finding.notes.push_back("exception: " + exceptionType);
+      return finding;
     }
+
   };
 
   std::unique_ptr<IRuntimeErrorRule>

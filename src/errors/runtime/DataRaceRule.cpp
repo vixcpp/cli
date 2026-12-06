@@ -18,14 +18,9 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
-
-#include <vix/cli/Style.hpp>
-
-using namespace vix::cli::style;
 
 namespace vix::cli::errors::runtime
 {
@@ -40,55 +35,6 @@ namespace vix::cli::errors::runtime
       ThreadSanitizerRace,
       GenericRace,
     };
-
-    std::string trim_copy(const std::string &value)
-    {
-      std::size_t begin = 0;
-
-      while (begin < value.size() &&
-             std::isspace(
-                 static_cast<unsigned char>(value[begin])) != 0)
-      {
-        ++begin;
-      }
-
-      std::size_t end = value.size();
-
-      while (end > begin &&
-             std::isspace(
-                 static_cast<unsigned char>(value[end - 1])) != 0)
-      {
-        --end;
-      }
-
-      return value.substr(begin, end - begin);
-    }
-
-    std::string lowercase_copy(std::string value)
-    {
-      for (char &character : value)
-      {
-        character = static_cast<char>(
-            std::tolower(
-                static_cast<unsigned char>(character)));
-      }
-
-      return value;
-    }
-
-    bool technical_details_enabled()
-    {
-      const char *level = vix::env::legacy::getenv("VIX_LOG_LEVEL");
-
-      if (level == nullptr || *level == '\0')
-        return false;
-
-      const std::string value =
-          lowercase_copy(trim_copy(level));
-
-      return value == "debug" ||
-             value == "trace";
-    }
 
     bool has_current_read(const std::string &log)
     {
@@ -269,72 +215,6 @@ namespace vix::cli::errors::runtime
              (hasThreadSanitizer && hasAccessReport);
     }
 
-    void print_error(
-        const std::string &message,
-        const std::string &description)
-    {
-      std::cerr << RED
-                << "runtime error: "
-                << message
-                << RESET
-                << "\n";
-
-      if (!description.empty())
-      {
-        std::cerr << "  "
-                  << description
-                  << "\n";
-      }
-    }
-
-    void print_hints_and_location(
-        const std::string &hint,
-        const RuntimeLocation &location)
-    {
-      std::vector<std::string> hints;
-
-      if (!hint.empty())
-        hints.push_back(hint);
-
-      hints.push_back(
-          "run with VIX_LOG_LEVEL=debug to compare both conflicting access traces");
-
-      /*
-       * Do not fall back to "source: main.cpp".
-       *
-       * A data race normally has two conflicting locations.
-       * Without a real ThreadSanitizer frame, searching for
-       * operators such as "=", "++" or lock declarations would
-       * produce a misleading codeframe.
-       */
-      const std::string at =
-          location.valid()
-              ? make_at_text(
-                    location,
-                    std::filesystem::path{})
-              : std::string{};
-
-      std::cerr << "\n";
-
-      print_runtime_hints_and_at(
-          hints,
-          at);
-    }
-
-    void print_debug_log(
-        const std::string &log)
-    {
-      if (!technical_details_enabled())
-        return;
-
-      /*
-       * The complete ThreadSanitizer report is important because
-       * it normally contains both conflicting stack traces.
-       */
-      print_runtime_log_excerpt(
-          log,
-          24);
-    }
   } // namespace
 
   class DataRaceRule final
@@ -350,7 +230,7 @@ namespace vix::cli::errors::runtime
       return looks_like_data_race_log(log);
     }
 
-    bool handle(
+    diagnostics::Diagnostic interpret(
         const std::string &log,
         const std::filesystem::path &sourceFile) const override
     {
@@ -375,32 +255,11 @@ namespace vix::cli::errors::runtime
               log,
               sourceFile);
 
-      print_error(
-          message,
-          description);
-
-      if (location.valid())
-      {
-        std::cerr << "\n";
-
-        const auto error =
-            make_runtime_location(
-                location.file,
-                location.line,
-                location.column,
-                message);
-
-        print_runtime_codeframe(error);
-      }
-
-      print_hints_and_location(
-          hint,
-          location);
-
-      print_debug_log(log);
-
-      return true;
+      auto finding = make_runtime_diagnostic("DataRaceRule", message, description, location,
+          {hint, "run with VIX_LOG_LEVEL=debug to compare both conflicting access traces"});
+      return finding;
     }
+
   };
 
   std::unique_ptr<IRuntimeErrorRule>

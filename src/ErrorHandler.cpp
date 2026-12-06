@@ -15,7 +15,6 @@
 #include <vix/env/Legacy.hpp>
 
 #include <vix/cli/errors/ClangGccParser.hpp>
-#include <vix/cli/errors/CodeFrame.hpp>
 #include <vix/cli/errors/CompilerError.hpp>
 #include <vix/cli/errors/CompilerDiagnosticPresentation.hpp>
 #include <vix/cli/errors/ErrorContext.hpp>
@@ -37,26 +36,12 @@
 #include <cstdlib>
 #include <cctype>
 
-#include <vix/cli/Style.hpp>
 #include <vix/cli/build/BuildStyle.hpp>
 
-using namespace vix::cli::style;
 
 namespace
 {
   namespace fs = std::filesystem;
-
-  void print_hint(std::string_view text)
-  {
-    if (text.empty())
-      return;
-
-    std::cerr << YELLOW
-              << "hint: "
-              << RESET
-              << text
-              << "\n";
-  }
 
   std::string hint_for_compiler_error(
       const vix::cli::errors::CompilerError &err)
@@ -159,16 +144,11 @@ namespace
     if (option.size() < 3 || option.rfind("--", 0) != 0)
       return false;
 
-    std::cerr << RED
-              << "error: runtime argument passed as compiler flag"
-              << RESET << "\n";
-
-    print_hint("use --args for runtime arguments in .cpp script mode");
-
-    std::cerr << GREEN
-              << "at: "
-              << RESET
-              << "vix run <file.cpp> --args " << option << "\n";
+    vix::cli::diagnostics::Diagnostic finding;
+    finding.title = "runtime argument passed as compiler flag";
+    finding.helps = {"use -- before runtime arguments in .cpp script mode",
+      "vix run <file.cpp> -- " + option};
+    vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::arguments, std::cerr);
 
     return true;
   }
@@ -378,11 +358,11 @@ namespace
     {
       const std::size_t shown = verbose ? batch.findings.size() :
         std::min<std::size_t>(batch.findings.size(), 3);
+      if (!parsed.complete || !batch.complete || shown < batch.findings.size())
+        batch.findings[shown - 1].notes.push_back("Compiler diagnostics are incomplete; inspect the retained build log.");
       for (std::size_t i = 0; i < shown; ++i)
         d::present_diagnostic(batch.findings[i], d::Category::compiler,
                               std::cerr, {d::ColorMode::automatic, verbose});
-      if (!parsed.complete || !batch.complete || shown < batch.findings.size())
-        std::cerr << "  = note: compiler diagnostics are incomplete; inspect the retained build log\n";
       return true;
     }
     if (warningsOnly) return false;
@@ -407,10 +387,10 @@ namespace
       finding.basis = d::ClaimBasis::backend_reported;
       finding.title = title.size() <= 4096 ? title :
         "linker diagnostic exceeds presentation limit";
+      if (!parsed.complete || title.size() > 4096)
+        finding.notes.push_back("Linker diagnostics are incomplete; inspect the retained build log.");
       d::present_diagnostic(finding, d::Category::linker, std::cerr,
                             {d::ColorMode::automatic, verbose});
-      if (!parsed.complete || title.size() > 4096)
-        std::cerr << "  = note: linker diagnostics are incomplete; inspect the retained build log\n";
       return true;
     }
     return false;
@@ -449,171 +429,23 @@ namespace vix::cli
 
     if (printCompilerOrLinkerErrors(buildLog, verbose)) return true;
 
-    const std::string cleanedLog = ::trim_build_preamble(buildLog);
-    auto errors = ClangGccParser::parse(buildLog);
-
-    if (errors.empty())
-    {
-      if (handle_unrecognized_cli_option_as_script_runtime_args(cleanedLog))
-        return true;
-
-      /*
-       * Linker and sanitizer diagnostics need the raw build log so they can
-       * preserve the useful symbol/report details.
-       *
-       * Run them before the generic build-error detectors, which may recognize
-       * the same failure category but intentionally summarize it.
-       */
-      if (RawLogDetectors::handleLinkerOrSanitizer(
-              cleanedLog,
-              sourceFile,
-              contextMessage))
-      {
-        return true;
-      }
-
-      if (vix::cli::errors::build::handleBuildErrors(cleanedLog))
-        return true;
-
-      vix::cli::build::print_build_error(
-          std::cerr,
-          contextMessage.empty() ? "Build failed" : contextMessage);
-
-      print_hint("run with --verbose to inspect the full build output");
-
-      const bool debugOutput = []()
-      {
-        const char *level = vix::env::legacy::getenv("VIX_LOG_LEVEL");
-
-        if (!level || !*level)
-          return false;
-
-        std::string value(level);
-
-        for (char &c : value)
-          c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-
-        return value == "debug" || value == "trace";
-      }();
-
-      if (debugOutput && !cleanedLog.empty())
-      {
-        std::cerr << "\n"
-                  << GRAY
-                  << "compiler output:"
-                  << RESET
-                  << "\n";
-
-        std::cerr << cleanedLog;
-
-        if (cleanedLog.back() != '\n')
-          std::cerr << "\n";
-      }
-      else
-      {
-        print_hint("run with VIX_LOG_LEVEL=debug to inspect the full compiler output");
-      }
-
-      return false;
-    }
-
-    ErrorContext ctx{sourceFile, contextMessage, buildLog};
-    ErrorPipeline pipeline;
-
-    // Focused rules are intentionally concise. For a diagnostic batch they
-    // can select a secondary cascading error; render the first parsed error
-    // instead. Verbose mode always renders the complete parsed set.
-    if (!verbose && errors.size() == 1 && pipeline.tryHandle(errors, ctx))
-      return true;
-
-    std::vector<CompilerError> unique;
-    unique.reserve(errors.size());
-
-    std::unordered_set<std::string> seen;
-    seen.reserve(errors.size());
-
-    for (const auto &err : errors)
-    {
-      const std::string key =
-          err.file +
-          "|" +
-          std::to_string(err.line) +
-          "|" +
-          std::to_string(err.column) +
-          "|" +
-          err.message;
-
-      if (seen.insert(key).second)
-        unique.push_back(err);
-    }
-
-    if (unique.empty())
-    {
-      std::cerr << RED
-                << "error: "
-                << RESET
-                << (contextMessage.empty()
-                        ? "Build failed"
-                        : contextMessage)
-                << "\n";
-
-      print_hint(
-          "no compiler error could be extracted; "
-          "run with VIX_LOG_LEVEL=debug to inspect the full output");
-
-      return false;
-    }
-
-    const CompilerDiagnosticPresentation presentation =
-        compiler_diagnostic_presentation(unique.size(), verbose);
-
-    CodeFrameOptions codeFrameOptions;
-    codeFrameOptions.contextLines = 1;
-    codeFrameOptions.maxLineWidth = 120;
-    codeFrameOptions.tabWidth = 4;
-    codeFrameOptions.leadingBlankLine = false;
-
-    for (std::size_t i = 0;
-         i < presentation.shown;
-         ++i)
-    {
-      const CompilerError &err = unique[i];
-
-      std::cerr << RED
-                << "error: "
-                << RESET
-                << err.message
-                << "\n";
-
-      /*
-       * Use the shared codeframe contract directly.
-       *
-       * This avoids creating a second list of source lines with
-       * incorrect line-number assumptions.
-       */
-      printCodeFrame(
-          err,
-          ctx,
-          codeFrameOptions);
-
-      const std::string hint =
-          hint_for_compiler_error(err);
-
-      if (!hint.empty())
-        print_hint(hint);
-    }
-
-    if (presentation.show_verbose_hint())
-    {
-      std::cerr << MUTED
-                << presentation.hidden
-                << " more compiler error"
-                << (presentation.hidden == 1 ? "" : "s")
-                << " hidden. Run with --verbose to see them."
-                << RESET
-                << "\n";
-    }
-
+    const std::string cleanedLog = ::trim_build_preamble(buildLog.substr(0, 1024 * 1024));
+    if (handle_unrecognized_cli_option_as_script_runtime_args(cleanedLog)) return true;
+    if (RawLogDetectors::handleLinkerOrSanitizer(cleanedLog, sourceFile, contextMessage)) return true;
+    if (vix::cli::errors::build::handleBuildErrors(cleanedLog)) return true;
+    namespace d = vix::cli::diagnostics;
+    d::Diagnostic finding;
+    finding.identity = "build.unrecognized";
+    finding.origin = "build backend";
+    finding.title = contextMessage.empty() ? "Build failed" : contextMessage;
+    finding.helps = {"run with --verbose to inspect the retained build output"};
+    if (!cleanedLog.empty())
+      finding.notes.push_back("uninterpreted backend output:\n" + cleanedLog.substr(0, 2048));
+    if (buildLog.size() > 2048)
+      finding.notes.push_back("Backend excerpt is incomplete; original evidence remains in the build log.");
+    d::present_diagnostic(finding, d::Category::build, std::cerr);
+    // A diagnostic was emitted. Returning false caused callers to render the
+    // same failure again through their own generic fallback.
     return true;
   }
 } // namespace vix::cli

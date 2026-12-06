@@ -4,13 +4,13 @@ set -Eeuo pipefail
 VIX_BIN="${1:?vix binary required}"
 ROOT="$(mktemp -d)"
 SCENARIO=setup
-OWNER_PID=$BASHPID
+OWNER_SUBSHELL=${BASH_SUBSHELL:-0}
 on_error() {
   printf 'scenario=%s line=%s status=%s assertion=%s\n' "$SCENARIO" "$2" "$1" "$3" >>"$ROOT/failure.txt"
 }
 finish() {
   local status=$?
-  [[ "$BASHPID" == "$OWNER_PID" ]] || return "$status"
+  [[ "${BASH_SUBSHELL:-0}" == "$OWNER_SUBSHELL" ]] || return "$status"
   if [[ "$status" == 0 ]]; then
     rm -rf "$ROOT"
   else

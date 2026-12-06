@@ -1049,6 +1049,15 @@ namespace vix::cli::project::native
           : prepared;
     std::vector<std::string> argv{prepared.artifactPath->string()};
     argv.insert(argv.end(), arguments.begin(), arguments.end());
+    if (hooks && hooks->launch)
+    {
+      auto execution = hooks->launch(argv,
+          runtimeWorkingDirectory.empty() ? root : runtimeWorkingDirectory, diagnosticMode);
+      execution.output = std::move(prepared.output);
+      execution.stderrOutput = std::move(prepared.stderrOutput);
+      execution.captureComplete = execution.captureComplete && prepared.captureComplete;
+      return execution;
+    }
     const auto execution = execute(std::move(argv),
                                    runtimeWorkingDirectory.empty() ? root : runtimeWorkingDirectory,
                                    hooks, diagnosticMode);

@@ -40,6 +40,7 @@ int main()
     for (std::size_t pos = 0; (pos = recovering.evidence.find("runtime error:", pos)) != std::string::npos; ++pos)
       recovering.findings.push_back({pos, recovering.evidence.find('\n', pos) - pos});
     const auto recovered = d::sanitizer_diagnostics(recovering, d::SanitizerKind::undefined);
+    require(recovered.findings[0].title == "signed integer overflow", "UBSan title is not concise");
     require(recovered.findings.size() == 2 && recovered.complete, "recovering reports lost");
     require(recovered.findings[0].identity == "runtime.undefined_signed_overflow" &&
       recovered.findings[0].primary->column == 59 &&
@@ -51,12 +52,14 @@ int main()
     d::ReportInspection asan;
     asan.status = d::ReportStatus::corroborated;
     asan.evidence = "ERROR: AddressSanitizer: heap-use-after-free\n"
-      " #0 in main /directory with spaces/main.cpp:5:10\nfreed by thread T0 here:\n #0 main.cpp:4:3\n"
+      " #0 in main /directory with spaces/main.cpp:5:10\nfreed by thread T0 here:\n #0 /libsanitizer/asan_new_delete.cpp:190\n #1 main.cpp:4:3\n"
       "previously allocated by thread T0 here:\n #0 main.cpp:3:3\n";
     asan.findings.push_back({0, asan.evidence.find('\n')});
     const auto addressed = d::sanitizer_diagnostics(asan, d::SanitizerKind::address);
     require(addressed.findings.size() == 1 && addressed.findings[0].related.size() == 2 &&
       addressed.findings[0].primary->file == "/directory with spaces/main.cpp" &&
+      addressed.findings[0].title == "use of freed heap memory" &&
+      addressed.findings[0].related[0].location.line == 4 &&
       addressed.findings[0].related[0].location.role == "deallocation" &&
       addressed.findings[0].related[1].location.role == "allocation", "ASan roles lost");
     d::ReportInspection tsan;

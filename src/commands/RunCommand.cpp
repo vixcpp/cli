@@ -389,6 +389,7 @@ namespace
     launch.arguments.push_back(fs::absolute(exePath).string());
     launch.arguments.insert(launch.arguments.end(), opt.runArgs.begin(), opt.runArgs.end());
     launch.cwd = vix::commands::RunCommand::detail::normalize_cwd_if_needed(opt.cwd);
+    launch.verboseEvidence = opt.verbose;
     const LiveRunResult rr =
         vix::commands::RunCommand::detail::run_cmd_live_filtered_capture(
             runCmd,
@@ -1049,19 +1050,52 @@ namespace vix::commands::RunCommand
         normalizedProject,
         requestedName.empty() ? std::nullopt : std::optional<std::string>{requestedName},
           opt.runArgs, opt.preset,
-        [diagnosticMode = opt.diagnosticMode,
+        [diagnosticMode = opt.diagnosticMode, &opt,
          runtimeCwd = opt.cwd.empty() ? fs::path{} : fs::path{opt.cwd}](const vix::cli::project::ProjectLocation &location,
            const std::optional<std::string> &target, const std::vector<std::string> &arguments,
            std::string_view preset)
         {
+          vix::cli::project::native::NativeDevelopmentHooks hooks;
+#ifndef _WIN32
+          hooks.launch = [&opt](const std::vector<std::string> &argv,
+                                const fs::path &childDirectory, vix::engine::SanitizerMode mode)
+          {
+            using namespace vix::commands::RunCommand::detail;
+            RuntimeLaunch launch;
+            launch.arguments = argv;
+            launch.arguments[0] = fs::absolute(argv[0]).string();
+            launch.cwd = childDirectory.string();
+            launch.verboseEvidence = opt.verbose;
+            const auto observed = run_cmd_live_filtered_capture(
+                {}, {}, true, effective_timeout_sec(opt), want_any_sanitizer(mode),
+                false, {}, {}, &launch);
+            emit_captured_program_output(observed);
+            if (!observed.failureHandled && observed.exitCode != 0)
+              handle_runtime_exit_code(observed.exitCode, "native program", false);
+            vix::cli::project::native::NativeDevelopmentResult result;
+            result.exitCode = observed.exitCode;
+            result.code = vix::cli::project::native::NativeDevelopmentErrorCode::none;
+            result.runtimeProcessId = observed.directChildPid;
+            result.terminatingSignal = observed.termSignal;
+            result.runtimePresented = true;
+            result.captureComplete = observed.evidenceComplete;
+            return result;
+          };
+#endif
           return vix::cli::project::native::run_native_project(
               location.root, target, arguments, preset,
-              vix::cli::project::native::AcquisitionMode::online, nullptr,
+              vix::cli::project::native::AcquisitionMode::online, &hooks,
               diagnosticMode, runtimeCwd);
         });
       if (nativeRun)
       {
         const auto &result = *nativeRun;
+        if (result.runtimePresented)
+        {
+          if (!result.output.empty()) std::cout << result.output;
+          if (!result.stderrOutput.empty()) std::cerr << result.stderrOutput;
+          return result.exitCode;
+        }
         bool handled = false;
         if (!result.success())
         {

@@ -381,6 +381,7 @@ namespace vix::commands::RunCommand::detail
   {
     std::vector<std::string> arguments; // executable at index zero
     std::string cwd;
+    bool verboseEvidence = false;
     bool lineBufferedVixOutput = false; // legacy script child environment only
   };
 

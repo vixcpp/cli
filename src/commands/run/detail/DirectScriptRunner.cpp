@@ -1556,6 +1556,7 @@ namespace vix::commands::RunCommand::detail
     launch.arguments.push_back(fs::absolute(plan.binaryPath).string());
     launch.arguments.insert(launch.arguments.end(), opt.runArgs.begin(), opt.runArgs.end());
     launch.cwd = normalize_cwd_if_needed(opt.cwd);
+    launch.verboseEvidence = opt.verbose;
     const LiveRunResult run = run_cmd_live_filtered_capture(
         plan.runCmd,
         "Running script...",

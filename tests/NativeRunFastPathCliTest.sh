@@ -151,9 +151,11 @@ CPP
 if run_vix >"$ROOT/diagnostic.out" 2>"$ROOT/diagnostic.err"; then
   fail "automatic diagnostics did not fail on use-after-free"
 fi
-grep -Eiq 'use-after-free' "$ROOT/diagnostic.out" "$ROOT/diagnostic.err" || {
+grep -Fq 'error[R0001]: use of freed heap memory' "$ROOT/diagnostic.err" || {
   cat "$ROOT/diagnostic.out" "$ROOT/diagnostic.err" >&2
   fail "automatic sanitizer evidence was not preserved"
 }
 
+[[ "$(grep -c 'error\[R0001\]' "$ROOT/diagnostic.err")" == 1 ]] || fail "duplicate ASan diagnosis"
+! grep -Fq 'ERROR: AddressSanitizer' "$ROOT/diagnostic.err" || fail "default output replayed raw report"
 echo "NativeRunFastPathCliTest passed"

@@ -7,7 +7,7 @@
 #include <vix/cli/project/native/CanonicalHash.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 
-#include <cassert>
+#include <cstdlib>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
@@ -19,6 +19,10 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#define CHECK(condition) do { if (!(condition)) { \
+  std::cerr << "NativeDevelopmentRuntimeTests:" << __LINE__ << ": " << #condition << '\n'; \
+  std::abort(); } } while (false)
 
 namespace fs = std::filesystem;
 namespace project = vix::cli::project;
@@ -78,9 +82,9 @@ namespace
   {
     fs::create_directories(path.parent_path());
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    assert(out);
+    CHECK(out);
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    assert(out.good());
+    CHECK(out.good());
   }
 
   std::string read(const fs::path &path)
@@ -161,50 +165,50 @@ namespace
     {
       std::optional<Mode> selected;
       std::string error;
-      assert(vix::cli::commands::select_diagnostic_mode_option(option, selected, error));
-      assert(error.empty() && selected == expected);
-      assert(!vix::cli::commands::select_diagnostic_mode_option("--sanitize", selected, error));
-      assert(!vix::cli::commands::select_diagnostic_mode_option("--sanitize=address", selected, error));
-      assert(!vix::cli::commands::select_diagnostic_mode_option("--no-san", selected, error));
-      assert(vix::cli::commands::select_diagnostic_mode_option(option, selected, error));
-      assert(!error.empty());
+      CHECK(vix::cli::commands::select_diagnostic_mode_option(option, selected, error));
+      CHECK(error.empty() && selected == expected);
+      CHECK(!vix::cli::commands::select_diagnostic_mode_option("--sanitize", selected, error));
+      CHECK(!vix::cli::commands::select_diagnostic_mode_option("--sanitize=address", selected, error));
+      CHECK(!vix::cli::commands::select_diagnostic_mode_option("--no-san", selected, error));
+      CHECK(vix::cli::commands::select_diagnostic_mode_option(option, selected, error));
+      CHECK(!error.empty());
 
       std::optional<vix::cli::commands::DiagnosticRequest> request;
       std::string requestError;
-      assert(vix::cli::commands::select_diagnostic_request_option(
+      CHECK(vix::cli::commands::select_diagnostic_request_option(
           option, request, requestError));
-      assert(requestError.empty() && request);
-      assert(request->kind == vix::cli::commands::DiagnosticRequestKind::Explicit);
-      assert(request->mode == expected);
+      CHECK(requestError.empty() && request);
+      CHECK(request->kind == vix::cli::commands::DiagnosticRequestKind::Explicit);
+      CHECK(request->mode == expected);
     }
 
     std::optional<vix::cli::commands::DiagnosticRequest> request;
     std::string requestError;
-    assert(vix::cli::commands::select_diagnostic_request_option(
+    CHECK(vix::cli::commands::select_diagnostic_request_option(
         "--diagnostics=off", request, requestError));
-    assert(request && request->kind == vix::cli::commands::DiagnosticRequestKind::Off);
-    assert(requestError.empty());
+    CHECK(request && request->kind == vix::cli::commands::DiagnosticRequestKind::Off);
+    CHECK(requestError.empty());
     for (const auto invalid : {"--diagnostics", "--diagnostics=on", "--diagnostics=san",
                                "--diagnostics=asan", "--diagnostics=ubsan", "--diagnostics=tsan"})
     {
       std::optional<vix::cli::commands::DiagnosticRequest> invalidRequest;
       std::string error;
-      assert(vix::cli::commands::select_diagnostic_request_option(invalid, invalidRequest, error));
-      assert(!error.empty() && !invalidRequest);
+      CHECK(vix::cli::commands::select_diagnostic_request_option(invalid, invalidRequest, error));
+      CHECK(!error.empty() && !invalidRequest);
     }
     for (const auto conflict : {"--san", "--asan", "--diagnostics=off"})
     {
       std::string error;
-      assert(vix::cli::commands::select_diagnostic_request_option(conflict, request, error));
-      assert(!error.empty());
+      CHECK(vix::cli::commands::select_diagnostic_request_option(conflict, request, error));
+      CHECK(!error.empty());
     }
     std::optional<vix::cli::commands::DiagnosticRequest> duplicateMode;
     std::string duplicateError;
-    assert(vix::cli::commands::select_diagnostic_request_option(
+    CHECK(vix::cli::commands::select_diagnostic_request_option(
         "--san", duplicateMode, duplicateError));
-    assert(vix::cli::commands::select_diagnostic_request_option(
+    CHECK(vix::cli::commands::select_diagnostic_request_option(
         "--san", duplicateMode, duplicateError));
-    assert(!duplicateError.empty());
+    CHECK(!duplicateError.empty());
 
     Root buildRoot;
     fs::create_directories(buildRoot.path);
@@ -218,8 +222,8 @@ namespace
                            &configured, &builtMode);
     const auto built = build_native_project(buildRoot.path, std::nullopt, 0, "dev",
         AcquisitionMode::online, &hooks, Mode::Address);
-    assert(built.success());
-    assert(configured == Mode::Address && builtMode == Mode::Address);
+    CHECK(built.success());
+    CHECK(configured == Mode::Address && builtMode == Mode::Address);
 
     Root runRoot;
     fs::create_directories(runRoot.path);
@@ -233,16 +237,16 @@ namespace
                               &runConfigured, &runBuilt, &runExecuted);
     const auto ran = run_native_project(runRoot.path, std::nullopt, {}, "dev",
         AcquisitionMode::online, &runHooks, Mode::Thread);
-    assert(ran.success());
-    assert(runConfigured == Mode::Thread && runBuilt == Mode::Thread && runExecuted == Mode::Thread);
+    CHECK(ran.success());
+    CHECK(runConfigured == Mode::Thread && runBuilt == Mode::Thread && runExecuted == Mode::Thread);
     const auto automaticRunMode = vix::cli::commands::resolve_diagnostic_mode(
         vix::cli::commands::DiagnosticCommand::Run, false,
         vix::cli::commands::DiagnosticProjectKind::NativeVix, {});
     const auto automaticallyRan = run_native_project(
         runRoot.path, std::nullopt, {}, "dev", AcquisitionMode::online,
         &runHooks, automaticRunMode);
-    assert(automaticallyRan.success());
-    assert(runConfigured == Mode::AddressUndefined && runBuilt == Mode::AddressUndefined &&
+    CHECK(automaticallyRan.success());
+    CHECK(runConfigured == Mode::AddressUndefined && runBuilt == Mode::AddressUndefined &&
            runExecuted == Mode::AddressUndefined);
 
     Root testRoot;
@@ -257,16 +261,16 @@ namespace
                                &testConfigured, &testBuilt, &testExecuted);
     const auto tested = test_native_project(testRoot.path, std::string{"smoke"}, false, {}, {}, "dev",
         AcquisitionMode::online, &testHooks, Mode::Undefined);
-    assert(tested.success());
-    assert(testConfigured == Mode::Undefined && testBuilt == Mode::Undefined && testExecuted == Mode::Undefined);
+    CHECK(tested.success());
+    CHECK(testConfigured == Mode::Undefined && testBuilt == Mode::Undefined && testExecuted == Mode::Undefined);
     const auto automaticTestMode = vix::cli::commands::resolve_diagnostic_mode(
         vix::cli::commands::DiagnosticCommand::Test, false,
         vix::cli::commands::DiagnosticProjectKind::NativeVix, {});
     const auto automaticallyTested = test_native_project(
         testRoot.path, std::string{"smoke"}, false, {}, {}, "dev",
         AcquisitionMode::online, &testHooks, automaticTestMode);
-    assert(automaticallyTested.success());
-    assert(testConfigured == Mode::AddressUndefined && testBuilt == Mode::AddressUndefined &&
+    CHECK(automaticallyTested.success());
+    CHECK(testConfigured == Mode::AddressUndefined && testBuilt == Mode::AddressUndefined &&
            testExecuted == Mode::AddressUndefined);
   }
 
@@ -277,35 +281,35 @@ namespace
     using Command = vix::cli::commands::DiagnosticCommand;
     using ProjectKind = vix::cli::commands::DiagnosticProjectKind;
 
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Run, false, ProjectKind::NativeVix, {}) == Mode::AddressUndefined);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Run, false, ProjectKind::StandaloneCpp, {}) == Mode::AddressUndefined);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Run, true, ProjectKind::StandaloneCpp, {}) == Mode::None);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Run, false, ProjectKind::ExternalCMake, {}) == Mode::None);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Run, true, ProjectKind::NativeVix,
                {RequestKind::Explicit, Mode::Undefined}) == Mode::Undefined);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Run, false, ProjectKind::NativeVix,
                {RequestKind::Off, Mode::None}) == Mode::None);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Build, false, ProjectKind::NativeVix, {}) == Mode::None);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Test, false, ProjectKind::NativeVix, {}) == Mode::AddressUndefined);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Test, false, ProjectKind::NativeVix,
                {RequestKind::Off, Mode::None}) == Mode::None);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Test, false, ProjectKind::NativeVix,
                {RequestKind::Explicit, Mode::Thread}) == Mode::Thread);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Dev, false, ProjectKind::NativeVix, {}) == Mode::AddressUndefined);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Dev, false, ProjectKind::StandaloneCpp, {}) == Mode::AddressUndefined);
-    assert(vix::cli::commands::resolve_diagnostic_mode(
+    CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Dev, true, ProjectKind::NativeVix, {}) == Mode::None);
   }
 
@@ -326,46 +330,66 @@ namespace
 
     set_test_phase("native build invocation");
     const auto built = build_native_project(root.path, std::string{"app"}, 0, "dev", AcquisitionMode::online, &hooks);
-    assert(built.success() && built.code == NativeDevelopmentErrorCode::none);
-    assert(configureCalls == 1 && buildCalls == 1 && builtTarget == std::optional<std::string>{"app"});
-    assert(!fs::exists(root.path / "vix.lock"));
-    assert(read(root.path / "vix.toml") == before);
+    CHECK(built.success() && built.code == NativeDevelopmentErrorCode::none);
+    CHECK(configureCalls == 1 && buildCalls == 1 && builtTarget == std::optional<std::string>{"app"});
+    CHECK(!fs::exists(root.path / "vix.lock"));
+    CHECK(read(root.path / "vix.toml") == before);
 
     executed.clear();
     const std::vector<std::string> args{"one", "two words"};
     set_test_phase("native run invocation");
     const auto ran = run_native_project(root.path, std::nullopt, args, "dev", AcquisitionMode::online, &hooks);
-    assert(ran.success());
-    assert(executed == std::vector<std::string>({artifact.string(), "one", "two words"}));
-    assert(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
+    CHECK(ran.success());
+    CHECK(executed == std::vector<std::string>({artifact.string(), "one", "two words"}));
+    CHECK(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
+
+    auto ownedLaunch = hooks;
+    bool launched = false;
+    ownedLaunch.launch = [&](const std::vector<std::string> &launchArgs,
+                             const fs::path &launchDirectory, vix::engine::SanitizerMode) {
+      launched = true;
+      CHECK(launchArgs == std::vector<std::string>({artifact.string(), "one", "two words"}));
+      CHECK(launchDirectory == root.path);
+      NativeDevelopmentResult result;
+      result.exitCode = 143;
+      result.terminatingSignal = 15;
+      result.runtimeProcessId = 123;
+      result.runtimePresented = true;
+      result.captureComplete = false;
+      return result;
+    };
+    const auto ownedResult = run_native_project(root.path, std::nullopt, args, "dev",
+                                                AcquisitionMode::online, &ownedLaunch);
+    CHECK(launched && ownedResult.exitCode == 143 && ownedResult.terminatingSignal == 15);
+    CHECK(ownedResult.runtimeProcessId == 123 && ownedResult.runtimePresented && !ownedResult.captureComplete);
 
     auto noRunnable = hooks_for(artifact, {{"utility", {true, false}}}, configureCalls, buildCalls, executed);
     executed.clear();
     set_test_phase("run with zero runnable targets");
     const auto noRun = run_native_project(root.path, std::nullopt, {}, "dev", AcquisitionMode::online, &noRunnable);
-    assert(!noRun.success() && noRun.code == NativeDevelopmentErrorCode::target_not_runnable);
-    assert(executed.empty());
+    CHECK(!noRun.success() && noRun.code == NativeDevelopmentErrorCode::target_not_runnable);
+    CHECK(executed.empty());
     set_test_phase("run explicitly selected non-runnable target");
     const auto selectedNonRunnable = run_native_project(root.path, std::string{"utility"}, {}, "dev",
                                                         AcquisitionMode::online, &noRunnable);
-    assert(!selectedNonRunnable.success() && selectedNonRunnable.code == NativeDevelopmentErrorCode::target_not_runnable);
-    assert(executed.empty());
-    assert(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
+    CHECK(!selectedNonRunnable.success() && selectedNonRunnable.code == NativeDevelopmentErrorCode::target_not_runnable);
+    CHECK(executed.empty());
+    CHECK(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
 
     const int buildsBeforeRejectedTarget = buildCalls;
     auto nonBuildable = hooks_for(artifact, {{"utility", {false, false}}}, configureCalls, buildCalls, executed);
     set_test_phase("build non-buildable target");
     const auto buildRejected = build_native_project(root.path, std::string{"utility"}, 0, "dev", AcquisitionMode::online, &nonBuildable);
-    assert(!buildRejected.success() && buildRejected.code == NativeDevelopmentErrorCode::target_not_buildable);
-    assert(buildCalls == buildsBeforeRejectedTarget && read(root.path / "vix.toml") == before);
+    CHECK(!buildRejected.success() && buildRejected.code == NativeDevelopmentErrorCode::target_not_buildable);
+    CHECK(buildCalls == buildsBeforeRejectedTarget && read(root.path / "vix.toml") == before);
 
     auto ambiguous = hooks_for(artifact, {{"a", {true, true}}, {"b", {true, true}}}, configureCalls, buildCalls, executed);
     executed.clear();
     set_test_phase("run with ambiguous runnable targets");
     const auto ambiguousRun = run_native_project(root.path, std::nullopt, {}, "dev", AcquisitionMode::online, &ambiguous);
-    assert(!ambiguousRun.success() && ambiguousRun.code == NativeDevelopmentErrorCode::target_ambiguous);
-    assert(executed.empty());
-    assert(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
+    CHECK(!ambiguousRun.success() && ambiguousRun.code == NativeDevelopmentErrorCode::target_ambiguous);
+    CHECK(executed.empty());
+    CHECK(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
 
     auto failedBuild = hooks;
     failedBuild.build = [&](const fs::path &, const fs::path &, const project::ProjectSnapshot &,
@@ -377,8 +401,8 @@ namespace
     };
     set_test_phase("injected build failure");
     const auto failed = build_native_project(root.path, std::nullopt, 0, "dev", AcquisitionMode::online, &failedBuild);
-    assert(!failed.success() && failed.code == NativeDevelopmentErrorCode::build_failure);
-    assert(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
+    CHECK(!failed.success() && failed.code == NativeDevelopmentErrorCode::build_failure);
+    CHECK(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
 
     auto failedRun = hooks;
     failedRun.execute = [&](const std::vector<std::string> &, const fs::path &, vix::engine::SanitizerMode)
@@ -390,8 +414,8 @@ namespace
     };
     set_test_phase("injected process failure");
     const auto runFailure = run_native_project(root.path, std::nullopt, {}, "dev", AcquisitionMode::online, &failedRun);
-    assert(!runFailure.success() && runFailure.code == NativeDevelopmentErrorCode::process_execution_failure);
-    assert(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
+    CHECK(!runFailure.success() && runFailure.code == NativeDevelopmentErrorCode::process_execution_failure);
+    CHECK(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
   }
 
   void package_preparation_failure_stops_operations()
@@ -407,7 +431,7 @@ namespace
     write(root.path / "vix.toml", packageManifest);
     write(root.path / "main.cpp", "int main() { return 0; }\n");
     const auto parsed = parse_native_manifest_text(packageManifest);
-    assert(parsed.valid());
+    CHECK(parsed.valid());
     Lockfile lock;
     const auto &requirement = std::get<RegistryRequirement>(parsed.value->packages.front().source);
     const Version version{1, 0, 0, std::nullopt};
@@ -420,7 +444,7 @@ namespace
     lock.nodes.emplace_back(node);
     lock.rootRequirementsDigest = project_requirements_digest(*parsed.value);
     const auto serialized = serialize_lockfile(lock);
-    assert(serialized.valid() && serialized.text);
+    CHECK(serialized.valid() && serialized.text);
     write(root.path / "vix.lock", *serialized.text);
     const auto beforeManifest = read(root.path / "vix.toml");
     const auto beforeLock = read(root.path / "vix.lock");
@@ -440,11 +464,11 @@ namespace
     const auto ran = run_native_project(root.path, std::nullopt, {}, "dev", AcquisitionMode::offline, &hooks);
     set_test_phase("package project test after preparation failure");
     const auto tested = test_native_project(root.path, std::nullopt, false, {}, {}, "dev", AcquisitionMode::offline, &hooks);
-    assert(!built.success() && built.code == NativeDevelopmentErrorCode::package_preparation_failure);
-    assert(!ran.success() && ran.code == NativeDevelopmentErrorCode::package_preparation_failure);
-    assert(!tested.success() && tested.code == NativeDevelopmentErrorCode::package_preparation_failure);
-    assert(prepareCalls == 3 && buildCalls == 0 && configureCalls == 0 && executed.empty());
-    assert(read(root.path / "vix.toml") == beforeManifest && read(root.path / "vix.lock") == beforeLock);
+    CHECK(!built.success() && built.code == NativeDevelopmentErrorCode::package_preparation_failure);
+    CHECK(!ran.success() && ran.code == NativeDevelopmentErrorCode::package_preparation_failure);
+    CHECK(!tested.success() && tested.code == NativeDevelopmentErrorCode::package_preparation_failure);
+    CHECK(prepareCalls == 3 && buildCalls == 0 && configureCalls == 0 && executed.empty());
+    CHECK(read(root.path / "vix.toml") == beforeManifest && read(root.path / "vix.lock") == beforeLock);
   }
 
   void lock_failures_stop_before_preparation_or_build()
@@ -455,7 +479,7 @@ namespace
       "publisher = \"demo\"\nname = \"lib\"\nrequirement = { exact = \"1.0.0\" }\n"
       "[[targets]]\nname = \"app\"\nkind = \"executable\"\nsources = [\"main.cpp\"]\n";
     const auto parsed = parse_native_manifest_text(packageManifest);
-    assert(parsed.valid());
+    CHECK(parsed.valid());
     int prepareCalls = 0, configureCalls = 0, buildCalls = 0;
     std::vector<std::string> executed;
     auto hooks = hooks_for("/tmp/not-used", {{"app", {true, true}}}, configureCalls, buildCalls, executed);
@@ -475,11 +499,11 @@ namespace
       const std::string beforeLock = lockExisted ? read(root.path / "vix.lock") : std::string{};
       set_test_phase("build with rejected lock state");
       const auto result = build_native_project(root.path, std::nullopt, 0, "dev", AcquisitionMode::online, &hooks);
-      assert(!result.success() && result.code == expected);
-      assert(prepareCalls == 0 && configureCalls == 0 && buildCalls == 0);
-      assert(read(root.path / "vix.toml") == beforeManifest);
-      assert(fs::exists(root.path / "vix.lock") == lockExisted);
-      if (lockExisted) assert(read(root.path / "vix.lock") == beforeLock);
+      CHECK(!result.success() && result.code == expected);
+      CHECK(prepareCalls == 0 && configureCalls == 0 && buildCalls == 0);
+      CHECK(read(root.path / "vix.toml") == beforeManifest);
+      CHECK(fs::exists(root.path / "vix.lock") == lockExisted);
+      if (lockExisted) CHECK(read(root.path / "vix.lock") == beforeLock);
     };
 
     assertRejected(std::string_view{}, NativeDevelopmentErrorCode::missing_lock, false);
@@ -499,7 +523,7 @@ namespace
     stale.nodes.emplace_back(node);
     stale.rootRequirementsDigest = project_requirements_digest(other);
     const auto staleText = serialize_lockfile(stale);
-    assert(staleText.valid() && staleText.text);
+    CHECK(staleText.valid() && staleText.text);
     assertRejected(*staleText.text, NativeDevelopmentErrorCode::stale_lock, true);
   }
 
@@ -525,7 +549,7 @@ namespace
     write(packageRoot / "lib.cpp", "int lib_answer() { return 42; }\n");
     write(packageRoot / "include" / "lib.hpp", "int lib_answer();\n");
     const auto parsed = parse_native_manifest_file(root.path / "vix.toml");
-    assert(parsed.valid());
+    CHECK(parsed.valid());
     const auto &requirement = std::get<RegistryRequirement>(parsed.value->packages.front().source);
     const Version version{1, 0, 0, std::nullopt};
     RegistryLockNode node;
@@ -538,7 +562,7 @@ namespace
     lock.nodes.emplace_back(node);
     lock.rootRequirementsDigest = project_requirements_digest(*parsed.value);
     const auto lockText = serialize_lockfile(lock);
-    assert(lockText.valid() && lockText.text);
+    CHECK(lockText.valid() && lockText.text);
     write(root.path / "vix.lock", *lockText.text);
     const auto beforeManifest = read(root.path / "vix.toml");
     const auto beforeLock = read(root.path / "vix.lock");
@@ -550,9 +574,9 @@ namespace
       -> std::optional<std::vector<MaterializedLockedPackage>>
     {
       ++prepareCalls;
-      assert(mode == AcquisitionMode::offline && received.nodes.size() == 1);
+      CHECK(mode == AcquisitionMode::offline && received.nodes.size() == 1);
       const auto &locked = std::get<RegistryLockNode>(received.nodes.front());
-      assert(locked.id == node.id);
+      CHECK(locked.id == node.id);
       return std::vector<MaterializedLockedPackage>{{node.id, *PackageContentId::parse(node.contentDigest), packageRoot}};
     };
     hooks.configure = [&](const fs::path &projectRoot, const fs::path &sourceRoot, const fs::path &buildRoot,
@@ -563,9 +587,9 @@ namespace
       ++configureCalls;
       (void)projectRoot; (void)buildRoot; (void)projectValue; (void)lockValue; (void)packages; (void)preset;
       const auto generated = read(sourceRoot / "CMakeLists.txt");
-      assert(generated.find("set(CMAKE_EXPORT_COMPILE_COMMANDS ON)") != std::string::npos);
-      assert(generated.find("target_link_libraries(app PRIVATE lib_core)") != std::string::npos);
-      assert(diagnosticMode == vix::engine::SanitizerMode::None);
+      CHECK(generated.find("set(CMAKE_EXPORT_COMPILE_COMMANDS ON)") != std::string::npos);
+      CHECK(generated.find("target_link_libraries(app PRIVATE lib_core)") != std::string::npos);
+      CHECK(diagnosticMode == vix::engine::SanitizerMode::None);
       NativeDevelopmentCallbackResult configured;
       configured.success = true;
       configured.snapshot = snapshot({{"app", {true, true}}}, root.path / "artifact");
@@ -573,8 +597,8 @@ namespace
     };
     set_test_phase("locked package build through PackageBuildGraph");
     const auto result = build_native_project(root.path, std::nullopt, 0, "dev", AcquisitionMode::offline, &hooks);
-    assert(result.success() && prepareCalls == 1 && configureCalls == 1 && buildCalls == 1);
-    assert(read(root.path / "vix.toml") == beforeManifest && read(root.path / "vix.lock") == beforeLock);
+    CHECK(result.success() && prepareCalls == 1 && configureCalls == 1 && buildCalls == 1);
+    CHECK(read(root.path / "vix.toml") == beforeManifest && read(root.path / "vix.lock") == beforeLock);
   }
 
   void registered_test_and_invalid_registration_tests()
@@ -595,21 +619,21 @@ namespace
                           vix::engine::SanitizerMode diagnosticMode)
     {
       const auto graph = read(sourceRoot / "CMakeLists.txt");
-      assert(graph.find("add_test(NAME [[smoke]] COMMAND $<TARGET_FILE:app>)") != std::string::npos);
+      CHECK(graph.find("add_test(NAME [[smoke]] COMMAND $<TARGET_FILE:app>)") != std::string::npos);
       return configure(projectRoot, sourceRoot, buildRoot, projectValue, lockValue, packages, preset, diagnosticMode);
     };
     set_test_phase("registered test execution");
     const auto tested = test_native_project(root.path, std::string{"smoke"}, false, {}, {}, "dev", AcquisitionMode::online, &hooks);
-    assert(tested.success() && configureCalls == 1 && buildCalls == 1);
-    assert(!executed.empty() && executed.front() == "ctest");
-    assert(std::find(executed.begin(), executed.end(), "^smoke$") != executed.end());
-    assert(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
+    CHECK(tested.success() && configureCalls == 1 && buildCalls == 1);
+    CHECK(!executed.empty() && executed.front() == "ctest");
+    CHECK(std::find(executed.begin(), executed.end(), "^smoke$") != executed.end());
+    CHECK(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
 
     set_test_phase("unknown registered test selection");
     const auto unknownTest = test_native_project(root.path, std::string{"missing"}, false, {}, {}, "dev",
                                                  AcquisitionMode::online, &hooks);
-    assert(!unknownTest.success() && unknownTest.code == NativeDevelopmentErrorCode::test_not_found);
-    assert(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
+    CHECK(!unknownTest.success() && unknownTest.code == NativeDevelopmentErrorCode::test_not_found);
+    CHECK(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
 
     Root invalid;
     fs::create_directories(invalid.path);
@@ -618,8 +642,8 @@ namespace
     write(invalid.path / "main.cpp", "int main() { return 0; }\n");
     auto invalidHooks = hooks_for(root.path / "artifact", {{"app", {true, true}}}, configureCalls, buildCalls, executed);
     const auto invalidResult = test_native_project(invalid.path, std::nullopt, false, {}, {}, "dev", AcquisitionMode::online, &invalidHooks);
-    assert(!invalidResult.success() && invalidResult.code == NativeDevelopmentErrorCode::invalid_test_registration);
-    assert(read(invalid.path / "vix.toml") == invalidManifest && !fs::exists(invalid.path / "vix.lock"));
+    CHECK(!invalidResult.success() && invalidResult.code == NativeDevelopmentErrorCode::invalid_test_registration);
+    CHECK(read(invalid.path / "vix.toml") == invalidManifest && !fs::exists(invalid.path / "vix.lock"));
 
     Root nonRunnable;
     fs::create_directories(nonRunnable.path);
@@ -629,14 +653,14 @@ namespace
     auto nonRunnableHooks = hooks_for(nonRunnable.path / "not-used", {{"app", {true, false}}}, configureCalls, buildCalls, noExecution);
     const auto nonRunnableResult = test_native_project(nonRunnable.path, std::string{"smoke"}, false, {}, {}, "dev",
                                                         AcquisitionMode::online, &nonRunnableHooks);
-    assert(!nonRunnableResult.success() && nonRunnableResult.code == NativeDevelopmentErrorCode::target_not_runnable);
-    assert(noExecution.empty() && !fs::exists(nonRunnable.path / "vix.lock"));
+    CHECK(!nonRunnableResult.success() && nonRunnableResult.code == NativeDevelopmentErrorCode::target_not_runnable);
+    CHECK(noExecution.empty() && !fs::exists(nonRunnable.path / "vix.lock"));
 
     auto failedTestHooks = hooks_for(nonRunnable.path / "artifact", {{"app", {true, true}}}, configureCalls, buildCalls, noExecution);
     failedTestHooks.execute = [&](const std::vector<std::string> &, const fs::path &,
                                   vix::engine::SanitizerMode diagnosticMode)
     {
-      assert(diagnosticMode == vix::engine::SanitizerMode::Undefined);
+      CHECK(diagnosticMode == vix::engine::SanitizerMode::Undefined);
       NativeDevelopmentCallbackResult result;
       result.exitCode = 4;
       result.diagnostic = "synthetic ctest failure";
@@ -646,9 +670,9 @@ namespace
     const auto failedTest = test_native_project(nonRunnable.path, std::string{"smoke"}, false, {}, {}, "dev",
                                                 AcquisitionMode::online, &failedTestHooks,
                                                 vix::engine::SanitizerMode::Undefined);
-    assert(!failedTest.success() && failedTest.code == NativeDevelopmentErrorCode::process_execution_failure);
-    assert(failedTest.output.find("source.cpp:7:3") != std::string::npos);
-    assert(read(nonRunnable.path / "vix.toml") == withTest && !fs::exists(nonRunnable.path / "vix.lock"));
+    CHECK(!failedTest.success() && failedTest.code == NativeDevelopmentErrorCode::process_execution_failure);
+    CHECK(failedTest.output.find("source.cpp:7:3") != std::string::npos);
+    CHECK(read(nonRunnable.path / "vix.toml") == withTest && !fs::exists(nonRunnable.path / "vix.lock"));
   }
 
   void project_discovery_command_routing_tests()
@@ -659,8 +683,8 @@ namespace
     write(native.path / "vix.json", "conflicting historical project data");
     write(native.path / "vix.app", "conflicting historical app data");
     const auto nativeProject = project::discover_project(native.path);
-    assert(nativeProject.success());
-    assert(nativeProject.location->system == project::ProjectSystem::native_vix);
+    CHECK(nativeProject.success());
+    CHECK(nativeProject.location->system == project::ProjectSystem::native_vix);
 
     int nativeBuildCalls = 0;
     int nativeRunCalls = 0;
@@ -676,12 +700,12 @@ namespace
           int jobs, std::string_view preset)
       {
         ++nativeBuildCalls;
-        assert(location.root == nativeProject.location->root);
-        assert(target == buildTarget && jobs == 3 && preset == "dev");
+        CHECK(location.root == nativeProject.location->root);
+        CHECK(target == buildTarget && jobs == 3 && preset == "dev");
         return NativeDevelopmentResult{1, "synthetic structured build failure"};
       });
     if (!buildRoute) ++historicalCalls;
-    assert(buildRoute && buildRoute->code == NativeDevelopmentErrorCode::project_error);
+    CHECK(buildRoute && buildRoute->code == NativeDevelopmentErrorCode::project_error);
 
     const std::vector<std::string> commandArguments{"one", "two words"};
     set_test_phase("RunCommand native dispatch assertion");
@@ -690,16 +714,16 @@ namespace
           const std::vector<std::string> &arguments, std::string_view preset)
       {
         ++nativeRunCalls;
-        assert(location.root == nativeProject.location->root);
-        assert(preset == "dev");
+        CHECK(location.root == nativeProject.location->root);
+        CHECK(preset == "dev");
         requestedTarget = target;
         receivedArguments = arguments;
         return NativeDevelopmentResult{1, "synthetic structured run failure"};
       });
     if (!runRoute) ++historicalCalls;
-    assert(runRoute && runRoute->code == NativeDevelopmentErrorCode::project_error);
-    assert(requestedTarget == std::optional<std::string>{"app"});
-    assert(receivedArguments == std::vector<std::string>({"one", "two words"}));
+    CHECK(runRoute && runRoute->code == NativeDevelopmentErrorCode::project_error);
+    CHECK(requestedTarget == std::optional<std::string>{"app"});
+    CHECK(receivedArguments == std::vector<std::string>({"one", "two words"}));
 
     const std::optional<std::string> testName{"smoke"};
     const std::vector<std::string> ctestArguments{"--output-on-failure"};
@@ -711,34 +735,34 @@ namespace
           std::string_view pattern, std::string_view preset)
       {
         ++nativeTestCalls;
-        assert(location.root == nativeProject.location->root);
-        assert(receivedTest == testName && !listOnly);
-        assert(receivedCtestArguments == ctestArguments && pattern == "smoke.*" && preset == "dev");
+        CHECK(location.root == nativeProject.location->root);
+        CHECK(receivedTest == testName && !listOnly);
+        CHECK(receivedCtestArguments == ctestArguments && pattern == "smoke.*" && preset == "dev");
         return NativeDevelopmentResult{1, "synthetic structured test failure"};
       });
     if (!testRoute) ++historicalCalls;
-    assert(testRoute && testRoute->code == NativeDevelopmentErrorCode::project_error);
-    assert(nativeBuildCalls == 1 && nativeRunCalls == 1 && nativeTestCalls == 1);
-    assert(historicalCalls == 0);
+    CHECK(testRoute && testRoute->code == NativeDevelopmentErrorCode::project_error);
+    CHECK(nativeBuildCalls == 1 && nativeRunCalls == 1 && nativeTestCalls == 1);
+    CHECK(historicalCalls == 0);
 
     Root cmake;
     fs::create_directories(cmake.path);
     write(cmake.path / "CMakeLists.txt", "cmake_minimum_required(VERSION 3.20)\nproject(external)\n");
     const auto external = project::discover_project(cmake.path);
-    assert(external.success() && external.location->system == project::ProjectSystem::cmake);
+    CHECK(external.success() && external.location->system == project::ProjectSystem::cmake);
     const auto externalRoute = project::dispatch_native_project(external,
       [&](const project::ProjectLocation &) { ++nativeBuildCalls; return 0; });
-    assert(!externalRoute && nativeBuildCalls == 1);
+    CHECK(!externalRoute && nativeBuildCalls == 1);
 
     Root ambiguous;
     fs::create_directories(ambiguous.path);
     write(ambiguous.path / "vix.toml", manifest);
     write(ambiguous.path / "CMakeLists.txt", "project(ambiguous)\n");
     const auto conflict = project::discover_project(ambiguous.path);
-    assert(!conflict.success() && conflict.error == project::ProjectError::ambiguous_project_authority);
+    CHECK(!conflict.success() && conflict.error == project::ProjectError::ambiguous_project_authority);
     const auto ambiguousRoute = project::dispatch_native_project(conflict,
       [&](const project::ProjectLocation &) { ++nativeBuildCalls; return 0; });
-    assert(!ambiguousRoute && nativeBuildCalls == 1);
+    CHECK(!ambiguousRoute && nativeBuildCalls == 1);
   }
 
   void native_build_state_context_tests()
@@ -782,29 +806,29 @@ namespace
     const auto otherGenerator = make_native_build_state_context(
       root.path, "development", "x86_64-linux-gnu", gcc13, "Unix Makefiles",
       vix::engine::SanitizerMode::None);
-    assert(normal.id == same.id);
-    assert(normal.id != sanitized.id);
-    assert(normal.id != release.id);
-    assert(normal.id != otherPlatform.id);
-    assert(normal.id != changedVersion.id);
-    assert(normal.id != changedTarget.id);
-    assert(normal.id != otherCompiler.id);
-    assert(normal.id != otherGenerator.id);
-    assert(normal.root == normal.projectRoot / ".vix" / "build" / normal.id);
-    assert(normal.generatedSourceDir == normal.root / "source");
-    assert(normal.backendDir == normal.root / "backend");
-    assert(normal.metadataPath == normal.root / "context.toml");
-    assert(normal.configuredInputSignaturePath == normal.root / "configured-input.sha256");
-    assert(normal.snapshotCachePath == normal.root / "target-snapshot.json");
-    assert(native_build_state_root(root.path) == root.path / ".vix" / "build");
-    assert(native_toolchain_identity_cache_path(root.path) ==
+    CHECK(normal.id == same.id);
+    CHECK(normal.id != sanitized.id);
+    CHECK(normal.id != release.id);
+    CHECK(normal.id != otherPlatform.id);
+    CHECK(normal.id != changedVersion.id);
+    CHECK(normal.id != changedTarget.id);
+    CHECK(normal.id != otherCompiler.id);
+    CHECK(normal.id != otherGenerator.id);
+    CHECK(normal.root == normal.projectRoot / ".vix" / "build" / normal.id);
+    CHECK(normal.generatedSourceDir == normal.root / "source");
+    CHECK(normal.backendDir == normal.root / "backend");
+    CHECK(normal.metadataPath == normal.root / "context.toml");
+    CHECK(normal.configuredInputSignaturePath == normal.root / "configured-input.sha256");
+    CHECK(normal.snapshotCachePath == normal.root / "target-snapshot.json");
+    CHECK(native_build_state_root(root.path) == root.path / ".vix" / "build");
+    CHECK(native_toolchain_identity_cache_path(root.path) ==
            root.path / ".vix" / "build" / "toolchain-identity.json");
     const auto metadata = native_build_context_metadata(normal, "test-digest");
-    assert(metadata.find("schema = \"native-build-state-v2\"") != std::string::npos);
-    assert(metadata.find("compiler_family = \"gcc\"") != std::string::npos);
-    assert(metadata.find("compiler_version = \"13.3.0\"") != std::string::npos);
-    assert(metadata.find("compiler_target = \"x86_64-linux-gnu\"") != std::string::npos);
-    assert(metadata.find("diagnostic_mode = \"none\"") != std::string::npos);
+    CHECK(metadata.find("schema = \"native-build-state-v2\"") != std::string::npos);
+    CHECK(metadata.find("compiler_family = \"gcc\"") != std::string::npos);
+    CHECK(metadata.find("compiler_version = \"13.3.0\"") != std::string::npos);
+    CHECK(metadata.find("compiler_target = \"x86_64-linux-gnu\"") != std::string::npos);
+    CHECK(metadata.find("diagnostic_mode = \"none\"") != std::string::npos);
 
     fs::create_directories(normal.root);
     fs::create_directories(sanitized.root);
@@ -816,13 +840,13 @@ namespace
     write(root.path / "build" / "keep", "user-build-tree");
 
     std::string error;
-    assert(reset_native_build_state_context(sanitized, error));
-    assert(!fs::exists(sanitized.root / "remove"));
-    assert(fs::is_directory(sanitized.generatedSourceDir));
-    assert(fs::is_directory(sanitized.backendDir));
-    assert(fs::exists(normal.root / "keep"));
-    assert(fs::exists(root.path / ".vix" / "packages" / "keep"));
-    assert(fs::exists(root.path / "build" / "keep"));
+    CHECK(reset_native_build_state_context(sanitized, error));
+    CHECK(!fs::exists(sanitized.root / "remove"));
+    CHECK(fs::is_directory(sanitized.generatedSourceDir));
+    CHECK(fs::is_directory(sanitized.backendDir));
+    CHECK(fs::exists(normal.root / "keep"));
+    CHECK(fs::exists(root.path / ".vix" / "packages" / "keep"));
+    CHECK(fs::exists(root.path / "build" / "keep"));
 
     Root runtimeRoot;
     fs::create_directories(runtimeRoot.path);
@@ -849,18 +873,18 @@ namespace
     };
     const auto built = build_native_project(runtimeRoot.path, std::nullopt, 0, "dev",
       AcquisitionMode::online, &hooks);
-    assert(built.success());
-    assert(configuredSource.parent_path() == configuredBackend.parent_path());
-    assert(configuredSource.filename() == "source" && configuredBackend.filename() == "backend");
-    assert(configuredSource.parent_path().parent_path() == runtimeRoot.path / ".vix" / "build");
-    assert(fs::is_regular_file(configuredSource / "CMakeLists.txt"));
-    assert(fs::is_regular_file(configuredSource.parent_path() / "context.toml"));
-    assert(fs::is_regular_file(configuredSource.parent_path() / "configured-input.sha256"));
+    CHECK(built.success());
+    CHECK(configuredSource.parent_path() == configuredBackend.parent_path());
+    CHECK(configuredSource.filename() == "source" && configuredBackend.filename() == "backend");
+    CHECK(configuredSource.parent_path().parent_path() == runtimeRoot.path / ".vix" / "build");
+    CHECK(fs::is_regular_file(configuredSource / "CMakeLists.txt"));
+    CHECK(fs::is_regular_file(configuredSource.parent_path() / "context.toml"));
+    CHECK(fs::is_regular_file(configuredSource.parent_path() / "configured-input.sha256"));
     const auto firstContextRoot = configuredSource.parent_path();
     const auto targetBuild = build_native_project(runtimeRoot.path, std::string{"app"}, 0, "dev",
       AcquisitionMode::online, &hooks);
-    assert(targetBuild.success());
-    assert(configuredSource.parent_path() == firstContextRoot);
+    CHECK(targetBuild.success());
+    CHECK(configuredSource.parent_path() == firstContextRoot);
   }
 }
 

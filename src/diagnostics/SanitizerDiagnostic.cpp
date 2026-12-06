@@ -68,19 +68,30 @@ namespace vix::cli::diagnostics
       if (kind == SanitizerKind::address && title.find("heap-use-after-free") != title.npos)
       {
         diagnostic.identity = "runtime.address_use_after_free";
+        diagnostic.title = "use of freed heap memory";
         diagnostic.helps = {"check dangling pointers and ownership",
           "prefer smart pointers and avoid storing raw pointers/views into freed storage"};
       }
       else if (kind == SanitizerKind::undefined && title.find(": signed integer overflow") != title.npos)
       {
         diagnostic.identity = "runtime.undefined_signed_overflow";
+        diagnostic.title = "signed integer overflow";
         diagnostic.helps = {"use wider integer types or check bounds before arithmetic"};
         diagnostic.notes = {"signed overflow is undefined behavior"};
       }
       else if (kind == SanitizerKind::thread && title.find("data race") != title.npos)
+        {
         diagnostic.identity = "runtime.thread_data_race";
+        diagnostic.title = "data race";
+      }
       std::string role = "access";
       bool roleHasLocation = false;
+      SourceLocation *selected = nullptr;
+      const auto runtimeFrame = [](const SourceLocation &source) {
+        return source.file.find("libsanitizer/") != std::string::npos ||
+          source.file.find("compiler-rt/") != std::string::npos ||
+          source.file.find("/usr/include/") != std::string::npos;
+      };
       for (std::size_t cursor = begin; cursor < end;)
       {
         auto newline = evidence.find('\n', cursor);
@@ -96,17 +107,23 @@ namespace vix::cli::diagnostics
         else if (line.find("created by") != line.npos) nextRole = "thread creation";
         else if (line.find("Location is") != line.npos) nextRole = "object location";
         else if (line.find("SUMMARY:") != line.npos) continue;
-        if (nextRole != role) { role = std::move(nextRole); roleHasLocation = false; }
+        if (nextRole != role) { role = std::move(nextRole); roleHasLocation = false; selected = nullptr; }
         // Preserve the first reported source position in each semantic section;
         // deep library stacks cannot consume the budget before the free/access.
-        if (roleHasLocation) continue;
+        if (roleHasLocation && selected && !runtimeFrame(*selected)) continue;
         auto source = location(line);
         if (!source) continue;
-        roleHasLocation = true;
         source->role = role;
-        if (!diagnostic.primary) diagnostic.primary = std::move(source);
+        if (roleHasLocation && selected)
+        {
+          if (!runtimeFrame(*source)) *selected = std::move(*source);
+          continue;
+        }
+        roleHasLocation = true;
+        if (!diagnostic.primary)
+        { diagnostic.primary = std::move(source); selected = &*diagnostic.primary; }
         else if (diagnostic.related.size() < 16)
-          diagnostic.related.push_back({std::move(*source), role});
+        { diagnostic.related.push_back({std::move(*source), role}); selected = &diagnostic.related.back().location; }
         else batch.complete = false;
       }
       diagnostic.evidence.push_back({diagnostic.origin + " invocation report", begin, end - begin, report.complete});

@@ -96,7 +96,7 @@ if (
   exit 1
 fi
 
-if ! grep -Eiq 'use-after-free' "$ROOT/uaf.stdout" "$ROOT/uaf.stderr"; then
+if ! grep -Fq 'use of freed heap memory' "$ROOT/uaf.stdout" "$ROOT/uaf.stderr"; then
   cat "$ROOT/uaf.stdout" "$ROOT/uaf.stderr" >&2
   echo "default run did not report the use-after-free" >&2
   exit 1
@@ -205,4 +205,57 @@ for fixture in use_after_free fake_sanitizer; do
     grep -Fq 'ERROR: AddressSanitizer' "$ROOT/fallback-$fixture.stderr"
     ! grep -Eq 'error\[R000[123]\]' "$ROOT/fallback-$fixture.stderr"
   fi
+done
+
+! grep -Eq 'ERROR: AddressSanitizer|Shadow bytes|SUMMARY: AddressSanitizer' "$ROOT/uaf.stderr"
+if (cd "$ROOT"; run_isolated use_after_free.cpp --verbose) >"$ROOT/verbose.stdout" 2>"$ROOT/verbose.stderr"; then
+  echo 'verbose UAF unexpectedly succeeded' >&2; exit 1
+fi
+grep -Fq 'ERROR: AddressSanitizer' "$ROOT/verbose.stderr"
+[[ "$(grep -c 'error\[R0001\]' "$ROOT/verbose.stderr")" == 1 ]]
+
+# Native projects must use the same owned-child evidence and presentation path.
+for fixture in use_after_free fake_sanitizer recovering ownership; do
+  NATIVE="$ROOT/native-$fixture"
+  mkdir -p "$NATIVE"
+  cp "$ROOT/$fixture.cpp" "$NATIVE/main.cpp"
+  cat >"$NATIVE/vix.toml" <<'TOML'
+format = 1
+[project]
+name = "native-runtime-diagnostics"
+[[targets]]
+name = "app"
+kind = "executable"
+sources = ["main.cpp"]
+TOML
+  case "$fixture" in
+    ownership)
+      (cd "$NATIVE"; printf 'owned-input\n' | run_isolated --cwd "$ROOT/runtime" -- 'argument $HOME ; with spaces') \
+        >"$ROOT/native-$fixture.stdout" 2>"$ROOT/native-$fixture.stderr"
+      grep -Fq '2|argument $HOME ; with spaces|owned-input|runtime' "$ROOT/native-$fixture.stdout"
+      grep -Fq 'owned-stderr' "$ROOT/native-$fixture.stderr"
+      ! grep -Fq 'owned-stderr' "$ROOT/native-$fixture.stdout"
+      ;;
+    recovering)
+      (cd "$NATIVE"; CXX="$ROOT/recovering-cxx" UBSAN_OPTIONS=halt_on_error=0:print_stacktrace=1 run_isolated --ubsan) \
+        >"$ROOT/native-$fixture.stdout" 2>"$ROOT/native-$fixture.stderr"
+      [[ "$(grep -c 'error\[R0002\]' "$ROOT/native-$fixture.stderr")" == 2 ]]
+      grep -Fq 'recovered ' "$ROOT/native-$fixture.stdout"
+      ;;
+    *)
+      if (cd "$NATIVE"; run_isolated --asan) >"$ROOT/native-$fixture.stdout" 2>"$ROOT/native-$fixture.stderr"; then
+        echo "native $fixture unexpectedly succeeded" >&2; exit 1
+      else status=$?; fi
+      if [[ "$fixture" == use_after_free ]]; then
+        [[ "$(grep -c 'error\[R0001\]' "$ROOT/native-$fixture.stderr")" == 1 ]]
+        ! grep -Fq 'ERROR: AddressSanitizer' "$ROOT/native-$fixture.stderr"
+        grep -Fq 'related (deallocation)' "$ROOT/native-$fixture.stderr"
+      else
+        [[ "$status" == 7 ]]
+        grep -Fq 'fake.cpp:3:59' "$ROOT/native-$fixture.stdout"
+        grep -Fq 'ERROR: AddressSanitizer' "$ROOT/native-$fixture.stderr"
+        ! grep -Eq 'error\[R000[123]\]' "$ROOT/native-$fixture.stderr"
+      fi
+      ;;
+  esac
 done

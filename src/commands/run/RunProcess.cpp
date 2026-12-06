@@ -1917,44 +1917,53 @@ namespace vix::commands::RunCommand::detail
     if (reports && reports->available() && haveStatus)
     {
       namespace d = vix::cli::diagnostics;
-      bool rawShown = false;
+      std::string rawEvidence;
+      bool interpreted = false;
+      bool collectionFailed = false;
+      bool needsRawFallback = false;
       for (const auto kind : {d::SanitizerKind::address, d::SanitizerKind::undefined,
                               d::SanitizerKind::thread})
       {
         const auto report = reports->inspect(result.directChildPid, kind);
+        if (rawEvidence.empty()) rawEvidence = report.evidence;
         if (report.status != d::ReportStatus::corroborated)
         {
-          if (!rawShown && !report.evidence.empty())
-          { std::cerr << report.evidence; rawShown = true; }
-          if (report.status != d::ReportStatus::missing &&
-              report.status != d::ReportStatus::malformed && !rawShown)
-          {
-            d::Diagnostic unavailable;
-            unavailable.identity = "runtime.unrecognized";
-            unavailable.title = "runtime report collection is incomplete";
-            unavailable.notes = {"The invocation report failed ownership, size, or read validation; no sanitizer finding is inferred."};
-            d::present_diagnostic(unavailable, d::Category::runtime, std::cerr);
-            result.evidenceComplete = false;
-            rawShown = true;
-          }
+          collectionFailed = collectionFailed ||
+            (report.status != d::ReportStatus::missing && report.status != d::ReportStatus::malformed);
           continue;
         }
-        // Forward the bounded original report once before private cleanup. Its
-        // stream is runtime evidence, not ordinary child stdout or stderr.
-        if (!rawShown)
-        { std::cerr << report.evidence; rawShown = true; }
         const auto batch = d::sanitizer_diagnostics(report, kind);
         for (const auto &finding : batch.findings)
+        {
+          if (finding.identity == "runtime.unrecognized")
+          { needsRawFallback = true; continue; }
           d::present_diagnostic(finding, d::Category::runtime, std::cerr);
+          interpreted = true;
+        }
         if (!batch.complete)
         {
           d::Diagnostic incomplete;
           incomplete.identity = "runtime.unrecognized";
           incomplete.title = "sanitizer diagnostic interpretation is incomplete";
           d::present_diagnostic(incomplete, d::Category::runtime, std::cerr);
+          needsRawFallback = true;
         }
-        result.failureHandled = result.failureHandled || !batch.findings.empty();
       }
+      // Report-shaped stdout/stderr never enters this path. Inspect all supported
+      // kinds before deciding fallback: a UBSan report is malformed as ASan.
+      if (!interpreted || needsRawFallback || (directLaunch && directLaunch->verboseEvidence))
+        std::cerr << rawEvidence;
+      if (collectionFailed && rawEvidence.empty())
+      {
+        d::Diagnostic unavailable;
+        unavailable.identity = "runtime.unrecognized";
+        unavailable.title = "runtime report collection is incomplete";
+        unavailable.notes = {"The invocation report failed ownership, size, or read validation; no sanitizer finding is inferred."};
+        d::present_diagnostic(unavailable, d::Category::runtime, std::cerr);
+        result.evidenceComplete = false;
+      }
+      result.failureHandled = result.failureHandled || interpreted;
+
     }
 
     return result;

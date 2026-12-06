@@ -52,6 +52,9 @@ namespace vix::cli::project::native
     // backend streams are stored in the generated build directory.
     std::string stderrOutput{};
     bool captureComplete{true};
+    unsigned long long runtimeProcessId{0};
+    int terminatingSignal{0};
+    bool runtimePresented{false}; // command-owned runner forwarded streams/status
     [[nodiscard]] bool success() const noexcept { return exitCode == 0; }
   };
 
@@ -68,6 +71,11 @@ namespace vix::cli::project::native
   // retain the production CMake/process/P10Q implementation.
   struct NativeDevelopmentHooks
   {
+    // Command boundary supplies the existing interactive owned-child runner.
+    // Build orchestration stays independent of terminal and diagnostic policy.
+    std::function<NativeDevelopmentResult(
+        const std::vector<std::string> &, const std::filesystem::path &,
+        vix::engine::SanitizerMode)> launch;
     std::function<std::optional<std::vector<MaterializedLockedPackage>>(
         const std::filesystem::path &, const NativeProject &, const Lockfile &, AcquisitionMode, std::string &)> preparePackages;
     std::function<NativeDevelopmentCallbackResult(

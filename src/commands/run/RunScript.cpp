@@ -1201,6 +1201,7 @@ namespace vix::commands::RunCommand::detail
       launch.arguments.push_back(fs::absolute(state.exePath).string());
       launch.arguments.insert(launch.arguments.end(), opt.runArgs.begin(), opt.runArgs.end());
       launch.cwd = normalize_cwd_if_needed(opt.cwd);
+      launch.verboseEvidence = opt.verbose;
       launch.lineBufferedVixOutput = true;
 
       LiveRunResult rr = run_cmd_live_filtered_capture(

@@ -132,7 +132,14 @@ namespace vix::cli::diagnostics
     }
     const auto *known = find_catalog_entry(d.identity);
     const auto &entry = known && known->category == category ? *known : fallback_entry(category);
+#ifdef _WIN32
+    char value{};
+    SetLastError(ERROR_SUCCESS);
+    const bool noColor = GetEnvironmentVariableA("NO_COLOR", &value, 1) != 0 ||
+      GetLastError() != ERROR_ENVVAR_NOT_FOUND;
+#else
     const bool noColor = std::getenv("NO_COLOR") != nullptr;
+#endif
     const bool color = !noColor && (options.color == ColorMode::always ||
       (options.color == ColorMode::automatic && terminal_supports_color(sink)));
     const char *accent = d.severity == Severity::warning ? "\033[1;33m" : "\033[1;31m";

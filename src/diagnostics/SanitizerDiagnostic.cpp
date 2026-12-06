@@ -11,9 +11,13 @@ namespace vix::cli::diagnostics
     {
       // Report coordinates only. No source search, invented column, or reopening
       // source that may have changed since the instrumented executable was built.
-      static const std::regex pattern(R"(((?:[A-Za-z]:)?[^\s():]+):([0-9]+)(?::([0-9]+))?)");
+      static const std::regex prefix(R"(^(.+?):([0-9]+)(?::([0-9]+))?: runtime error:)");
+      static const std::regex absolute(R"((?:^|[ \t])((?:[A-Za-z]:)?[/\\][^\r\n]*?):([0-9]+)(?::([0-9]+))?)");
+      static const std::regex relative(R"(([^\s():]+):([0-9]+)(?::([0-9]+))?)");
       std::match_results<std::string_view::const_iterator> match;
-      if (!std::regex_search(line.begin(), line.end(), match, pattern)) return {};
+      if (!std::regex_search(line.begin(), line.end(), match, prefix) &&
+          !std::regex_search(line.begin(), line.end(), match, absolute) &&
+          !std::regex_search(line.begin(), line.end(), match, relative)) return {};
       SourceLocation result;
       result.file = match[1].str();
       auto number = [&](std::size_t index) -> std::optional<std::size_t> {

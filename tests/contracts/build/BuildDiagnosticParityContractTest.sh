@@ -97,4 +97,24 @@ fi
 test "$(grep -Fc '= help: use std::move to transfer ownership or pass the std::unique_ptr by reference' "$ROOT/direct.stderr")" -eq 1 ||
   fail "direct-source specialized explanation was lost or duplicated"
 
+# Native configure failures may have structured context but no captured streams.
+project="$ROOT/native-configure-failure"
+mkdir -p "$project/src"
+cat >"$project/vix.toml" <<'TOML'
+format = 1
+[project]
+name = "configure-context"
+[[targets]]
+name = "app"
+kind = "executable"
+sources = ["src/main.cpp"]
+TOML
+echo 'int main() { return 0; }' >"$project/src/main.cpp"
+if (cd "$project" && CXX="$ROOT/missing-compiler" "$VIX_BIN" run --diagnostics=off) >"$project/stdout" 2>"$project/stderr"; then
+  fail "native configure failure unexpectedly succeeded"
+fi
+test "$(grep -Fc 'error[B0000]:' "$project/stderr")" -eq 1 || fail "native setup failure category or count"
+grep -Fq 'missing-compiler' "$project/stderr" || fail "native setup context was discarded"
+! grep -Fq 'error[R' "$project/stderr" || fail "native setup was classified as runtime failure"
+
 echo "BuildDiagnosticParityContractTest passed"

@@ -525,7 +525,9 @@ namespace
         }
         else
           { const auto finding = vix::cli::diagnostics::from_native_failure(result, "Native tests failed");
-            vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::runtime, std::cerr); }
+            vix::cli::diagnostics::present_diagnostic(finding,
+              result.code == vix::cli::project::native::NativeDevelopmentErrorCode::build_failure
+                ? vix::cli::diagnostics::Category::build : vix::cli::diagnostics::Category::runtime, std::cerr); }
       }
       return result.exitCode;
     }

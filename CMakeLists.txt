@@ -12,6 +12,16 @@
 
 cmake_minimum_required(VERSION 3.20)
 
+# Let capable linkers resolve earlier archives without redundant link entries.
+# Older CMake/linkers keep their required static-library repetition behavior.
+if(POLICY CMP0156)
+  cmake_policy(SET CMP0156 NEW)
+endif()
+if(POLICY CMP0179)
+  cmake_policy(SET CMP0179 NEW)
+endif()
+
+
 # ----------------------------------------------------
 # Standalone vs Umbrella
 # - If this module is built alone: define a project()

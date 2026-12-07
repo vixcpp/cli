@@ -141,6 +141,9 @@ target_include_directories(vix_cli_project_discovery_tests PRIVATE
 add_test(NAME vix_cli_project_discovery_tests COMMAND vix_cli_project_discovery_tests)
 
 add_executable(vix_cli_native_new_project_tests
+  ../src/diagnostics/Diagnostic.cpp
+  ../src/diagnostics/Catalog.cpp
+  ../src/diagnostics/Presentation.cpp
   NativeNewProjectTests.cpp
   ../src/commands/NewCommand.cpp
   ../src/commands/InitCommand.cpp
@@ -1263,12 +1266,7 @@ set_tests_properties(vix_cli_run_cache_contract vix_cli_build_passthrough_contra
 
 # All C++ executables defined by this test directory are Vix-owned contract or
 # unit tests. Apply the same strict diagnostics as the CLI and release tools.
-get_property(_vix_cli_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
-foreach(_vix_cli_test_target IN LISTS _vix_cli_test_targets)
-  if (_vix_cli_test_target MATCHES "^vix_cli_")
-    vix_enable_cli_warnings("${_vix_cli_test_target}")
-  endif()
-endforeach()
+
 
 add_test(NAME vix_cli_diagnostic_presentation_boundary
   COMMAND ${CMAKE_COMMAND}
@@ -1318,3 +1316,18 @@ if(TARGET vix_warnings)
 endif()
 add_test(NAME vix_cli_backend_capture_tests COMMAND vix_cli_backend_capture_tests)
 set_tests_properties(vix_cli_backend_capture_tests PROPERTIES TIMEOUT 30)
+
+# Assertions in test translation units must execute in Release as well as Debug.
+# Keep production NDEBUG policy unchanged; never suppress unused-code warnings
+# caused by compiling the test's checks away.
+get_property(_vix_cli_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_vix_cli_test_target IN LISTS _vix_cli_test_targets)
+  if (_vix_cli_test_target MATCHES "^vix_cli_")
+    vix_enable_cli_warnings("${_vix_cli_test_target}")
+    if(MSVC)
+      target_compile_options("${_vix_cli_test_target}" PRIVATE /UNDEBUG)
+    else()
+      target_compile_options("${_vix_cli_test_target}" PRIVATE -UNDEBUG)
+    endif()
+  endif()
+endforeach()

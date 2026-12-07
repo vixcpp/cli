@@ -200,14 +200,20 @@ CPP
 (cd "$PROJECT" && "$VIX_BIN" dev app -- fault) >"$ROOT/diag.out" 2>"$ROOT/diag.err" &
 DEV_PID=$!
 for ((i = 0; i < 160; ++i)); do
-  if grep -Eiq 'use-after-free|heap-use-after-free' "$ROOT/diag.out" "$ROOT/diag.err" 2>/dev/null; then break; fi
+  if grep -Fq 'error[R0001]: use of freed heap memory' "$ROOT/diag.err" 2>/dev/null; then break; fi
   if ! kill -0 "$DEV_PID" 2>/dev/null; then cat "$ROOT/diag.out" "$ROOT/diag.err" >&2; fail "diagnostic dev exited early"; fi
   sleep 0.1
 done
-grep -Eiq 'use-after-free|heap-use-after-free' "$ROOT/diag.out" "$ROOT/diag.err" || {
+grep -Fq 'error[R0001]: use of freed heap memory' "$ROOT/diag.err" || {
   cat "$ROOT/diag.out" "$ROOT/diag.err" >&2
   fail "automatic sanitizer diagnostic was not preserved"
 }
+[[ "$(grep -c 'error\[R0001\]' "$ROOT/diag.err")" == 1 ]] || fail "duplicate ASan diagnosis"
+grep -Fq "$PROJECT/main.cpp:9" "$ROOT/diag.err" || fail "ASan access location was lost"
+grep -Fq 'related (deallocation)' "$ROOT/diag.err" || fail "ASan deallocation role was lost"
+grep -Fq 'related (allocation)' "$ROOT/diag.err" || fail "ASan allocation role was lost"
+! grep -Fq 'error[R0001]' "$ROOT/diag.out" || fail "ASan diagnostic leaked to stdout"
+! grep -Fq 'ERROR: AddressSanitizer' "$ROOT/diag.err" || fail "default output replayed raw report"
 kill -INT "$DEV_PID" 2>/dev/null || true
 set +e
 wait "$DEV_PID"

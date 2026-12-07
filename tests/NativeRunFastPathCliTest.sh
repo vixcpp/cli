@@ -136,10 +136,12 @@ CPP
 if run_vix >"$ROOT/build-failure.out" 2>"$ROOT/build-failure.err"; then
   fail "compile failure unexpectedly succeeded"
 fi
-grep -Eiq 'error:|failed|not declared|expected' "$ROOT/build-failure.out" "$ROOT/build-failure.err" || {
+grep -Eq '^error\[C[0-9]{4}\]: .+' "$ROOT/build-failure.err" || {
   cat "$ROOT/build-failure.out" "$ROOT/build-failure.err" >&2
   fail "useful compiler/build failure diagnostics were hidden"
 }
+grep -Fq "$PROJECT/main.cpp:1" "$ROOT/build-failure.err" || fail "compiler source location was lost"
+! grep -Eq '^error\[C[0-9]{4}\]:' "$ROOT/build-failure.out" || fail "compiler diagnostic leaked to stdout"
 
 cat >"$PROJECT/main.cpp" <<'CPP'
 int main() {

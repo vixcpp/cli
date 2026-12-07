@@ -161,7 +161,7 @@ namespace vix::cli::project::native
           << generatedName;
       if (target.kind != TargetKind::executable) out << " " << kind_name(target.kind);
       for (const auto &source : target.sources)
-        out << "\n  " << bracket((root / std::filesystem::path{source}).lexically_normal().string());
+        out << "\n  " << bracket((root / std::filesystem::path{source}).lexically_normal().generic_string());
       out << ")\n";
 
       const auto standard = target.cxxStandard ? target.cxxStandard : projectStandard;
@@ -174,7 +174,7 @@ namespace vix::cli::project::native
       for (const auto &group : target.includes)
         for (const auto &path : group.paths)
           out << "target_include_directories(" << generatedName << " " << visibility_name(group.visibility)
-              << " " << bracket((root / std::filesystem::path{path}).lexically_normal().string()) << ")\n";
+              << " " << bracket((root / std::filesystem::path{path}).lexically_normal().generic_string()) << ")\n";
       for (const auto &group : target.definitions)
         for (const auto &value : group.values)
           out << "target_compile_definitions(" << generatedName << " " << visibility_name(group.visibility)
@@ -405,7 +405,7 @@ namespace vix::cli::project::native
     {
       (void)id;
       if (std::holds_alternative<CMakeConfigIntegration>(package.contract.integration))
-        out << "list(PREPEND CMAKE_PREFIX_PATH " << bracket(package.root.string()) << ")\n";
+        out << "list(PREPEND CMAKE_PREFIX_PATH " << bracket(package.root.generic_string()) << ")\n";
     }
 
     // Import CMake-config targets before any generated target links to them.

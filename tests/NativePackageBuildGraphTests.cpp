@@ -115,6 +115,8 @@ namespace
       {b.id, *PackageContentId::parse(b.contentDigest), packageB}};
     const auto graph = generate_package_build_graph(*appManifest.value, projectRoot, lock, materialized);
     assert(graph.valid() && graph.cmakeLists);
+    assert(graph.cmakeLists->find((projectRoot / "main.cpp").generic_string()) != std::string::npos);
+    assert(graph.cmakeLists->find((packageB / "include").generic_string()) != std::string::npos);
     assert(graph.cmakeLists->find("set(CMAKE_EXPORT_COMPILE_COMMANDS ON)") != std::string::npos);
     assert(graph.cmakeLists->find("add_library(a_core STATIC") != std::string::npos);
     assert(graph.cmakeLists->find("target_include_directories(b_core") != std::string::npos);
@@ -169,6 +171,8 @@ namespace
     write(packageB / "vix.package.toml", "format = 1\n[package]\nsource = \"registry\"\nregistry = \"vix\"\npublisher = \"test\"\nname = \"b\"\nversion = \"1.0.0\"\n[integration]\ntype = \"cmake-config\"\nconfig-name = \"BConfig\"\n[[exports]]\nname = \"core\"\ncmake-target = \"B::b\"\n");
     const auto cmakeConfigGraph = generate_package_build_graph(*appManifest.value, projectRoot, lock, materialized);
     assert(cmakeConfigGraph.valid() && cmakeConfigGraph.cmakeLists);
+    assert(cmakeConfigGraph.cmakeLists->find("list(PREPEND CMAKE_PREFIX_PATH [[" +
+        packageB.generic_string() + "]])") != std::string::npos);
     assert(cmakeConfigGraph.cmakeLists->find("find_package(BConfig CONFIG REQUIRED)") != std::string::npos);
     assert(cmakeConfigGraph.cmakeLists->find("if(NOT TARGET B::b)") != std::string::npos);
     write(packageB / "vix.package.toml", "format = 2\n");

@@ -158,7 +158,10 @@ target_include_directories(fixture_deps INTERFACE "${CMAKE_CURRENT_LIST_DIR}/dep
             out, err = interrupted.communicate()
         except BaseException:
             interrupted.kill(); interrupted.communicate(); raise
-        assert interrupted.returncode == 0, (label, "console status", interrupted.returncode, out, err)
+        # Native runs preserve normalized child interruption status. The legacy
+        # script route treats user interruption as successful command completion.
+        expected_interruption = 130 if label == "native" else 0
+        assert interrupted.returncode == expected_interruption, (label, "console status", interrupted.returncode, out, err)
         assert b"interrupted by user" in out, (label, "console completion", out, err)
         assert b"error[R" not in err, (label, "console misclassified", err)
         print(label, "READY-gated CTRL_BREAK, open stdin, public interruption status: passed")

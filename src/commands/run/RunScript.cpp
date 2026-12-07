@@ -1044,6 +1044,24 @@ namespace vix::commands::RunCommand::detail
                   << "\n";
       }
 
+#ifdef _WIN32
+      // cmd.exe does not use the CRT argv quoting rules of Engine Command.
+      // Launch CMake directly so paths and the working directory stay structured.
+      RuntimeLaunch configureLaunch;
+      configureLaunch.arguments = {"cmake", "-S", ".", "-B", "build-ninja", "-G", "Ninja"};
+      configureLaunch.cwd = state.projectDir.string();
+      if (has_ccache())
+      {
+        configureLaunch.arguments.emplace_back("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache");
+        configureLaunch.arguments.emplace_back("-DCMAKE_C_COMPILER_LAUNCHER=ccache");
+      }
+      configureLaunch.arguments.emplace_back(want_any_sanitizer(opt.diagnosticMode)
+          ? "-DVIX_ENABLE_SANITIZERS=ON" : "-DVIX_ENABLE_SANITIZERS=OFF");
+      if (want_any_sanitizer(opt.diagnosticMode))
+        configureLaunch.arguments.emplace_back("-DVIX_SANITIZER_MODE=" + sanitizer_mode_string(opt.diagnosticMode));
+      const LiveRunResult configureResult = run_cmd_live_filtered_capture(
+          "", "Configuring script...", false, 0, false, true, nullptr, {}, &configureLaunch);
+#else
       const LiveRunResult configureResult = run_cmd_live_filtered_capture(
           cmd,
           "Configuring script...",
@@ -1052,6 +1070,8 @@ namespace vix::commands::RunCommand::detail
           false,
           false,
           nullptr);
+
+#endif
 
       const int code = normalize_exit_code(configureResult.exitCode);
 
@@ -1154,9 +1174,27 @@ namespace vix::commands::RunCommand::detail
 
       oss << " >" << quote(state.buildLogPath.string()) << " 2>&1";
 
+#ifdef _WIN32
+      RuntimeLaunch buildLaunch;
+      buildLaunch.arguments = {"cmake", "--build", "build-ninja", "--target", state.targetName};
+      buildLaunch.cwd = state.projectDir.string();
+      if (opt.jobs > 0)
+      {
+        buildLaunch.arguments.emplace_back("--parallel");
+        buildLaunch.arguments.emplace_back(std::to_string(opt.jobs));
+      }
+      const LiveRunResult buildResult = run_cmd_live_filtered_capture(
+          "", "Building script...", false, 0, false, true, nullptr, {}, &buildLaunch);
+      const int code = normalize_exit_code(buildResult.exitCode);
+      {
+        std::ofstream logOut(state.buildLogPath, std::ios::binary | std::ios::trunc);
+        if (logOut) logOut << buildResult.stdoutText << buildResult.stderrText;
+      }
+#else
       const std::string buildCmd = oss.str();
       int code = std::system(buildCmd.c_str());
       code = normalize_exit_code(code);
+#endif
 
       if (code == 0)
       {

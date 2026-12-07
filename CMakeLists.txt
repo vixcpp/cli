@@ -240,6 +240,11 @@ else()
   if (_LOCAL_LAYOUT_OK)
     message(STATUS "[cli] Building inside Vix repo -> resolving local sibling modules")
 
+    # Requests and Crypto must share one imported OpenSSL target identity.
+    # Finding it independently in sibling scopes creates two targets for the
+    # same archive, which linker-aware de-duplication cannot coalesce.
+    find_package(OpenSSL REQUIRED)
+
     if (EXISTS "${_VIX_JSON_DIR}/CMakeLists.txt" AND NOT TARGET vix::json)
       add_subdirectory("${_VIX_JSON_DIR}" "${CMAKE_BINARY_DIR}/_vix_json")
     endif()

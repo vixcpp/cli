@@ -821,6 +821,9 @@ add_test(
 )
 
 add_executable(vix_cli_dev_command_forwarding_tests
+  ../src/diagnostics/Diagnostic.cpp
+  ../src/diagnostics/Catalog.cpp
+  ../src/diagnostics/Presentation.cpp
   DevCommandForwardingTests.cpp
   ../src/commands/DevCommand.cpp
 )

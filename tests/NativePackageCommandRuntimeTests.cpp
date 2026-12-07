@@ -515,6 +515,22 @@ int main()
       packageDiagnostic.domainCode != "NativePackageInstallIssueCode:2" ||
       packageDiagnostic.notes != std::vector<std::string>{"subject: vix.lock"})
     throw std::runtime_error("package issue adapter lost identity or subject");
+  for (const auto code : {NativePackageInstallIssueCode::offline_content_missing,
+                          NativePackageInstallIssueCode::corrupt_cached_content})
+  {
+    const auto finding = d::from_package_issue({code, "package/subject", "reported issue"});
+    CHECK(finding.identity == (code == NativePackageInstallIssueCode::offline_content_missing ?
+      "package.offline_content_missing" : "package.unrecognized"));
+    CHECK(finding.notes == std::vector<std::string>{"subject: package/subject"});
+    CHECK(!finding.domainCode.empty());
+  }
+  for (const auto code : {ParseErrorCode::unsupported_format, ParseErrorCode::wrong_type,
+                          ParseErrorCode::io_error})
+  {
+    const auto finding = d::from_parse_issue({code, "project.name", "reported issue", std::nullopt});
+    CHECK(finding.identity == "manifest.unrecognized");
+    CHECK(!finding.primary && finding.domainCode == to_string(code));
+  }
   const auto registryDiagnostic = d::from_registry_issue(
     {RegistryDirectoryErrorCode::duplicate_registry_id, "duplicate", "registry repeated"});
   if (registryDiagnostic.identity != "registry.invalid_directory" ||

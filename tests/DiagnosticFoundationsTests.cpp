@@ -7,6 +7,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <sstream>
@@ -79,8 +80,18 @@ int main()
     const auto projectRoot = std::filesystem::path(__FILE__).parent_path()
       .parent_path().parent_path().parent_path();
     for (const auto &entry : d::catalog)
-      require(std::filesystem::is_regular_file(projectRoot / entry.documentation),
-              "catalog documentation reference missing");
+    {
+      const auto path = projectRoot / entry.documentation;
+      require(std::filesystem::is_regular_file(path), "catalog documentation reference missing");
+      std::ifstream page(path);
+      const std::string text((std::istreambuf_iterator<char>(page)), {});
+      require(text.find("# " + std::string(entry.code) + " \xE2\x80\x94 ") == 0 &&
+        text.find(entry.identity) != std::string::npos, "catalog page identity mismatch");
+      for (const auto *section : {"## Meaning", "## Attribution", "## Causes",
+          "## Reproduction", "## Correction", "## Related diagnostics", "## Limitations"})
+        require(text.find(section) != std::string::npos, "catalog page section missing");
+      require(entry.provisional, "catalog assignment frozen without approval");
+    }
     require(d::find_catalog_entry("compiler.missing_header") != nullptr, "missing catalog entry");
     require(d::find_catalog_entry("compiler.other") == nullptr, "unexpected exact match");
     require(d::fallback_entry(d::Category::compiler).code == "C0000", "wrong compiler fallback");
@@ -113,7 +124,7 @@ int main()
                           {d::ColorMode::never, true});
     const std::string expected =
       "error[C0002]: expected primary-expression\n"
-      "  before ';'\n"
+      "              before ';'\n"
       "  --> main.cpp:12:9\n"
       "   |\n"
       "12 | int x = ;\n"
@@ -122,6 +133,9 @@ int main()
       "  --> header.hpp:4\n"
       "  = note: type mismatch\n"
       "  = help: check the expression\n"
+      "  = origin: GCC\n"
+      "  = issue: CompilerError\n"
+      "  = basis: backend-reported\n"
       "  = evidence: build.log @20 +80 (incomplete)\n";
     require(plain.str() == expected, "plain renderer golden changed");
 
@@ -136,12 +150,12 @@ int main()
                           {d::ColorMode::never, false});
     const std::string labeledExpected =
       "error[C0002]: expected primary-expression\n"
-      "  before ';'\n"
+      "              before ';'\n"
       "  --> main.cpp:12:9\n"
       "   |\n"
       "12 | int x = ;\n"
       "   |         ^  expression\n"
-      "             needs a value\n"
+      "                needs a value\n"
       "  = related (candidate): candidate declared here\n"
       "  --> header.hpp:4:5\n"
       "  |\n"
@@ -152,8 +166,42 @@ int main()
     require(labeledOutput.str() == labeledExpected,
             "inline or related annotation lost");
 
+    d::Diagnostic aligned;
+    aligned.identity = "runtime.unrecognized";
+    aligned.title = "runtime finding";
+    aligned.related.push_back({d::SourceLocation{"a.cpp", 7, std::nullopt,
+      std::nullopt, d::ClaimBasis::backend_reported, "allocation", std::nullopt, false, {}}, "allocation"});
+    aligned.notes = {"first line\nsecond line"};
+    aligned.helps = {"first help\nsecond help"};
+    std::ostringstream alignedOutput;
+    d::present_diagnostic(aligned, d::Category::runtime, alignedOutput,
+      {d::ColorMode::never, false});
+    require(alignedOutput.str() ==
+      "error[R0000]: runtime finding\n"
+      "  = related (allocation)\n  --> a.cpp:7\n"
+      "  = note: first line\n          second line\n"
+      "  = help: first help\n          second help\n",
+      "multiline alignment or redundant related role changed");
+
+    aligned.related[0].message = "first related line\nsecond related line";
+    std::ostringstream relatedLines;
+    d::present_diagnostic(aligned, d::Category::runtime, relatedLines,
+      {d::ColorMode::never, false});
+    require(relatedLines.str().find("  = related (allocation): first related line\n"
+      "                          second related line") != std::string::npos,
+      "related continuation does not align with its message");
+    labeled.primary->column = 1;
+    labeled.primary->endColumn = 4;
+    std::ostringstream rangedLabel;
+    d::present_diagnostic(labeled, d::Category::compiler, rangedLabel,
+      {d::ColorMode::never, false});
+    require(rangedLabel.str().find("   | ^~~  expression\n          needs a value") != std::string::npos,
+      "range-width annotation continuation does not align");
+
     d::Diagnostic untrusted = diag;
     untrusted.title = "bad\033[31m title";
+    untrusted.origin = "bad\033origin";
+    untrusted.domainCode = "bad\033issue";
     untrusted.primary->file = "bad\033[31m.cpp";
     untrusted.primary->sourceLine = "int x = \033;";
     untrusted.primary->inlineLabel = "bad\033label";
@@ -187,7 +235,7 @@ int main()
     const bool noColor = priorNoColor.has_value();
     const std::string coloredExpected =
       "\033[1;31merror[C0002]\033[0m: expected primary-expression\n"
-      "  before ';'\n"
+      "              before ';'\n"
       "  --> main.cpp:12:9\n"
       "   |\n"
       "12 | int x = ;\n"
@@ -217,6 +265,16 @@ int main()
     require(priorNoColor ? ::setenv("NO_COLOR", priorNoColor->c_str(), 1) == 0 :
                            ::unsetenv("NO_COLOR") == 0, "restore NO_COLOR failed");
 #endif
+
+    if (!priorNoColor)
+    {
+      aligned.severity = d::Severity::note;
+      std::ostringstream noteColor;
+      d::present_diagnostic(aligned, d::Category::runtime, noteColor,
+        {d::ColorMode::always, false});
+      require(noteColor.str().starts_with("\033[1;36mnote[R0000]\033[0m:"),
+        "note severity must have a distinct non-error color");
+    }
 
     d::Diagnostic unknown;
     unknown.identity = "compiler.unknown_backend";

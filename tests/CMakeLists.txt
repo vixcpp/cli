@@ -1320,6 +1320,16 @@ endif()
 add_test(NAME vix_cli_backend_capture_tests COMMAND vix_cli_backend_capture_tests)
 set_tests_properties(vix_cli_backend_capture_tests PROPERTIES TIMEOUT 30)
 
+add_executable(vix_cli_diagnostic_catalog_examples_tests DiagnosticCatalogExamplesTests.cpp
+  ../src/diagnostics/Diagnostic.cpp ../src/diagnostics/Catalog.cpp
+  ../src/diagnostics/Presentation.cpp)
+target_include_directories(vix_cli_diagnostic_catalog_examples_tests PRIVATE ../include)
+target_compile_features(vix_cli_diagnostic_catalog_examples_tests PRIVATE cxx_std_20)
+add_test(NAME vix_cli_diagnostic_catalog_examples_tests COMMAND vix_cli_diagnostic_catalog_examples_tests)
+add_test(NAME vix_cli_diagnostic_catalog_coverage
+  COMMAND ${CMAKE_COMMAND} -DCLI_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticCatalogCoverage.cmake)
+
 # Assertions in test translation units must execute in Release as well as Debug.
 # Keep production NDEBUG policy unchanged; never suppress unused-code warnings
 # caused by compiling the test's checks away.

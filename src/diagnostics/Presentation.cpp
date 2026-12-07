@@ -114,7 +114,7 @@ namespace vix::cli::diagnostics
         {
           sink << "  ";
           print_multiline(sink, loc.inlineLabel,
-                          std::string(width + 2 + *loc.column, ' ').c_str());
+                          std::string(width + *loc.column + markWidth + 4, ' ').c_str());
         }
         sink << '\n';
       }
@@ -142,12 +142,14 @@ namespace vix::cli::diagnostics
 #endif
     const bool color = !noColor && (options.color == ColorMode::always ||
       (options.color == ColorMode::automatic && terminal_supports_color(sink)));
-    const char *accent = d.severity == Severity::warning ? "\033[1;33m" : "\033[1;31m";
+    const char *accent = d.severity == Severity::warning ? "\033[1;33m" :
+      d.severity == Severity::note ? "\033[1;36m" : "\033[1;31m";
     if (color) sink << accent;
     sink << severity_name(d.severity) << '[' << entry.code << ']';
     if (color) sink << "\033[0m";
     sink << ": ";
-    print_multiline(sink, d.title, "  ");
+    const auto headingWidth = std::string(severity_name(d.severity)).size() + entry.code.size() + 4;
+    print_multiline(sink, d.title, std::string(headingWidth, ' ').c_str());
     sink << '\n';
     if (d.primary) print_location(sink, *d.primary, true);
     for (const auto &related : d.related)
@@ -155,20 +157,34 @@ namespace vix::cli::diagnostics
       sink << "  = related";
       if (!related.location.role.empty())
       { sink << " ("; print_atom(sink, related.location.role); sink << ')'; }
-      sink << ": ";
-      print_multiline(sink, related.message, "    ");
+      if (!related.message.empty() && related.message != related.location.role)
+      {
+        sink << ": ";
+        const auto prefixWidth = std::size_t{13} +
+          (related.location.role.empty() ? 0 : related.location.role.size() + 3);
+        print_multiline(sink, related.message, std::string(prefixWidth, ' ').c_str());
+      }
       sink << '\n';
       print_location(sink, related.location, true);
     }
     for (const auto &note : d.notes)
     {
-      sink << "  = note: "; print_multiline(sink, note, "    "); sink << '\n';
+      sink << "  = note: "; print_multiline(sink, note, "          "); sink << '\n';
     }
     for (const auto &help : d.helps)
     {
-      sink << "  = help: "; print_multiline(sink, help, "    "); sink << '\n';
+      sink << "  = help: "; print_multiline(sink, help, "          "); sink << '\n';
     }
     if (options.verbose)
+    {
+      if (!d.origin.empty())
+      { sink << "  = origin: "; print_atom(sink, d.origin); sink << '\n'; }
+      if (!d.domainCode.empty())
+      { sink << "  = issue: "; print_atom(sink, d.domainCode); sink << '\n'; }
+      const char *basis = d.basis == ClaimBasis::observed ? "observed" :
+        d.basis == ClaimBasis::backend_reported ? "backend-reported" :
+        d.basis == ClaimBasis::interpreted ? "interpreted" : "inferred";
+      sink << "  = basis: " << basis << '\n';
       for (const auto &evidence : d.evidence)
       {
         sink << "  = evidence: "; print_atom(sink, evidence.source);
@@ -176,5 +192,6 @@ namespace vix::cli::diagnostics
              << " +" << evidence.retainedBytes
              << (evidence.complete ? "" : " (incomplete)") << '\n';
       }
+    }
   }
 } // namespace vix::cli::diagnostics

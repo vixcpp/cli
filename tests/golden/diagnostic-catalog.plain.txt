@@ -1,0 +1,75 @@
+error[C0000]: Compiler diagnostic
+
+error[C0001]: Header not found
+
+error[L0000]: Linker diagnostic
+
+error[L0001]: Unresolved symbol
+
+error[R0000]: Runtime diagnostic
+
+error[B0000]: Build-system diagnostic
+
+error[M0000]: Manifest diagnostic
+
+error[M0001]: Malformed TOML syntax
+
+error[P0000]: Package diagnostic
+
+error[G0000]: Registry diagnostic
+
+error[T0000]: Toolchain diagnostic
+
+error[A0000]: CLI argument diagnostic
+
+error[C0002]: expected an expression
+              before ';'
+  --> example.cpp:12:13
+   |
+12 | int value = ;
+   |             ^  an expression is required
+                    provide the intended value
+  = note: the compiler reported this source range
+          no source search was performed
+  = help: check the initializer
+          choose the value required by the program
+
+error[C0003]: Type mismatch
+
+error[C0004]: No matching overload
+
+warning[C0005]: Unused definition warning
+
+error[C0006]: Undeclared name
+
+error[L0002]: Duplicate symbol
+
+error[R0001]: Use of freed heap memory
+  --> example.cpp:5
+  = related (deallocation)
+  --> example.cpp:4
+  = related (allocation)
+  --> example.cpp:3
+
+error[R0002]: Signed integer overflow
+  --> example.cpp:2:59
+
+error[R0003]: Data race
+  --> race.cpp:9
+  = related (conflicting access): previous write
+  --> race.cpp:4
+
+error[B0001]: Missing CMakeLists.txt
+
+error[T0001]: Compiler unavailable
+
+error[M0002]: Manifest missing
+
+error[P0001]: Package lock missing
+
+error[P0002]: Offline package content unavailable
+
+error[G0001]: Invalid Registry routing configuration
+
+note[C0000]: candidate declared here
+  --> candidate.hpp:4

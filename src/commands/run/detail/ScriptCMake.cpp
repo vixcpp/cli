@@ -429,8 +429,8 @@ namespace vix::commands::RunCommand::detail
         return;
 
       append_line(s, "# Local Vix registry dependencies");
-      append_line(s, "if (EXISTS " + cmake_quote(depsCmake.string()) + ")");
-      append_line(s, "  include(" + cmake_quote(depsCmake.string()) + ")");
+      append_line(s, "if (EXISTS " + cmake_quote(depsCmake.generic_string()) + ")");
+      append_line(s, "  include(" + cmake_quote(depsCmake.generic_string()) + ")");
       append_line(s, "endif()");
       append_line(s);
     }
@@ -606,8 +606,8 @@ namespace vix::commands::RunCommand::detail
         const std::string depName = (slash == std::string::npos) ? depId : depId.substr(slash + 1);
 
         append_line(s, "_vix_disable_dep_extras(" + depNs + " " + depName + ")");
-        append_line(s, "if (EXISTS " + cmake_quote((pkgPath / "CMakeLists.txt").string()) + ")");
-        append_line(s, "  add_subdirectory(" + cmake_quote(pkgPath.string()) + " " +
+        append_line(s, "if (EXISTS " + cmake_quote((pkgPath / "CMakeLists.txt").generic_string()) + ")");
+        append_line(s, "  add_subdirectory(" + cmake_quote(pkgPath.generic_string()) + " " +
                            cmake_quote_raw("${CMAKE_BINARY_DIR}/_deps/" + pkgDir) +
                            " EXCLUDE_FROM_ALL)");
         append_line(s, "endif()");
@@ -628,7 +628,7 @@ namespace vix::commands::RunCommand::detail
 
       append_line(s, "target_include_directories(" + targetName + (systemDirs ? " SYSTEM PRIVATE" : " PRIVATE"));
       for (const auto &d : dirs)
-        append_line(s, "  " + cmake_quote(d));
+        append_line(s, "  " + cmake_quote(fs::path(d).generic_string()));
       append_line(s, ")");
       append_line(s);
     }
@@ -688,7 +688,7 @@ namespace vix::commands::RunCommand::detail
 
       append_line(s, "target_link_directories(" + targetName + " PRIVATE");
       for (const auto &d : dirs)
-        append_line(s, "  " + cmake_quote(d));
+        append_line(s, "  " + cmake_quote(fs::path(d).generic_string()));
       append_line(s, ")");
       append_line(s);
     }
@@ -926,7 +926,7 @@ namespace vix::commands::RunCommand::detail
       append_dependency_subdirectories(s, deps.uniqueCmakeDeps);
     }
 
-    append_line(s, "add_executable(" + targetName + " " + cmake_quote(cppPath.string()) + ")");
+    append_line(s, "add_executable(" + targetName + " " + cmake_quote(cppPath.generic_string()) + ")");
     append_line(s, "set_target_properties(" + targetName + " PROPERTIES OUTPUT_NAME " + cmake_quote(outputName) + ")");
     append_line(s);
 

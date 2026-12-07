@@ -23,7 +23,7 @@ def fixture_directory():
         for path in sorted(directory.rglob("*")):
             if remaining <= 0:
                 break
-            if path.is_file() and (path.suffix == ".log" or path.name == "CMakeConfigureLog.yaml"):
+            if path.is_file() and (path.suffix == ".log" or path.name in ("CMakeConfigureLog.yaml", "CMakeLists.txt")):
                 with path.open("rb") as stream:
                     stream.seek(0, 2)
                     count = min(stream.tell(), 65536, remaining)
@@ -43,6 +43,7 @@ with fixture_directory() as temporary:
                       ("XDG_CONFIG_HOME", "config"), ("XDG_DATA_HOME", "data")):
         (root / name).mkdir()
         env[key] = str(root / name)
+    env["USERPROFILE"] = str(root / "home")
     env["VIX_RUNTIME_TEST"] = "environment value"
     env["NO_COLOR"] = "1"
     source = r'''

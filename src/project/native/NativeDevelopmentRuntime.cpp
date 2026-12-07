@@ -999,8 +999,11 @@ namespace vix::cli::project::native
       return failure("selected runnable target disappeared from build snapshot", 1,
                      target_error_code(rebuiltTarget.error), rebuiltTarget.error);
     const auto targetArtifacts = project::artifacts_for_target(*prepared->snapshot, rebuiltTarget.target->id);
+    // A launch-only hook observes a real CMake build. Companion artifacts
+    // (for example MSVC debug files) must use the existing nameOnDisk resolver.
+    const bool injectedBuild = hooks && (hooks->configure || hooks->build);
     fs::path artifactPath;
-    if (hooks)
+    if (injectedBuild)
     {
       if (targetArtifacts.size() != 1)
         return failure("runnable target must have exactly one observed TargetArtifact", 1,
@@ -1026,7 +1029,7 @@ namespace vix::cli::project::native
                        NativeDevelopmentErrorCode::artifact_unavailable);
       artifactPath = selectedArtifact->path;
     }
-    if (!hooks)
+    if (!injectedBuild)
     {
       if (!snapshot_cache_is_under_backend(artifactPath, prepared->buildRoot))
         return failure("configured TargetArtifact is outside the Vix-owned backend directory", 1,

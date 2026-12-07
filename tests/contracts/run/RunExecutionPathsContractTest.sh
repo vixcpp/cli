@@ -38,4 +38,38 @@ fi
 for retired in 'http://fixture.invalid/app' 'ssh://fixture.invalid/app' 'docker://fixture/app'; do
   if "$VIX_BIN" run "$retired" >/dev/null 2>&1; then fail "retired execution URI was accepted: $retired"; fi
 done
+# Replay a CMake-reported companion artifact (as MSVC does for debug files).
+# The executable must still be selected by File API nameOnDisk, not by count.
+NATIVE="$ROOT/native-companion"
+mkdir -p "$NATIVE"
+cat >"$NATIVE/vix.toml" <<'TOML'
+format = 1
+[project]
+name = "native-companion"
+[[targets]]
+name = "app"
+kind = "executable"
+sources = ["main.cpp"]
+TOML
+printf '#include <cstdio>\nint main() { std::puts("COMPANION_OK"); }\n' >"$NATIVE/main.cpp"
+(cd "$NATIVE" && "$VIX_BIN" run --diagnostics=off) >"$NATIVE/first.out" 2>"$NATIVE/first.err" || fail "native artifact baseline"
+python3 - "$NATIVE" <<'PYTHON'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+changed = 0
+for path in root.rglob("target-*.json"):
+    data = json.loads(path.read_text())
+    if data.get("type") == "EXECUTABLE" and data.get("name") == "app":
+        data["artifacts"].append({"path": "companion.pdb"})
+        path.write_text(json.dumps(data))
+        backend = path.parents[4]
+        (backend / "companion.pdb").write_bytes(b"debug companion")
+        changed += 1
+assert changed == 1, changed
+for path in root.rglob("target-snapshot.json"):
+    path.unlink()
+PYTHON
+(cd "$NATIVE" && "$VIX_BIN" run --diagnostics=off) >"$NATIVE/second.out" 2>"$NATIVE/second.err" || { cat "$NATIVE/second.err" >&2; fail "native companion artifact prevented execution"; }
+grep -Fq COMPANION_OK "$NATIVE/second.out" || fail "wrong companion artifact selected"
+
 echo "RunExecutionPathsContractTest passed"

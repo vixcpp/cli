@@ -1,6 +1,8 @@
 """Native/script observation contract. Windows CI runs this against the real CLI.
 No sanitizer equivalence is asserted: instrumentation is explicitly off here.
 """
+import contextlib
+import shutil
 import os
 import signal
 import pathlib
@@ -10,7 +12,31 @@ import tempfile
 import threading
 
 cli = pathlib.Path(sys.argv[1]).resolve()
-with tempfile.TemporaryDirectory(prefix="vix-runtime-observation-") as temporary:
+@contextlib.contextmanager
+def fixture_directory():
+    directory = pathlib.Path(tempfile.mkdtemp(prefix="vix-runtime-observation-"))
+    try:
+        yield str(directory)
+    except BaseException:
+        print("Failed fixture retained:", directory, file=sys.stderr)
+        remaining = 256 * 1024
+        for path in sorted(directory.rglob("*")):
+            if remaining <= 0:
+                break
+            if path.is_file() and (path.suffix == ".log" or path.name == "CMakeConfigureLog.yaml"):
+                with path.open("rb") as stream:
+                    stream.seek(0, 2)
+                    count = min(stream.tell(), 65536, remaining)
+                    stream.seek(-count, 2)
+                    data = stream.read(count)
+                remaining -= len(data)
+                print("---", path, "(tail) ---", file=sys.stderr)
+                print(data.decode("utf-8", errors="replace"), file=sys.stderr)
+        raise
+    else:
+        shutil.rmtree(directory)
+
+with fixture_directory() as temporary:
     root = pathlib.Path(temporary)
     env = os.environ.copy()
     for key, name in (("HOME", "home"), ("XDG_CACHE_HOME", "cache"),
@@ -95,7 +121,7 @@ target_include_directories(fixture_deps INTERFACE "${CMAKE_CURRENT_LIST_DIR}/dep
         if ready != [b"READY\n"]:
             child.kill()
             out, err = child.communicate()
-            raise AssertionError((label, ready, out, err))
+            raise AssertionError((label, child.returncode, ready, out, err))
         try:
             out, err = child.communicate(b"input value\n", timeout=30)
         except subprocess.TimeoutExpired:

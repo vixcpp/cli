@@ -1077,7 +1077,8 @@ namespace vix::commands::RunCommand
           handled = opt.diagnosticMode != vix::engine::SanitizerMode::None &&
               vix::cli::errors::RawLogDetectors::hasAuthoritativeRuntimeEvidence(runtimeLog, {}) &&
               vix::cli::errors::RawLogDetectors::handleRuntimeCrash(runtimeLog, {}, "native run", {});
-          if (!handled && result.code == vix::cli::project::native::NativeDevelopmentErrorCode::build_failure)
+          if (!handled && result.code == vix::cli::project::native::NativeDevelopmentErrorCode::build_failure &&
+              (!result.output.empty() || !result.stderrOutput.empty()))
             handled = vix::cli::ErrorHandler::printBuildErrors(
                 result.output + result.stderrOutput, {}, "Native run build failed");
           if (!handled)

@@ -14,11 +14,17 @@ namespace vix::cli::diagnostics
     finding.title = std::move(title);
     if (result.projectError)
       finding.notes.push_back("project issue: " + std::string(project::to_string(*result.projectError)));
-    // Build failure diagnostics contain raw backend logs, already forwarded
-    // separately; do not replay them as the title of another diagnostic.
-    if (result.code != project::native::NativeDevelopmentErrorCode::build_failure &&
-        !result.diagnostic.empty())
-      finding.notes.push_back(result.diagnostic);
+    const bool buildFailure = result.code == project::native::NativeDevelopmentErrorCode::build_failure;
+    if (buildFailure) finding.identity = "build.unrecognized";
+    // A configure/setup failure can have structured context without any child
+    // output. Preserve it; only avoid replay when separate backend evidence exists.
+    if (!result.diagnostic.empty() &&
+        (!buildFailure || (result.output.empty() && result.stderrOutput.empty())))
+    {
+      finding.notes.push_back(result.diagnostic.substr(0, 4096));
+      if (result.diagnostic.size() > 4096)
+        finding.notes.push_back("Native failure context exceeds the 4096-byte presentation limit");
+    }
     if (!result.captureComplete)
       finding.notes.push_back("Process evidence capture is incomplete");
     return finding;

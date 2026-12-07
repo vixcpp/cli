@@ -471,6 +471,7 @@ int main()
   nativeFailure.code = NativeDevelopmentErrorCode::build_failure;
   nativeFailure.projectError = vix::cli::project::ProjectError::configuration_required;
   nativeFailure.diagnostic = "raw backend evidence";
+  nativeFailure.output = nativeFailure.diagnostic;
   nativeFailure.captureComplete = false;
   const auto nativeDiagnostic = d::from_native_failure(nativeFailure, "Native build failed");
   CHECK(nativeDiagnostic.domainCode == "NativeDevelopmentErrorCode:" +
@@ -479,6 +480,15 @@ int main()
   CHECK(nativeDiagnostic.notes[0] == "project issue: configuration_required");
   CHECK(nativeDiagnostic.notes[1] == "Process evidence capture is incomplete");
   CHECK(nativeDiagnostic.title == "Native build failed");
+  nativeFailure.output.clear();
+  nativeFailure.diagnostic = "configure could not launch the selected compiler";
+  const auto setupDiagnostic = d::from_native_failure(nativeFailure, "Native build failed");
+  CHECK(setupDiagnostic.identity == "build.unrecognized");
+  CHECK(setupDiagnostic.notes[1] == nativeFailure.diagnostic);
+  nativeFailure.diagnostic.assign(5000, 'x');
+  const auto boundedContext = d::from_native_failure(nativeFailure, "Native build failed");
+  CHECK(boundedContext.notes[1].size() == 4096);
+  CHECK(boundedContext.notes[2].find("presentation limit") != std::string::npos);
   NativeDependencyMutationIssue mutationIssue{};
   mutationIssue.message = "mutation fixture";
   mutationIssue.subject = "fixture/package";

@@ -129,7 +129,12 @@ target_include_directories(fixture_deps INTERFACE "${CMAKE_CURRENT_LIST_DIR}/dep
         assert child.returncode == 0, (label, child.returncode, out, err)
         assert ("ARG=" + literal + "\n").encode() in out, (label, out)
         assert b"ENV=environment value\nINPUT=input value\n" in out, (label, out)
-        assert ("CWD=" + cwd.resolve().as_posix() + "\n").encode() in out, (label, out)
+        reported_cwd = [line[4:].decode() for line in out.splitlines() if line.startswith(b"CWD=")]
+        assert len(reported_cwd) == 1, (label, out)
+        # Windows may retain an 8.3 spelling inherited from TEMP. Require the
+        # same existing directory, not Python's expanded spelling of its name.
+        assert pathlib.Path(reported_cwd[0]).is_absolute(), (label, reported_cwd)
+        assert os.path.samefile(reported_cwd[0], cwd), (label, reported_cwd, str(cwd))
         assert err == b"STDERR\n", (label, err)
         bulk = subprocess.run([*command, "--", "bulk"], cwd=cwd, env=env,
                               capture_output=True, timeout=60)

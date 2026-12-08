@@ -136,6 +136,7 @@ namespace vix
         }
         SetEnvironmentVariableW(L"CMAKE_PREFIX_PATH", combined.c_str());
       }
+      SetEnvironmentVariableW(L"VIX_SELECTED_SDK_PREFIX", nativePrefix.c_str());
 #else
       const std::string nativePrefix = prefix.string();
       const char *oldValue = std::getenv("CMAKE_PREFIX_PATH");
@@ -150,6 +151,7 @@ namespace vix
             oldPrefixes.empty() ? nativePrefix : nativePrefix + ":" + oldPrefixes;
         setenv("CMAKE_PREFIX_PATH", combined.c_str(), 1);
       }
+      setenv("VIX_SELECTED_SDK_PREFIX", nativePrefix.c_str(), 1);
 #endif
     }
 

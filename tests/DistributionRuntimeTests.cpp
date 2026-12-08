@@ -928,8 +928,12 @@ int main()
   }
 #if !defined(_WIN32)
   {
-    const auto root = make_root("posix-activation");
-    fs::create_directories(root / "versions" / "2.4.0");
+    const auto root = fs::temp_directory_path() / "vix managed activation with spaces";
+    std::error_code ec;
+    fs::remove_all(root, ec);
+    fs::create_directories(root / "versions" / "2.3.0", ec);
+    fs::create_directories(root / "versions" / "2.4.0", ec);
+    assert(!ec);
     PosixInstallationActivator activator{root};
     assert(activator.activate("2.3.0").valid());
     assert(activator.activate("2.4.0").valid());

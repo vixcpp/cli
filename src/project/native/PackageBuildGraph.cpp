@@ -446,6 +446,22 @@ namespace vix::cli::project::native
 
     // Standard is supplied by an installed SDK, never downloaded or embedded in the project.
     // Plain C++ native projects remain usable when no SDK is installed.
+    out << "set(_vix_selected_sdk_prefix \"$ENV{VIX_SELECTED_SDK_PREFIX}\")\n"
+           "if(NOT _vix_selected_sdk_prefix STREQUAL \"\")\n"
+           "  get_filename_component(_vix_selected_vix_dir "
+           "\"${_vix_selected_sdk_prefix}/lib/cmake/Vix\" ABSOLUTE)\n"
+           "  if(NOT DEFINED Vix_DIR OR Vix_DIR STREQUAL \"\" OR Vix_DIR MATCHES \"-NOTFOUND$\" "
+           "OR\n"
+           "     (DEFINED VIX_SELECTED_SDK_PREFIX AND\n"
+           "      Vix_DIR STREQUAL \"${VIX_SELECTED_SDK_PREFIX}/lib/cmake/Vix\"))\n"
+           "    set(Vix_DIR \"${_vix_selected_vix_dir}\" CACHE PATH "
+           "\"Vix SDK selected by the running installation\" FORCE)\n"
+           "    set(VIX_SELECTED_SDK_PREFIX \"${_vix_selected_sdk_prefix}\" CACHE PATH "
+           "\"Vix SDK prefix selected by Vix\" FORCE)\n"
+           "  else()\n"
+           "    message(STATUS \"Preserving explicitly configured Vix_DIR: ${Vix_DIR}\")\n"
+           "  endif()\n"
+           "endif()\n";
     out << "find_package(Vix CONFIG QUIET COMPONENTS Standard)\n";
     for (const auto &[id, package] : info)
       if (package.project)

@@ -757,7 +757,10 @@ namespace vix::cli::project::native
         return std::nullopt;
       }
       const auto generatedCMake = prepared.sourceRoot / "CMakeLists.txt";
-      const std::string generatedDigest = sha256_hex(*graph.cmakeLists);
+      const char *selectedSdkPrefix = vix::env::legacy::getenv("VIX_SELECTED_SDK_PREFIX");
+      const std::string generatedDigest =
+          sha256_hex(*graph.cmakeLists +
+                     "\nVIX_SELECTED_SDK_PREFIX=" + (selectedSdkPrefix ? selectedSdkPrefix : ""));
       bool generatedInputChanged = false;
       if (!write_text_if_changed(generatedCMake, *graph.cmakeLists, generatedInputChanged))
       {

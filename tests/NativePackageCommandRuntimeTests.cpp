@@ -141,6 +141,10 @@ namespace
 
   void command_parser_tests()
   {
+    CHECK(valid_git_repository_identity("ssh://git@example.invalid/repo.git"));
+    CHECK(!valid_git_repository_identity("--upload-pack=bad@host:repo"));
+    CHECK(parse_native_add_arguments({"ssh://git@example.invalid/repo.git", "--branch", "main"})
+              .valid());
     auto parsed = parse_native_add_arguments({"fmt/fmt", "--version", "compatible=10.2.0"});
     CHECK(parsed.valid());
     CHECK(parsed.value->requirement);

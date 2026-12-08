@@ -588,7 +588,9 @@ namespace
       (void)projectRoot; (void)buildRoot; (void)projectValue; (void)lockValue; (void)packages; (void)preset;
       const auto generated = read(sourceRoot / "CMakeLists.txt");
       CHECK(generated.find("set(CMAKE_EXPORT_COMPILE_COMMANDS ON)") != std::string::npos);
-      CHECK(generated.find("target_link_libraries(app PRIVATE lib_core)") != std::string::npos);
+      CHECK(generated.find("target_link_libraries(app PRIVATE vix_pkg_" +
+                           sha256_hex("VIX-PACKAGE-TARGET-v1\n" + node.id + "\nlib_core") + ")") !=
+            std::string::npos);
       CHECK(diagnosticMode == vix::engine::SanitizerMode::None);
       NativeDevelopmentCallbackResult configured;
       configured.success = true;

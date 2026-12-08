@@ -126,8 +126,9 @@ namespace vix::cli::project::native
       auto type = run(runner_, {"git", "--git-dir", gitDir, "cat-file", "-t", fullCommit});
       if (!type.started || type.exitCode != 0)
       {
-        fetched = runner_.run({{"git", "--git-dir", gitDir, "fetch", "--no-tags", "--depth=1", "--",
-          identity.normalizedRepository, "+refs/*:refs/vix-metadata/all/*"}, {}});
+        fetched = runner_.run({{"git", "--git-dir", gitDir, "fetch", "--no-tags", "--",
+                                identity.normalizedRepository, "+refs/*:refs/vix-metadata/all/*"},
+                               {}});
         if (!fetched.started || fetched.exitCode != 0)
           return missing("the requested full Git commit is unavailable from the configured repository");
         type = run(runner_, {"git", "--git-dir", gitDir, "cat-file", "-t", fullCommit});
@@ -186,8 +187,8 @@ namespace vix::cli::project::native
         identity.normalizedRepository.find('\0') != std::string::npos)
       return {std::nullopt, "Git default-branch request has an invalid repository identity"};
 
-    const auto result = run(runner_, {"git", "ls-remote", "--symref",
-      identity.normalizedRepository, "HEAD"});
+    const auto result =
+        run(runner_, {"git", "ls-remote", "--symref", "--", identity.normalizedRepository, "HEAD"});
     if (!result.started || result.exitCode != 0)
       return {std::nullopt, "could not discover the Git repository default branch"};
 

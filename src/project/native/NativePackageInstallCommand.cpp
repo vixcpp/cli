@@ -150,9 +150,12 @@ namespace vix::cli::project::native
     }
 
     RegistryDirectoryBuildResult registryBuild;
-    if (parsedArguments.offline)
+    const bool needsRegistry =
+        std::any_of(lock->nodes.begin(), lock->nodes.end(), [](const auto &node)
+                    { return std::holds_alternative<RegistryLockNode>(node); });
+    if (parsedArguments.offline || !needsRegistry)
     {
-      // Offline installation does not load registry routing or metadata state.
+      // Offline and Git-only installation does not load registry routing or metadata state.
       registryBuild = build_registry_directory({});
     }
     else

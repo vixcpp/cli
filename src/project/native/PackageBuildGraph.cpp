@@ -13,6 +13,7 @@
 #include <variant>
 
 #include <vix/cli/project/native/Lockfile.hpp>
+#include <vix/cli/project/native/CanonicalHash.hpp>
 #include <vix/cli/project/native/ProjectLockState.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/project/native/Validation.hpp>
@@ -79,6 +80,11 @@ namespace vix::cli::project::native
 
     std::string standard_name(CxxStandard standard)
     { return standard == CxxStandard::cxx20 ? "20" : "23"; }
+
+    std::string scoped_target(const std::string &node, const std::string &local)
+    {
+      return "vix_pkg_" + sha256_hex("VIX-PACKAGE-TARGET-v1\n" + node + "\n" + local);
+    }
 
     struct PackageInfo
     {
@@ -348,7 +354,8 @@ namespace vix::cli::project::native
         package.project = *parsedProject.value;
         for (const auto &target : package.project->targets)
         {
-          if (!safe_target_name(target.name) || !generatedTargets.insert(target.name).second)
+          if (!safe_target_name(target.name) ||
+              !generatedTargets.insert(scoped_target(id, target.name)).second)
             issue(result, PackageBuildGraphIssueCode::target_collision, target.name,
               "package target name collides with another target in the locked build graph");
         }
@@ -357,7 +364,8 @@ namespace vix::cli::project::native
           const auto *mapping = std::get_if<NativeExportMapping>(&exported.mapping);
           if (!mapping) { issue(result, PackageBuildGraphIssueCode::invalid_package_contract, id,
               "native-vix export has a non-native mapping"); continue; }
-          if (!package.exports.emplace(exported.name, mapping->projectTarget).second)
+          if (!package.exports.emplace(exported.name, scoped_target(id, mapping->projectTarget))
+                   .second)
             issue(result, PackageBuildGraphIssueCode::invalid_package_contract, exported.name, "duplicate export name");
         }
       }
@@ -416,7 +424,11 @@ namespace vix::cli::project::native
       if (const auto *integration = std::get_if<CMakeConfigIntegration>(&package.contract.integration))
         configs.insert(integration->configName);
     }
-    for (const auto &config : configs) out << "find_package(" << config << " CONFIG REQUIRED)\n";
+    for (const auto &config : configs)
+      out << "unset(" << config << "_DIR CACHE)\nunset(" << config << "_DIR)\n"
+          << "find_package(" << config << " CONFIG REQUIRED PATHS "
+          << bracket(info.at(cmakeConfigOwners.at(config)).root.generic_string())
+          << " NO_DEFAULT_PATH)\n";
     for (const auto &[id, package] : info)
     {
       if (const auto *integration = std::get_if<CMakeConfigIntegration>(&package.contract.integration))
@@ -438,7 +450,8 @@ namespace vix::cli::project::native
     for (const auto &[id, package] : info)
       if (package.project)
         for (const auto &target : package.project->targets)
-          append_target(out, target, package.root, target.name, package.project->cxxStandard, result, diagnosticMode);
+          append_target(out, target, package.root, scoped_target(id, target.name),
+                        package.project->cxxStandard, result, diagnosticMode);
     for (const auto &target : project.targets) append_target(out, target, root, target.name, project.cxxStandard, result, diagnosticMode);
     if (!result.issues.empty()) return result;
     for (const auto &target : project.targets)
@@ -467,10 +480,10 @@ namespace vix::cli::project::native
       (void)packageRoot;
       for (const auto &target : nativeProject.targets)
       {
-        const auto from = target.name;
+        const auto from = rootProject ? target.name : scoped_target(nodeId, target.name);
         for (const auto &use : target.uses)
         {
-          const auto to = use.target;
+          const auto to = rootProject ? use.target : scoped_target(nodeId, use.target);
           out << "target_link_libraries(" << from << " " << visibility_name(use.visibility) << " " << to << ")\n";
         }
         for (const auto &use : target.packageUses)

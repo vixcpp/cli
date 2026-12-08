@@ -378,7 +378,8 @@ namespace vix::cli::project::native
 
   bool valid_git_repository_identity(std::string_view repository) noexcept
   {
-    if (repository.empty() || repository.find_first_of(" \t\r\n\f\v?#") != repository.npos ||
+    if (repository.empty() || repository.front() == '-' ||
+        repository.find_first_of(" \t\r\n\f\v?#") != repository.npos ||
         repository.find('\0') != repository.npos)
       return false;
     const auto separator = repository.find("://");
@@ -396,7 +397,13 @@ namespace vix::cli::project::native
     if (authority.empty())
       return repository.substr(0, separator) == "file" && end == start &&
              repository.size() > start + 1 && repository[start + 1] != '/';
-    return authority.find('@') == authority.npos;
+    const auto at = authority.find('@');
+    if (at == authority.npos)
+      return true;
+    // SSH usernames identify an account, unlike HTTP userinfo tokens/passwords.
+    return repository.substr(0, separator) == "ssh" && at != 0 && at + 1 < authority.size() &&
+           authority.substr(0, at).find(':') == authority.npos &&
+           authority.find('@', at + 1) == authority.npos;
   }
 
   ValidationResult validate_native_project(const NativeProject &project)

@@ -194,6 +194,14 @@ requirement = { compatible = "1.0.0" }
     runner.missingCommit = true;
     const auto missingCommit = source.resolve_git(identity, CommitRevision{commitOid});
     assert(missingCommit.status == GitQueryStatus::not_found && !missingCommit.resolution);
+    bool sawFullFallback = false;
+    for (const auto &command : runner.commands)
+      if (has_argument(command, "+refs/*:refs/vix-metadata/all/*"))
+      {
+        sawFullFallback = true;
+        assert(!has_argument(command, "--depth=1"));
+      }
+    assert(sawFullFallback);
     runner.missingCommit = false;
     runner.includeContract = false;
     const auto missingContract = source.resolve_git(identity, CommitRevision{commitOid});
@@ -242,6 +250,7 @@ requirement = { compatible = "1.0.0" }
     assert(has_argument(runner.commands.front(), "ls-remote"));
     assert(has_argument(runner.commands.front(), identity.normalizedRepository));
     assert(has_argument(runner.commands.front(), "HEAD"));
+    assert(has_argument(runner.commands.front(), "--"));
 
     runner.commands.clear();
     runner.symbolicHead = "ref: refs/heads/trunk\tHEAD\n";

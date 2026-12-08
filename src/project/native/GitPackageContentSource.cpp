@@ -367,6 +367,19 @@ namespace vix::cli::project::native
     if (!parse_batch(blobs.standardOutput, leaves, tree, error))
       return {GitObjectTreeReadStatus::invalid_object_data, std::nullopt,
         "invalid Git cat-file batch protocol: " + error};
+    for (const auto &entry : tree.entries)
+    {
+      if (entry.kind != CanonicalPackageEntryKind::file)
+        continue;
+      constexpr std::string_view lfs = "version https://git-lfs.github.com/spec/v1\n";
+      if (entry.content.size() >= lfs.size() &&
+          std::equal(lfs.begin(), lfs.end(), entry.content.begin(),
+                     [](char a, std::byte b) {
+                       return static_cast<unsigned char>(a) == std::to_integer<unsigned char>(b);
+                     }))
+        return {GitObjectTreeReadStatus::invalid_object_data, std::nullopt,
+                "Git LFS pointer content is unsupported; no LFS downloads were performed"};
+    }
     return {GitObjectTreeReadStatus::available, std::move(tree), {}};
   }
 
@@ -383,10 +396,23 @@ namespace vix::cli::project::native
     fs::create_directories(workRoot_, ec);
     if (ec) return failed("cannot create injected Git acquisition work root: " + ec.message());
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    fs::path workspace = workRoot_ / ("vix-git-content-" + std::to_string(stamp));
-    for (unsigned attempt = 0; attempt < 32 && !fs::create_directory(workspace, ec); ++attempt)
-    { ec.clear(); workspace = workRoot_ / ("vix-git-content-" + std::to_string(stamp) + "-" + std::to_string(attempt + 1)); }
-    if (ec || !fs::is_directory(workspace, ec)) return failed("cannot create isolated Git acquisition workspace");
+    fs::path workspace;
+    bool created = false;
+    for (unsigned attempt = 0; attempt < 32; ++attempt)
+    {
+      workspace =
+          workRoot_ / ("vix-git-content-" + std::to_string(stamp) + "-" + std::to_string(attempt));
+      ec.clear();
+      if (fs::create_directory(workspace, ec))
+      {
+        created = true;
+        break;
+      }
+      if (ec && ec != std::errc::file_exists)
+        break;
+    }
+    if (!created)
+      return failed("cannot create isolated Git acquisition workspace");
     struct Cleanup { fs::path path; ~Cleanup() { std::error_code ignored; fs::remove_all(path, ignored); } } cleanup{workspace};
     const auto gitDir = (workspace / "objects.git").string();
     auto run = [&](std::vector<std::string> args, std::string input = {})
@@ -413,6 +439,7 @@ namespace vix::cli::project::native
       return failed(std::move(objectTree.diagnostic));
     if (objectTree.status != GitObjectTreeReadStatus::available || !objectTree.tree)
       return invalid(std::move(objectTree.diagnostic));
+
     return {PackageContentSourceStatus::available,
       std::make_shared<CanonicalPackageContentCandidate>(std::move(*objectTree.tree)), {}};
   }

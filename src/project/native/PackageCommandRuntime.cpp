@@ -208,17 +208,38 @@ namespace vix::cli::project::native
       }
     }
 
-    bool requirement_registries_configured(const NativeProject &project,
-      const OnlinePackageMetadataRuntime &runtime, std::string &missing)
+    // Registry configuration is consulted only when the graph actually requests it.
+    class DeferredMetadata final : public PackageMetadataSource, public GitDefaultBranchSource
     {
-      for (const auto &requirement : project.packages)
+      NativeGitCommandRunner runner_;
+      GitPackageMetadataSource git_{fs::temp_directory_path() / "vix-git-metadata", runner_};
+      std::unique_ptr<OnlinePackageMetadataRuntime> registry_;
+
+    public:
+      RegistryQueryResult registry_releases(const RegistryPackageIdentity &identity) override
       {
-        if (const auto *registry = std::get_if<RegistryRequirement>(&requirement.source))
-          if (!runtime.has_registry(registry->identity.registry))
-          { missing = registry->identity.registry; return false; }
+        if (!registry_)
+        {
+          const auto config = load_default_registry_config();
+          if (!config.valid())
+            return {false, {}, "invalid Registry runtime configuration: " + config.diagnostic};
+          std::string error;
+          registry_ = make_runtime(*config.configuration, error);
+          if (!registry_)
+            return {false, {}, "cannot initialize Registry metadata: " + error};
+        }
+        return registry_->source().registry_releases(identity);
       }
-      return true;
-    }
+      GitQueryResult resolve_git(const GitPackageIdentity &identity,
+                                 const GitRevisionRequirement &revision) override
+      {
+        return git_.resolve_git(identity, revision);
+      }
+      GitDefaultBranchResult discover_default_branch(const GitPackageIdentity &identity) override
+      {
+        return git_.discover_default_branch(identity);
+      }
+    };
 
     bool requirement_matches_identity(const PackageRequirement &requirement, const PackageIdentity &identity)
     {
@@ -670,20 +691,8 @@ namespace vix::cli::project::native
     const auto project = parse_native_manifest_file(manifest);
     if (!project.valid())
     { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }
-    const auto config = load_default_registry_config();
-    if (!config.valid()) { style::error("invalid Registry runtime configuration: " + config.diagnostic, diagnostics::Category::registry); return 1; }
-    std::string diagnostic;
-    auto runtime = make_runtime(*config.configuration, diagnostic);
-    if (!runtime) { style::error("cannot initialize online metadata runtime: " + diagnostic, diagnostics::Category::package); return 1; }
-    const RegistryPackageIdentity *registryIdentity = parsed.value->implicitStableRegistry ?
-      &*parsed.value->implicitStableRegistry : nullptr;
-    if (parsed.value->requirement)
-      if (const auto *registry = std::get_if<RegistryRequirement>(&parsed.value->requirement->source))
-        registryIdentity = &registry->identity;
-    if (registryIdentity)
-      if (!runtime->has_registry(registryIdentity->registry))
-      { style::error("registry_not_configured: " + registryIdentity->registry, diagnostics::Category::registry); return 1; }
-    return run_native_add_command_with_source(arguments, workingDirectory, runtime->source(), runtime.get());
+    DeferredMetadata runtime;
+    return run_native_add_command_with_source(arguments, workingDirectory, runtime, &runtime);
   }
 
   int run_native_remove_command(const std::vector<std::string> &arguments, const fs::path &workingDirectory)
@@ -722,19 +731,8 @@ namespace vix::cli::project::native
       NativeDependencyMutationService service{workingDirectory, noMetadata};
       return report_mutation_result(service.remove_identity(parsed.value->identity));
     }
-    const auto config = load_default_registry_config();
-    if (!config.valid()) { style::error("invalid Registry runtime configuration: " + config.diagnostic, diagnostics::Category::registry); return 1; }
-    std::string diagnostic;
-    auto runtime = make_runtime(*config.configuration, diagnostic);
-    if (!runtime) { style::error("cannot initialize online metadata runtime: " + diagnostic, diagnostics::Category::package); return 1; }
-    for (auto it = currentProject.value->packages.begin(); it != currentProject.value->packages.end(); ++it)
-    {
-      if (it == target) continue;
-      if (const auto *registry = std::get_if<RegistryRequirement>(&it->source))
-        if (!runtime->has_registry(registry->identity.registry))
-        { style::error("registry_not_configured: " + registry->identity.registry, diagnostics::Category::registry); return 1; }
-    }
-    return run_native_remove_command_with_source(arguments, workingDirectory, runtime->source());
+    DeferredMetadata runtime;
+    return run_native_remove_command_with_source(arguments, workingDirectory, runtime);
   }
 
   int run_native_update_command(const std::vector<std::string> &arguments, const fs::path &workingDirectory)
@@ -761,14 +759,7 @@ namespace vix::cli::project::native
       NativeDependencyMutationService service{workingDirectory, noMetadata};
       return report_mutation_result(service.update());
     }
-    const auto config = load_default_registry_config();
-    if (!config.valid()) { style::error("invalid Registry runtime configuration: " + config.diagnostic, diagnostics::Category::registry); return 1; }
-    std::string diagnostic;
-    auto runtime = make_runtime(*config.configuration, diagnostic);
-    if (!runtime) { style::error("cannot initialize online metadata runtime: " + diagnostic, diagnostics::Category::package); return 1; }
-    std::string missing;
-    if (!requirement_registries_configured(*project.value, *runtime, missing))
-    { style::error("registry_not_configured: " + missing, diagnostics::Category::registry); return 1; }
-    return run_native_update_command_with_source(arguments, workingDirectory, runtime->source());
+    DeferredMetadata runtime;
+    return run_native_update_command_with_source(arguments, workingDirectory, runtime);
   }
 }

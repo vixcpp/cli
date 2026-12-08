@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""Controlled Git-only ecosystem; no Registry, no third-party source execution."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+import tomllib
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--artifacts", type=Path)
+    parser.add_argument("--trace", action="store_true")
+    args = parser.parse_args()
+    cli = args.cli.resolve()
+    temporary = None
+    if args.artifacts:
+        root = args.artifacts.resolve()
+        root.mkdir(parents=True, exist_ok=False)
+    else:
+        temporary = tempfile.TemporaryDirectory(prefix="vix-git-first-")
+        root = Path(temporary.name)
+    env = dict(
+        os.environ,
+        HOME=str(root / "home"),
+        XDG_CONFIG_HOME=str(root / "config"),
+        XDG_CACHE_HOME=str(root / "cache"),
+        XDG_STATE_HOME=str(root / "state"),
+        VIX_REGISTRY_CONFIG=str(root / "broken-registry.toml"),
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_AUTHOR_NAME="Fixture",
+        GIT_AUTHOR_EMAIL="fixture@example.invalid",
+        GIT_COMMITTER_NAME="Fixture",
+        GIT_COMMITTER_EMAIL="fixture@example.invalid",
+        NO_COLOR="1",
+    )
+    Path(env["HOME"]).mkdir()
+    (root / "broken-registry.toml").write_text(
+        "deliberately invalid Registry configuration ["
+    )
+    if os.environ.get("VIX_TEST_SDK_PREFIX"):
+        env["CMAKE_PREFIX_PATH"] = os.environ["VIX_TEST_SDK_PREFIX"]
+    samples = []
+
+    def git(repo, *command):
+        return (
+            subprocess.check_output(
+                ["git", "-C", str(repo), *command], env=env, stderr=subprocess.PIPE
+            )
+            .decode()
+            .strip()
+        )
+
+    def commit(repo):
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "fixture revision")
+        return git(repo, "rev-parse", "HEAD")
+
+    def requirement(alias, repo, kind="branch", revision="trunk"):
+        return f'\n[[packages]]\nalias="{alias}"\nsource="git"\nrepository="{repo.as_uri()}"\nrevision={{{kind}="{revision}"}}\n'
+
+    def create(repo, symbol, value=1, deps=(), shared=False):
+        (repo / "include").mkdir(parents=True)
+        (repo / "src").mkdir()
+        git(repo, "init", "-qb", "trunk")
+        contract = (
+            'format=1\n[package]\nsource="git"\n[integration]\ntype="native-vix"\n'
+            'include-roots=["include"]\n[[exports]]\nname="api"\nproject-target="core"\n'
+        )
+        project = (
+            f'format=1\n[project]\nname="{symbol}"\n[[targets]]\nname="helper"\nkind="static"\n'
+            'sources=["src/helper.cpp"]\n[[targets]]\nname="core"\n'
+            f'kind="{"shared" if shared else "static"}"\nsources=["src/core.cpp"]\n'
+            '[targets.includes]\npublic=["include"]\n[targets.uses]\nprivate=["helper"]\n'
+        )
+        headers = f"#include <{symbol}.hpp>\n"
+        expression = f"{symbol}_helper()"
+        for alias, dep, kind, rev in deps:
+            contract += requirement(alias, dep, kind, rev)
+            project += f'[[targets.package-uses]]\npackage="{alias}"\ntarget="api"\nvisibility="public"\n'
+            headers += f"#include <{alias}.hpp>\n"
+            expression += f"+{alias}()"
+        for alias, dep, kind, rev in deps:
+            project += requirement(alias, dep, kind, rev)
+        (repo / "vix.package.toml").write_text(contract)
+        (repo / "vix.toml").write_text(project)
+        (repo / f"include/{symbol}.hpp").write_text(f"#pragma once\nint {symbol}();\n")
+        (repo / "src/helper.cpp").write_text(
+            f"int {symbol}_helper() {{ return {value}; }}\n"
+        )
+        (repo / "src/core.cpp").write_text(
+            headers
+            + f"int {symbol}_helper();\nint {symbol}() {{return {expression};}}\n"
+        )
+        return commit(repo)
+
+    project = root / "consumer"
+
+    def run(label, *command, ok=True, cwd=None, environment=None):
+        start = time.perf_counter()
+        result = subprocess.run(
+            [str(cli), *command],
+            cwd=cwd or project,
+            env=environment or env,
+            capture_output=True,
+            timeout=90,
+        )
+        samples.append(
+            dict(
+                case=label,
+                seconds=time.perf_counter() - start,
+                status=result.returncode,
+            )
+        )
+        (root / f"{len(samples):02d}-{label}.stdout").write_bytes(result.stdout)
+        (root / f"{len(samples):02d}-{label}.stderr").write_bytes(result.stderr)
+        assert (result.returncode == 0) == ok, (
+            label,
+            result.returncode,
+            result.stdout,
+            result.stderr,
+        )
+        return result
+
+    try:
+        leaf = root / "repos/leaf"
+        a = root / "repos/a"
+        b = root / "repos/b"
+        c = root / "repos/c"
+        initial = create(leaf, "leaf")
+        git(leaf, "tag", "not-a-semver")
+        create(a, "a", 10, [("leaf", leaf, "branch", "trunk")])
+        bcommit = create(b, "b", 20, [("leaf", leaf, "branch", "trunk")], True)
+        git(b, "tag", "-a", "release-name", "-m", "annotated")
+        create(c, "c", 30, [("leaf", leaf, "tag", "not-a-semver")])
+        run("new", "new", str(project), cwd=root)
+        # Generated target name is consumer; use a plain C++ consumer for package behavior.
+        (project / "src/main.cpp").write_text(
+            '#include <a.hpp>\n#include <b.hpp>\n#include <cstdio>\nint main(){std::printf("%d\\n",a()+b());}\n'
+        )
+        run("default-add", "add", a.as_uri())
+        run("annotated-tag-add", "add", b.as_uri(), "--tag", "release-name")
+        run("same-commit-ref", "add", c.as_uri(), "--branch", "trunk")
+        lock = project / "vix.lock"
+        assert len(tomllib.loads(lock.read_text())["nodes"]) == 4
+        run("same-ref-remove", "remove", c.as_uri())
+        before = lock.read_bytes()
+        run("deterministic-update", "update")
+        assert lock.read_bytes() == before
+        manifest = project / "vix.toml"
+        manifest.write_text(
+            manifest.read_text()
+            + '\n[[targets.package-uses]]\npackage="git-a"\ntarget="api"\nvisibility="private"\n[[targets.package-uses]]\npackage="git-b"\ntarget="api"\nvisibility="private"\n'
+        )
+        run("install-cold", "install")
+        run("build-diamond", "build")
+        assert (
+            b"32" in run("run-diamond", "run", "--diagnostics=off").stdout.splitlines()
+        )
+        for i in range(3):
+            run(f"warm-{i}", "install")
+        # Prove reproduction from manifest/lock in a separate consumer, not a Vix checkout.
+        replica = root / "reproduced"
+        replica.mkdir()
+        (replica / "src").mkdir()
+        for name in ("vix.toml", "vix.lock", "src/main.cpp"):
+            shutil.copy2(project / name, replica / name)
+        run("replica-install", "install", cwd=replica)
+        run("replica-build", "build", cwd=replica)
+        assert (
+            b"32"
+            in run(
+                "replica-run", "run", "--diagnostics=off", cwd=replica
+            ).stdout.splitlines()
+        )
+        # Remote unavailable; exact installation still uses verified objects.
+        repos = root / "repos"
+        repos.rename(root / "offline-repos")
+        sentinel = root / "blocked"
+        sentinel.mkdir()
+        (sentinel / "git").write_text("#!/bin/sh\necho UNEXPECTED_GIT >&2\nexit 99\n")
+        (sentinel / "git").chmod(0o755)
+        offline = dict(env, PATH=str(sentinel) + os.pathsep + env["PATH"])
+        for i in range(3):
+            run(f"offline-{i}", "install", "--offline", environment=offline)
+        if args.trace:
+            trace = root / "offline.strace"
+            result = subprocess.run(
+                [
+                    "strace",
+                    "-f",
+                    "-e",
+                    "trace=network,process,openat",
+                    "-o",
+                    str(trace),
+                    str(cli),
+                    "install",
+                    "--offline",
+                ],
+                cwd=project,
+                env=offline,
+                capture_output=True,
+                timeout=30,
+            )
+            assert result.returncode == 0, result.stderr
+            text = trace.read_text()
+            assert (
+                text.count("execve(") == 1
+                and "connect(" not in text
+                and "AF_INET" not in text
+            )
+            assert env["VIX_REGISTRY_CONFIG"] not in text
+        missing = dict(offline, XDG_CACHE_HOME=str(root / "missing-cache"))
+        run("missing-offline", "install", "--offline", ok=False, environment=missing)
+        (root / "offline-repos").rename(repos)
+        # Updating follows branch intent, while install never substitutes commits.
+        (leaf / "src/helper.cpp").write_text("int leaf_helper() { return 3; }\n")
+        advanced = commit(leaf)
+        run("locked-after-advance", "install")
+        assert lock.read_bytes() == before
+        run("update-branch", "update")
+        assert advanced in lock.read_text() and initial not in lock.read_text()
+        run("install-advanced", "install")
+        run("build-advanced", "build")
+        assert (
+            b"36" in run("run-advanced", "run", "--diagnostics=off").stdout.splitlines()
+        )
+        stable = lock.read_bytes()
+        stable_manifest = manifest.read_bytes()
+        run("incompatible-ref", "add", c.as_uri(), "--branch", "trunk", ok=False)
+        assert lock.read_bytes() == stable and manifest.read_bytes() == stable_manifest
+        # Force moving a branch is explicit Update intent, including a backwards move.
+        git(leaf, "update-ref", "refs/heads/trunk", initial)
+        run("update-force-move", "update")
+        assert initial in lock.read_text()
+        git(leaf, "update-ref", "refs/heads/trunk", advanced)
+        # Moving/deleting the selected annotated tag changes Update, never Install.
+        (b / "src/helper.cpp").write_text("int b_helper() { return 21; }\n")
+        newer = commit(b)
+        git(b, "tag", "-f", "release-name", newer)
+        locked_before = lock.read_bytes()
+        run("install-moved-tag", "install")
+        assert lock.read_bytes() == locked_before
+        run("update-moved-tag", "update")
+        assert newer in lock.read_text()
+        git(b, "tag", "-d", "release-name")
+        locked_before = lock.read_bytes()
+        run("update-deleted-tag", "update", ok=False)
+        assert lock.read_bytes() == locked_before
+        run("install-deleted-tag", "install")
+        assert lock.read_bytes() == locked_before
+        git(b, "tag", "release-name", newer)
+        # Retain b; remove only a's target use and root requirement.
+        text = manifest.read_text()
+        start = (
+            text.index("    [[targets.package-uses]]")
+            if "    [[targets.package-uses]]" in text
+            else text.index("[[targets.package-uses]]")
+        )
+        manifest.write_text(
+            text[:start]
+            + '\n[[targets.package-uses]]\npackage="git-b"\ntarget="api"\nvisibility="private"\n'
+        )
+        (project / "src/main.cpp").write_text(
+            '#include <b.hpp>\n#include <cstdio>\nint main(){std::printf("%d\\n",b());}\n'
+        )
+        run("remove-a", "remove", a.as_uri())
+        run("install-remaining", "install")
+        run("build-remaining", "build")
+        assert (
+            b"24"
+            in run("run-remaining", "run", "--diagnostics=off").stdout.splitlines()
+        )
+        # A chain and cycle exercise the same graph resolver, not a second package system.
+        previous = leaf
+        symbol = "leaf"
+        for i in range(6):
+            repo = root / f"repos/chain{i}"
+            name = f"chain{i}"
+            create(repo, name, i, [(symbol, previous, "branch", "trunk")])
+            previous, symbol = repo, name
+        run("deep-chain", "add", previous.as_uri(), "--branch", "trunk")
+        assert len(tomllib.loads(lock.read_text())["nodes"]) == 8
+        x = root / "repos/x"
+        y = root / "repos/y"
+        create(x, "x", 1, [("y", y, "branch", "trunk")])
+        create(y, "y", 1, [("x", x, "branch", "trunk")])
+        unchanged = lock.read_bytes()
+        run("cycle", "add", x.as_uri(), "--branch", "trunk", ok=False)
+        assert lock.read_bytes() == unchanged
+        # Same basenames remain distinct repository identities through package-local aliases.
+        left = root / "repos/left/shared"
+        right = root / "repos/right/shared"
+        create(left, "left")
+        create(right, "right")
+        pair = root / "repos/pair"
+        create(
+            pair,
+            "pair",
+            0,
+            [("left", left, "branch", "trunk"), ("right", right, "branch", "trunk")],
+        )
+        run("similar-repository-names", "add", pair.as_uri())
+        identities = [
+            n.get("repository") for n in tomllib.loads(lock.read_text())["nodes"]
+        ]
+        assert left.as_uri() in identities and right.as_uri() in identities
+        run("build-similar-names", "build")
+        run("remove-pair", "remove", pair.as_uri())
+        # Changing the remote repository cannot substitute a new commit for the lock.
+        lost = root / "repos/lost"
+        lost_commit = create(lost, "lost")
+        run("immutable-add", "add", lost.as_uri(), "--commit", lost_commit)
+        run("immutable-install", "install")
+        locked = lock.read_bytes()
+        lost.rename(root / "old-lost")
+        create(lost, "replacement", 99)
+        fresh = dict(env, XDG_CACHE_HOME=str(root / "fresh-missing-commit"))
+        run("missing-locked-commit", "install", environment=fresh, ok=False)
+        assert lock.read_bytes() == locked
+        run("cached-locked-commit", "install")
+        run("remove-missing-commit-root", "remove", lost.as_uri())
+        # Interrupt before publication: a marker establishes that fetch was entered.
+        blocker = root / "blocking-bin"
+        blocker.mkdir()
+        marker = root / "fetch-entered"
+        real_git = shutil.which("git")
+        (blocker / "git").write_text(
+            "#!/usr/bin/python3\nimport os,sys,time\nfrom pathlib import Path\n"
+            + "if 'fetch' in sys.argv:\n Path("
+            + repr(str(marker))
+            + ").write_text('entered')\n while True: time.sleep(1)\n"
+            + "os.execv("
+            + repr(real_git)
+            + ", ["
+            + repr(real_git)
+            + "]+sys.argv[1:])\n"
+        )
+        (blocker / "git").chmod(0o755)
+        before_manifest, before_lock = manifest.read_bytes(), lock.read_bytes()
+        interrupted_env = dict(env, PATH=str(blocker) + os.pathsep + env["PATH"])
+        child = subprocess.Popen(
+            [str(cli), "add", left.as_uri()],
+            cwd=project,
+            env=interrupted_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        try:
+            until = time.monotonic() + 10
+            while (
+                not marker.exists()
+                and child.poll() is None
+                and time.monotonic() < until
+            ):
+                time.sleep(0.01)
+            assert marker.exists(), "fetch was not reached"
+            os.killpg(child.pid, signal.SIGINT)
+            output, error = child.communicate(timeout=10)
+            assert child.returncode != 0
+            (root / "interrupted.stdout").write_bytes(output)
+            (root / "interrupted.stderr").write_bytes(error)
+        finally:
+            if child.poll() is None:
+                os.killpg(child.pid, signal.SIGKILL)
+                child.wait()
+        assert (
+            manifest.read_bytes() == before_manifest
+            and lock.read_bytes() == before_lock
+        )
+        run("after-interruption", "update")
+        # Existing explicit CMake-config contract: metadata never executes its script.
+        configured = root / "repos/configured"
+        (configured / "include").mkdir(parents=True)
+        git(configured, "init", "-qb", "trunk")
+        (configured / "include/configured.hpp").write_text(
+            "#pragma once\ninline int configured() { return 11; }\n"
+        )
+        (configured / "vix.package.toml").write_text(
+            'format=1\n[package]\nsource="git"\n[integration]\ntype="cmake-config"\nconfig-name="Fixture"\n[[exports]]\nname="api"\ncmake-target="Fixture::core"\n'
+        )
+        marker_config = root / "config-executed"
+        (configured / "FixtureConfig.cmake").write_text(
+            'file(WRITE "'
+            + str(marker_config)
+            + '" "executed")\nadd_library(Fixture::core INTERFACE IMPORTED)\nset_target_properties(Fixture::core PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_LIST_DIR}/include")\n'
+        )
+        commit(configured)
+        configured_consumer = root / "configured-consumer"
+        run("config-new", "new", str(configured_consumer), cwd=root)
+        run("config-add", "add", configured.as_uri(), cwd=configured_consumer)
+        assert not marker_config.exists()
+        run("config-install", "install", cwd=configured_consumer)
+        assert not marker_config.exists()
+        cfg_manifest = configured_consumer / "vix.toml"
+        cfg_manifest.write_text(
+            cfg_manifest.read_text()
+            + '\n[[targets.package-uses]]\npackage="git-configured"\ntarget="api"\nvisibility="private"\n'
+        )
+        (configured_consumer / "src/main.cpp").write_text(
+            "#include <configured.hpp>\nint main() { return configured()==11 ? 0 : 1; }\n"
+        )
+        run("config-build", "build", cwd=configured_consumer)
+        assert marker_config.exists()
+        run("config-run", "run", "--diagnostics=off", cwd=configured_consumer)
+        (configured / "include/configured.hpp").write_text(
+            "#pragma once\ninline int configured() { return 13; }\n"
+        )
+        commit(configured)
+        run("config-update", "update", cwd=configured_consumer)
+        run("config-install-updated", "install", cwd=configured_consumer)
+        (configured_consumer / "src/main.cpp").write_text(
+            "#include <configured.hpp>\nint main() { return configured()==13 ? 0 : 1; }\n"
+        )
+        run("config-build-updated", "build", cwd=configured_consumer)
+        run("config-run-updated", "run", "--diagnostics=off", cwd=configured_consumer)
+        # Special content must not become a successful incomplete package.
+        lfs = root / "repos/lfs"
+        create(lfs, "lfs")
+        (lfs / "large.bin").write_text(
+            "version https://git-lfs.github.com/spec/v1\noid sha256:"
+            + "a" * 64
+            + "\nsize 1000\n"
+        )
+        commit(lfs)
+        run("lfs-rejected", "add", lfs.as_uri(), "--branch", "trunk", ok=False)
+        sub = root / "repos/submodule"
+        create(sub, "submodule")
+        git(sub, "update-index", "--add", "--cacheinfo", "160000", initial, "nested")
+        git(sub, "commit", "-qm", "gitlink")
+        run("gitlink-rejected", "add", sub.as_uri(), "--branch", "trunk", ok=False)
+        plain = root / "repos/plain"
+        plain.mkdir()
+        git(plain, "init", "-qb", "trunk")
+        (plain / "header.hpp").write_text("// no package contract\n")
+        commit(plain)
+        run("no-manifest", "add", plain.as_uri(), "--branch", "trunk", ok=False)
+        run(
+            "credential-rejected",
+            "add",
+            "https://user:fixture-secret@example.invalid/repo.git",
+            ok=False,
+        )
+        assert all(
+            b"fixture-secret" not in p.read_bytes() for p in root.glob("*.stderr")
+        )
+        print(json.dumps(samples, indent=2))
+    finally:
+        (root / "measurements.json").write_text(json.dumps(samples, indent=2))
+        if temporary:
+            temporary.cleanup()
+
+
+if __name__ == "__main__":
+    main()

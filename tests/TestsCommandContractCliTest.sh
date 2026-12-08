@@ -135,4 +135,43 @@ fi
 ! grep -Fq 'NATIVE_CTEST_FAILURE_MARKER' "$NATIVE_FAILURE/stderr" ||
   fail "native CTest output was repeated on stderr"
 
+# Listing a filtered selection must use canonical names, not CTest banners.
+FILTER_LIST="$("$VIX_BIN" test --dir "$PROJECT" --list 'network.')"
+[[ "$FILTER_LIST" == "network.alpha" ]] || fail "filtered listing differs from canonical names"
+# An unselected broken target must not block a selected native test.
+cat >>"$NATIVE_FAILURE/vix.toml" <<'TOML'
+[[targets]]
+name = "broken"
+kind = "executable"
+sources = ["broken.cpp"]
+[[tests]]
+name = "unselected"
+target = "broken"
+TOML
+printf '#error unselected_target_must_not_build\n' >"$NATIVE_FAILURE/broken.cpp"
+printf 'int main() { return 0; }\n' >"$NATIVE_FAILURE/main.cpp"
+"$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off failing >"$ROOT/selected.log" 2>&1 || {
+  cat "$ROOT/selected.log" >&2; fail "selected test built an unrelated target";
+}
+"$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off no-match >"$ROOT/empty.log" 2>&1 || fail "empty selection built broken target"
+! grep -Fq '100% tests passed' "$ROOT/empty.log" || fail "empty selection claimed passed tests"
+NATIVE_LIST="$("$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off --list failing)"
+[[ "$NATIVE_LIST" == "failing" ]] || fail "native listing executed backend or changed canonical name"
+if "$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off unselected >"$ROOT/compile.stdout" 2>"$ROOT/compile.stderr"; then
+  fail "broken selected target unexpectedly compiled"
+fi
+grep -Fq 'error[C0000]' "$ROOT/compile.stderr" || fail "native compilation bypassed semantic diagnostics"
+! grep -Fq 'unselected_target_must_not_build' "$ROOT/compile.stdout" || fail "compiler evidence leaked to test stdout"
+cat >>"$PROJECT/CMakeLists.txt" <<'CMAKE'
+add_test(NAME late.case COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_SOURCE_DIR}/late-ran")
+CMAKE
+if "$VIX_BIN" test --dir "$PROJECT" --fail-fast >"$ROOT/fast.stdout" 2>"$ROOT/fast.stderr"; then fail "fail-fast lost failing status"; fi
+[[ ! -e "$PROJECT/late-ran" ]] || fail "fail-fast executed a later test"
+cat >>"$PROJECT/CMakeLists.txt" <<'CMAKE'
+add_test(NAME skipped.case COMMAND failure_fixture)
+set_tests_properties(skipped.case PROPERTIES SKIP_RETURN_CODE 23)
+CMAKE
+"$VIX_BIN" test --dir "$PROJECT" skipped.case >"$ROOT/skipped.stdout" 2>"$ROOT/skipped.stderr" || fail "backend skip status changed"
+grep -Fq 'Skipped' "$ROOT/skipped.stdout" || fail "backend skip classification lost"
+! grep -Fq 'error[' "$ROOT/skipped.stderr" || fail "skipped test became a Vix failure"
 echo "TestsCommandContractCliTest passed"

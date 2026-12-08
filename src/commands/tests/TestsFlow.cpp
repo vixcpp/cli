@@ -132,7 +132,11 @@ namespace vix::commands::TestsCommand::detail
     if (!directorySelected)
       opt.projectDir = normalize_project_dir(fs::current_path());
     if (opt.failFast && !opt.ctestMode)
+    {
       opt.ctestArgs.push_back("--stop-on-failure");
+      opt.ctestArgs.push_back("--parallel");
+      opt.ctestArgs.push_back("1");
+    }
     return opt;
   }
 } // namespace vix::commands::TestsCommand::detail

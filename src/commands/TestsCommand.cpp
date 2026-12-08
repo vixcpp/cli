@@ -12,20 +12,22 @@
  *  Vix.cpp
  *
  */
-#include <vix/cli/commands/TestsCommand.hpp>
-#include <vix/cli/commands/BuildCommand.hpp>
-#include <vix/cli/commands/tests/TestsDetail.hpp>
+#include <vix/cli/ErrorHandler.hpp>
 #include <vix/cli/Style.hpp>
+#include <vix/cli/commands/BuildCommand.hpp>
+#include <vix/cli/commands/TestsCommand.hpp>
+#include <vix/cli/commands/tests/TestsDetail.hpp>
 
 #include <vix/cli/build/BuildContext.hpp>
-#include <vix/cli/project/ProjectDiscovery.hpp>
 #include <vix/cli/project/NativeProjectCommandDispatch.hpp>
+#include <vix/cli/project/ProjectDiscovery.hpp>
 #include <vix/cli/project/TestSelection.hpp>
 #include <vix/cli/project/cmake/CMakeProjectAdapter.hpp>
 #include <vix/cli/project/cmake/CTestExecution.hpp>
 #include <vix/cli/project/native/NativeDevelopmentRuntime.hpp>
 #include <vix/engine/ExecutionPlanning.hpp>
 #include <vix/engine/Process.hpp>
+#include <vix/engine/Watch.hpp>
 
 #include <vix/cli/process/Process.hpp>
 #include <vix/cli/build/BuildStyle.hpp>
@@ -96,13 +98,6 @@ namespace
   void on_sigint(int)
   {
     g_stop.store(true);
-
-#ifndef _WIN32
-    static constexpr char clearLine[] = "\r\033[2K";
-    const ssize_t written =
-        ::write(STDOUT_FILENO, clearLine, sizeof(clearLine) - 1);
-    (void)written;
-#endif
   }
 
   static int default_test_jobs()
@@ -124,7 +119,7 @@ namespace
     if (name.empty())
       return true;
 
-    if (name == ".git" || name == ".idea" || name == ".vscode")
+    if (name == ".vix" || name == ".git" || name == ".idea" || name == ".vscode")
       return true;
 
     if (name.rfind("build", 0) == 0)
@@ -139,77 +134,10 @@ namespace
   static bool is_watched_file(const fs::path &p)
   {
     const auto ext = p.extension().string();
-    return ext == ".cpp" || ext == ".cc" || ext == ".cxx" ||
-           ext == ".hpp" || ext == ".hh" || ext == ".hxx" ||
-           ext == ".h" || ext == ".cmake" ||
-           p.filename() == "CMakeLists.txt" ||
-           p.filename() == "CMakePresets.json";
-  }
-
-  using StampMap = std::unordered_map<std::string, std::uintmax_t>;
-
-  static std::uintmax_t file_stamp(const fs::path &p)
-  {
-    std::error_code ec;
-    const auto t = fs::last_write_time(p, ec);
-    if (ec)
-      return 0;
-
-    return static_cast<std::uintmax_t>(t.time_since_epoch().count());
-  }
-
-  static StampMap snapshot_tree(const fs::path &root)
-  {
-    StampMap m;
-    std::error_code ec;
-
-    if (!fs::exists(root, ec))
-      return m;
-
-    fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
-    fs::recursive_directory_iterator end;
-
-    for (; it != end; it.increment(ec))
-    {
-      if (ec)
-        continue;
-
-      const fs::path p = it->path();
-
-      if (it->is_directory(ec))
-      {
-        if (is_ignored_dir(p))
-          it.disable_recursion_pending();
-        continue;
-      }
-
-      if (!it->is_regular_file(ec))
-        continue;
-
-      if (!is_watched_file(p))
-        continue;
-
-      m[p.string()] = file_stamp(p);
-    }
-
-    return m;
-  }
-
-  static bool has_changes(const StampMap &a, const StampMap &b)
-  {
-    if (a.size() != b.size())
-      return true;
-
-    for (const auto &kv : a)
-    {
-      auto it = b.find(kv.first);
-      if (it == b.end())
-        return true;
-      if (it->second != kv.second)
-        return true;
-    }
-
-    return false;
+    return p.filename() == "vix.toml" || p.filename() == "vix.lock" || ext == ".c" ||
+           ext == ".ipp" || ext == ".inl" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" ||
+           ext == ".hpp" || ext == ".hh" || ext == ".hxx" || ext == ".h" || ext == ".cmake" ||
+           p.filename() == "CMakeLists.txt" || p.filename() == "CMakePresets.json";
   }
 
   static std::string resolve_preset_name()
@@ -312,9 +240,13 @@ namespace
     command.argv = argv;
     command.mergeStdErr = false;
     process::ObservationOptions options;
+#ifndef _WIN32
+    options.ownProcessGroup = true;
+#endif
     // CTest owns its human-readable log. Forward it once, on its original
     // stream; retain only a bounded prefix, not a second replay copy.
     options.retainedBytes = 64 * 1024;
+    options.stopRequested = &g_stop;
     options.sink.write = [](void *, process::OutputStream stream, std::string_view bytes) noexcept {
       FILE *sink = stream == process::OutputStream::stdout_stream ? stdout : stderr;
       return std::fwrite(bytes.data(), 1, bytes.size(), sink) == bytes.size() &&
@@ -418,10 +350,11 @@ namespace
       }
     }
 
-    if (opt.list && opt.testPattern.empty())
+    if (opt.list)
     {
       for (const auto &test : snapshot.snapshot->project.tests)
-        if (!selected || test.id == selected->id)
+        if ((!selected || test.id == selected->id) &&
+            (opt.testPattern.empty() || test.name.find(opt.testPattern) != std::string::npos))
           std::cout << test.name << "\n";
       return 0;
     }
@@ -502,14 +435,22 @@ namespace
         const std::string literalFilter = testPattern.empty()
             ? std::string{}
             : literal_ctest_filter(std::string(testPattern));
+        vix::cli::project::native::NativeDevelopmentHooks hooks;
+        hooks.stopRequested = &g_stop;
         return vix::cli::project::native::test_native_project(
             location.root, testName, listOnly, ctestArguments, literalFilter, preset,
-            vix::cli::project::native::AcquisitionMode::online, nullptr,
-            diagnosticMode);
+            vix::cli::project::native::AcquisitionMode::online, &hooks, diagnosticMode);
       });
     if (nativeTests)
     {
       const auto &result = *nativeTests;
+      if (!result.success() &&
+          result.code == vix::cli::project::native::NativeDevelopmentErrorCode::build_failure)
+      {
+        vix::cli::ErrorHandler::printBuildErrors(result.output + result.stderrOutput, {},
+                                                 "Native test build failed", opt.verbose);
+        return result.exitCode;
+      }
       if (!result.output.empty()) std::cout << result.output;
       if (!result.success())
       {
@@ -520,6 +461,8 @@ namespace
           finding.origin = "ctest";
           finding.basis = vix::cli::diagnostics::ClaimBasis::observed;
           finding.title = "native tests exited with status " + std::to_string(result.exitCode);
+          if (!result.diagnostic.empty())
+            finding.notes.push_back(result.diagnostic);
           vix::cli::diagnostics::present_diagnostic(
               finding, vix::cli::diagnostics::Category::runtime, std::cerr);
         }
@@ -555,75 +498,76 @@ namespace vix::commands::TestsCommand
       return 2;
     }
     g_stop.store(false);
-    std::signal(SIGINT, on_sigint);
+    struct SignalRestore
+    {
+      using Handler = void (*)(int);
+      Handler previous;
+      ~SignalRestore()
+      {
+        std::signal(SIGINT, previous);
+      }
+    } restore{std::signal(SIGINT, on_sigint)};
 
     if (!opt.watch)
     {
       const int code = run_tests_once(opt);
 
-      if (code == 130)
-        return 0;
-
       return code;
     }
 
-    info("Watching project files and re-running tests on changes...");
-    hint("Press Ctrl+C to stop.");
+    if (!opt.quiet)
+      info("Watching test inputs. Press Ctrl+C to stop.");
 
-    hint("Tests are routed through the discovered native-project or CMake project model.");
+    const auto location = vix::cli::project::discover_project(opt.projectDir);
+    const fs::path projectDir =
+        location.success() ? location.location->root : fs::absolute(opt.projectDir);
 
-    g_stop.store(false);
-    std::signal(SIGINT, on_sigint);
-
-    const fs::path projectDir = opt.projectDir;
-
-    StampMap prev = snapshot_tree(projectDir);
+    namespace watch = vix::engine::watch;
+    watch::Options watchOptions;
+    watchOptions.root = projectDir;
+    watchOptions.ignoredRoots = {projectDir / ".vix", projectDir / ".git", projectDir / "build",
+                                 projectDir / "dist"};
+    watch::FileWatcher watcher(watchOptions);
+    const auto started = watcher.start();
+    if (!started.ok)
+    {
+      error("Unable to watch test inputs: " + started.error);
+      return 1;
+    }
     int lastCode = run_tests_once(opt);
-
-    const auto pollEvery = std::chrono::milliseconds(250);
-    const auto debounce = std::chrono::milliseconds(450);
-    auto lastChange = std::chrono::steady_clock::now();
-
     while (!g_stop.load())
     {
-      std::this_thread::sleep_for(pollEvery);
-
-      StampMap now = snapshot_tree(projectDir);
-      if (has_changes(prev, now))
+      const auto batch = watcher.wait_for_batch(std::chrono::milliseconds(250));
+      if (!batch)
+        continue;
+      bool changed = batch->overflowed;
+      auto relevant = [&](const fs::path &path)
       {
-        prev = std::move(now);
-        lastChange = std::chrono::steady_clock::now();
-
-        while (!g_stop.load())
+        if (!is_watched_file(path))
+          return false;
+        for (auto parent = path.parent_path(); !parent.empty() && parent != projectDir;
+             parent = parent.parent_path())
         {
-          std::this_thread::sleep_for(std::chrono::milliseconds(80));
-
-          StampMap later = snapshot_tree(projectDir);
-          if (has_changes(prev, later))
-          {
-            prev = std::move(later);
-            lastChange = std::chrono::steady_clock::now();
-            continue;
-          }
-
-          const auto elapsed = std::chrono::steady_clock::now() - lastChange;
-          if (elapsed >= debounce)
+          if (is_ignored_dir(parent))
+            return false;
+          if (parent == parent.parent_path())
             break;
         }
-
-        if (g_stop.load())
-          break;
-
-        std::cout << "\n";
-        section_title(std::cout, "Tests re-run");
-
-        lastCode = run_tests_once(opt);
-
-      }
+        return true;
+      };
+      for (const auto &event : batch->events)
+        changed = changed || relevant(event.path) || relevant(event.oldPath);
+      if (!changed || g_stop.load())
+        continue;
+      if (!opt.quiet)
+        section_title(std::cout, "Re-running tests");
+      lastCode = run_tests_once(opt);
     }
+    watcher.stop();
 
     std::cout << "\n";
-    success("Stopped test watch mode.");
+    if (!opt.quiet)
+      success("Stopped test watch mode.");
     return lastCode;
   }
 
@@ -635,7 +579,7 @@ namespace vix::commands::TestsCommand
     out << "  vix test [filter] [options]\n\n";
     out << "Run project tests, optionally matching a test-name filter.\n\n";
     out << "Arguments:\n";
-    out << "  [filter]                  Optional test-name filter\n\n";
+    out << "  [filter]                  Literal, case-sensitive test-name substring\n\n";
     out << "Options:\n";
     out << "  -d, --dir <path>          Project root\n";
     out << "  --list                    List tests without running them\n";

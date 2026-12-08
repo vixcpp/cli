@@ -752,6 +752,13 @@ add_test(NAME vix_cli_run_advanced_options_contract
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/contracts/run/RunAdvancedOptionsContractTest.sh ${CMAKE_BINARY_DIR}/vix)
 add_test(NAME vix_cli_external_cmake_build_state
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/ExternalCMakeBuildStateCliTest.sh ${CMAKE_BINARY_DIR}/vix)
+if(UNIX)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_test(NAME vix_cli_tests_watch_lifecycle
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/TestsWatchLifecycleCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_tests_watch_lifecycle PROPERTIES TIMEOUT 90)
+endif()
+
 add_test(NAME vix_cli_tests_command_contract
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/TestsCommandContractCliTest.sh ${CMAKE_BINARY_DIR}/vix)
 

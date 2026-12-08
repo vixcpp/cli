@@ -23,11 +23,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <fstream>
 #include <map>
+#include <regex>
 #include <set>
-#include <cstdlib>
 #include <utility>
 
 #if defined(__linux__)
@@ -470,6 +472,34 @@ namespace vix::cli::project::native
         const auto result = hooks->execute(argv, cwd, diagnosticMode);
         return {result.success, result.exitCode, {}, result.output, result.diagnostic, !result.output.empty()};
       }
+      if (hooks && hooks->stopRequested)
+      {
+        namespace process = vix::engine::process;
+        auto command = execution_command(std::move(argv), cwd, diagnosticMode);
+        command.mergeStdErr = false;
+        process::ObservationOptions options;
+#ifndef _WIN32
+        options.ownProcessGroup = true;
+#endif
+        options.stopRequested = hooks->stopRequested;
+        options.retainedBytes = 64 * 1024;
+        options.sink.write =
+            [](void *, process::OutputStream stream, std::string_view bytes) noexcept
+        {
+          auto *sink = stream == process::OutputStream::stdout_stream ? stdout : stderr;
+          return std::fwrite(bytes.data(), 1, bytes.size(), sink) == bytes.size() &&
+                 std::fflush(sink) == 0;
+        };
+        const auto observed = process::observe(command, options);
+        const bool incomplete = !observed.captureComplete || observed.sinkClosed;
+        return {observed.started,
+                incomplete && observed.exitCode == 0 ? 1 : observed.exitCode,
+                {},
+                {},
+                incomplete ? "Test output capture was interrupted or incomplete"
+                           : observed.errorMessage,
+                false};
+      }
       return vix::engine::process::execute(execution_command(std::move(argv), cwd, diagnosticMode));
     }
 
@@ -898,6 +928,13 @@ namespace vix::cli::project::native
       processCommand.mergeStdErr = false;
       vix::engine::process::ObservationOptions observationOptions;
       observationOptions.retainedBytes = 1024 * 1024;
+      if (hooks && hooks->stopRequested)
+      {
+        observationOptions.stopRequested = hooks->stopRequested;
+#ifndef _WIN32
+        observationOptions.ownProcessGroup = true;
+#endif
+      }
       if (stdoutLog && stderrLog)
       {
         observationOptions.sink.context = &logs;
@@ -1123,10 +1160,33 @@ namespace vix::cli::project::native
     if (prepared->snapshot->project.tests.empty())
       return testName ? failure("no registered tests", 2, NativeDevelopmentErrorCode::test_not_found)
                       : success();
+    std::optional<std::regex> selectedPattern;
+    if (!testPattern.empty())
+    {
+      try
+      {
+        selectedPattern.emplace(std::string(testPattern));
+      }
+      catch (const std::regex_error &)
+      {
+        return failure("invalid internal test selection pattern", 2);
+      }
+    }
+    if (listOnly)
+    {
+      std::string names;
+      for (const auto &test : prepared->snapshot->project.tests)
+        if ((!testName || test.name == *testName) &&
+            (!selectedPattern || std::regex_search(test.name, *selectedPattern)))
+          names += test.name + "\n";
+      return success(std::move(names));
+    }
     std::set<std::string> targets;
     for (const auto &test : prepared->snapshot->project.tests)
     {
       if (testName && test.name != *testName)
+        continue;
+      if (selectedPattern && !std::regex_search(test.name, *selectedPattern))
         continue;
       if (!test.target)
         return failure("registered test has no associated build target", 1, NativeDevelopmentErrorCode::invalid_test_registration);
@@ -1137,6 +1197,8 @@ namespace vix::cli::project::native
         return failure("registered test target is not runnable", 1, NativeDevelopmentErrorCode::target_not_runnable);
       targets.insert(target.target->name);
     }
+    if (targets.empty() && !testPattern.empty())
+      return success("No tests matched the selected filter.\n");
     if (targets.empty() && !listOnly)
       return failure("no registered tests selected", 2);
     if (!listOnly)
@@ -1150,8 +1212,6 @@ namespace vix::cli::project::native
           return built;
       }
     std::vector<std::string> ctestArguments;
-    if (listOnly)
-      ctestArguments.push_back("-N");
     if (!testPattern.empty())
     {
       ctestArguments.push_back("-R");

@@ -4,6 +4,7 @@
 #ifndef VIX_CLI_PROJECT_NATIVE_NATIVE_DEVELOPMENT_RUNTIME_HPP
 #define VIX_CLI_PROJECT_NATIVE_NATIVE_DEVELOPMENT_RUNTIME_HPP
 
+#include <atomic>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -71,6 +72,8 @@ namespace vix::cli::project::native
   // retain the production CMake/process/P10Q implementation.
   struct NativeDevelopmentHooks
   {
+    // Optional command-owned cancellation for observed test execution.
+    std::atomic<bool> *stopRequested{nullptr};
     // Command boundary supplies the existing interactive owned-child runner.
     // Build orchestration stays independent of terminal and diagnostic policy.
     std::function<NativeDevelopmentResult(

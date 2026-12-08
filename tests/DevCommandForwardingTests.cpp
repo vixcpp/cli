@@ -28,6 +28,17 @@ int main()
   assert((observedArguments == std::vector<std::string>{
       "app", "--dir", "project", "--cwd", "run-dir", "--san", "--", "two words"}));
 
+  for (const auto &arguments : std::vector<std::vector<std::string>>{
+      {"app", "--cwd", "runtime.cpp"}, {"--dir", "project.cpp", "app"},
+      {"app", "--env", "FILE=main.cpp"}, {"app", "--cmake=-DINPUT=main.cpp"},
+      {"app", "--", "main.cpp"}})
+  {
+    assert(vix::commands::DevCommand::run(arguments) == 23);
+    assert(observedArguments == arguments);
+  }
+  for (const auto &source : {"main.cpp", "main.cc", "main.cxx"})
+    assert(vix::commands::DevCommand::run({source}) == 2);
+
   observedArguments.clear();
   assert(vix::commands::DevCommand::run({"app", "--", "two words"}) == 23);
   assert((observedArguments == std::vector<std::string>{"app", "--", "two words"}));

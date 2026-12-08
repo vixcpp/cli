@@ -35,4 +35,22 @@ build 2; run 2                  # CONFIGURE_DEPENDS removes it
 printf '\ntarget_compile_definitions(generic_app PRIVATE CMAKE_LISTS_CHANGED=1)\n' >>"$PROJECT/CMakeLists.txt"
 build 2; run 2                  # CMakeLists invalidates configure
 build 2; run 2                  # effective CMake variable remains valid
+# A clean rebuild must retire selected backend state, not invoke a no-op target.
+backend_dirs=("$PROJECT"/.vix/build/*/backend)
+for backend in "${backend_dirs[@]}"; do
+  printf 'owned backend sentinel\n' >"$backend/clean-sentinel"
+done
+"$VIX_BIN" build generic_app --dir "$PROJECT" --cmake=-DCONFIG_VALUE=2 --clean --verbose >"$ROOT/clean.log" 2>&1 || {
+  cat "$ROOT/clean.log" >&2; fail "external clean rebuild failed";
+}
+retired=0
+for backend in "${backend_dirs[@]}"; do
+  if [[ ! -e "$backend/clean-sentinel" ]]; then retired=$((retired + 1)); rebuilt_backend="$backend"; fi
+done
+[[ "$retired" == 1 ]] || fail "clean must retire exactly one selected backend context (observed $retired)"
+# CMakeBuild captures successful backend output; inspect the freshly recreated
+# Ninja execution log rather than requiring replay of progress on the terminal.
+grep -Eq 'main.cpp[.]o' "$rebuilt_backend/.ninja_log" || fail "clean did not execute compilation edge"
+
+run 2
 echo "BuildNinjaIncrementalityContractTest passed"

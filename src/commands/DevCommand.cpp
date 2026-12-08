@@ -13,7 +13,18 @@ namespace vix::commands::DevCommand
     for (std::size_t index = 0; index < arguments.size(); ++index)
     {
       if (arguments[index] == "--") break;
-      const std::filesystem::path input{arguments[index]};
+      const auto &argument = arguments[index];
+      // Run owns option validation. Only positional input can select source mode;
+      // option payloads and the program tail must remain untouched.
+      if (argument == "--dir" || argument == "-d" || argument == "--cwd" ||
+          argument == "--env" || argument == "--cmake" ||
+          argument == "--compiler-arg" || argument == "--linker-arg")
+      {
+        if (index + 1 < arguments.size()) ++index;
+        continue;
+      }
+      if (!argument.empty() && argument.front() == '-') continue;
+      const std::filesystem::path input{argument};
       if (input.extension() == ".cpp" || input.extension() == ".cc" || input.extension() == ".cxx")
       {
         vix::cli::style::error("vix dev accepts a project target, not a single source file.", vix::cli::diagnostics::Category::arguments);

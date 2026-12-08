@@ -1156,6 +1156,9 @@ namespace vix::commands::RunCommand
     out << "  --release                 Build with release settings\n";
     out << "  --cwd <path>              Runtime working directory\n";
     out << "  --env <K=V>               Set a runtime environment variable\n";
+    out << "  --verbose                 Show additional output\n";
+    out << "  -q, --quiet               Reduce command output\n";
+    out << "  -h, --help                Show this help\n";
     out << "\nAdvanced:\n";
     out << "  --cmake <arg>             One configure argument for external CMake projects\n";
     out << "  --compiler-arg <arg>      One compiler argument for a single source file\n";
@@ -1167,9 +1170,6 @@ namespace vix::commands::RunCommand
     out << "  --ubsan                   Detect undefined behavior\n";
     out << "  --tsan                    Detect data races\n";
     out << "  --diagnostics=off         Disable automatic diagnostics\n";
-    out << "  --verbose                 Show additional output\n";
-    out << "  -q, --quiet               Reduce command output\n";
-    out << "  -h, --help                Show this help\n\n";
     out << "Examples:\n";
     out << "  vix run\n";
     out << "  vix run app -- --port 8080\n";

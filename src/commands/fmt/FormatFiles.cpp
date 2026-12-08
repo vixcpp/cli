@@ -39,8 +39,8 @@ namespace vix::cli::formatting
       if (!within(path, root))
         return false;
       for (auto parent = path.parent_path(); parent != root; parent = parent.parent_path())
-        if (parent.empty() || excluded(parent) || fs::exists(parent / ".git") ||
-            fs::exists(parent / "CMakeCache.txt"))
+        if (parent.empty() || parent == parent.parent_path() || excluded(parent) ||
+            fs::exists(parent / ".git") || fs::exists(parent / "CMakeCache.txt"))
           return false;
       return true;
     }
@@ -104,7 +104,9 @@ namespace vix::cli::formatting
       if (!location.success())
         throw std::runtime_error(
             "Cannot establish project ownership; select a file or directory explicitly");
-      const auto root = location.location->root;
+      auto root = location.location->root;
+      if (root.filename().empty() && root != root.root_path())
+        root = root.parent_path();
       if (location.location->system == project::ProjectSystem::native_vix)
       {
         no_links(root / "vix.toml");

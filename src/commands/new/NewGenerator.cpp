@@ -1,101 +1,88 @@
 #include <vix/cli/commands/new/NewGenerator.hpp>
+#include <vix/cli/commands/new/Creation.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
-
-#include <fstream>
-#include <system_error>
+#include <stdexcept>
+#include <algorithm>
+#include <cctype>
 
 namespace vix::commands::new_cmd::generator
 {
-  bool dir_exists(const fs::path &path)
+  namespace
   {
-    std::error_code error;
-    return fs::exists(path, error) && fs::is_directory(path, error) && !error;
-  }
-
-  bool dir_is_empty(const fs::path &path)
+    std::string manifest(const std::string &name, bool executable)
+    {
+      using namespace vix::cli::project::native;
+      NativeProject project;
+      project.name = name;
+      project.cxxStandard = CxxStandard::cxx20;
+      if (executable && (name.empty() || name.front() == '-' ||
+                         !std::all_of(name.begin(), name.end(),
+                                      [](unsigned char c) {
+                                        return std::isalnum(c) || c == '_' || c == '.' ||
+                                               c == '+' || c == '-';
+                                      })))
+        throw std::runtime_error(
+            "Destination basename cannot be used as a native executable target name");
+      if (executable && (name == "all" || name == "clean" || name == "help" || name == "install"))
+        throw std::runtime_error("Destination basename is reserved by the native build backend");
+      if (executable)
+      {
+        NativeTarget target;
+        target.name = name;
+        target.kind = TargetKind::executable;
+        target.sources = {"src/main.cpp"};
+        project.targets.push_back(target);
+      }
+      const auto serialized = serialize_native_manifest(project);
+      if (!serialized.valid())
+        throw std::runtime_error(serialized.issues.empty() ? "Invalid project identity"
+                                                           : serialized.issues.front().message);
+      return *serialized.text;
+    }
+  } // namespace
+  bool generate_native_project(const fs::path &projectDir, const std::string &projectName,
+                               std::string &diagnostic)
   {
-    std::error_code error;
-    if (!dir_exists(path))
+    try
+    {
+      const auto text = manifest(projectName, true);
+      Creation creation(projectDir, true);
+      if (!creation.empty())
+        throw std::runtime_error("Destination is not empty");
+      creation.write("vix.toml", text);
+      creation.directory("src");
+      creation.write("main.cpp", "#include <vix/Print.hpp>\n\nint main()\n{\n  vix::print(\"Hello, "
+                                 "world!\");\n  return 0;\n}\n");
+      creation.finish();
       return true;
-    return fs::directory_iterator(path, error) == fs::directory_iterator{} && !error;
-  }
-
-  bool ensure_dir(const fs::path &path, std::string &diagnostic)
-  {
-    std::error_code error;
-    fs::create_directories(path, error);
-    if (error)
+    }
+    catch (const std::exception &error)
     {
-      diagnostic = error.message();
+      diagnostic = error.what();
       return false;
     }
-    return true;
   }
-
-  bool is_dot_path(const std::string &value)
+  bool initialize_native_project(const fs::path &root, std::string &diagnostic)
   {
-    return value == "." || value == "./" || value == ".\\";
-  }
-
-  std::string current_dir_name()
-  {
-    std::error_code error;
-    fs::path current = fs::weakly_canonical(fs::current_path(), error);
-    if (error)
-      current = fs::current_path();
-    const std::string name = current.filename().string();
-    return name.empty() ? std::string{"project"} : name;
-  }
-
-  bool generate_native_project(
-      const fs::path &projectDir,
-      const std::string &projectName,
-      std::string &diagnostic)
-  {
-    using namespace vix::cli::project::native;
-
-    if (!ensure_dir(projectDir / "src", diagnostic))
-      return false;
-
-    const fs::path sourcePath = projectDir / "src" / "main.cpp";
+    try
     {
-      std::ofstream source(sourcePath, std::ios::binary | std::ios::trunc);
-      if (!source)
-      {
-        diagnostic = "cannot create src/main.cpp";
-        return false;
-      }
-      source << "int main()\n{\n  return 0;\n}\n";
-      if (!source.good())
-      {
-        diagnostic = "cannot write src/main.cpp";
-        return false;
-      }
+      const auto text = manifest(root.filename().string(), false);
+      Creation creation(root, false);
+      if (creation.exists("vix.toml"))
+        throw std::runtime_error("This directory already contains vix.toml");
+      if (creation.exists("CMakeLists.txt"))
+        throw std::runtime_error(
+            "CMake project authority already exists; initialization would be ambiguous");
+      creation.write("vix.toml", text);
+      if (creation.exists("CMakeLists.txt"))
+        throw std::runtime_error("CMake authority appeared during initialization");
+      creation.finish();
+      return true;
     }
-
-    NativeProject project;
-    project.name = projectName;
-    NativeTarget target;
-    target.name = projectName;
-    target.kind = TargetKind::executable;
-    target.sources = {"src/main.cpp"};
-    project.targets.push_back(target);
-
-    const auto serialized = serialize_native_manifest(project);
-    if (!serialized.valid())
+    catch (const std::exception &error)
     {
-      diagnostic = serialized.issues.empty()
-          ? "native project model could not be serialized"
-          : serialized.issues.front().message;
+      diagnostic = error.what();
       return false;
     }
-
-    const auto written = write_native_manifest_atomic(projectDir / "vix.toml", project);
-    if (!written.valid())
-    {
-      diagnostic = written.diagnostic;
-      return false;
-    }
-    return true;
   }
 } // namespace vix::commands::new_cmd::generator

@@ -432,12 +432,19 @@ namespace vix::cli::project::native
       (void)id;
     }
 
+    // Standard is supplied by an installed SDK, never downloaded or embedded in the project.
+    // Plain C++ native projects remain usable when no SDK is installed.
+    out << "find_package(Vix CONFIG QUIET COMPONENTS Standard)\n";
     for (const auto &[id, package] : info)
       if (package.project)
         for (const auto &target : package.project->targets)
           append_target(out, target, package.root, target.name, package.project->cxxStandard, result, diagnosticMode);
     for (const auto &target : project.targets) append_target(out, target, root, target.name, project.cxxStandard, result, diagnosticMode);
     if (!result.issues.empty()) return result;
+    for (const auto &target : project.targets)
+      out << "if(TARGET vix::vix_standard)\n  target_link_libraries(" << target.name << " "
+          << (target.kind == TargetKind::interface_library ? "INTERFACE" : "PRIVATE")
+          << " vix::vix_standard)\nendif()\n";
 
     auto package_target = [&](const std::string &nodeId, const std::string &alias, const std::string &exportName)
       -> std::optional<std::string>

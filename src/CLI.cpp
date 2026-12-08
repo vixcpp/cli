@@ -315,6 +315,7 @@ namespace vix
 
     try
     {
+      const vix::cli::util::ProgressScope progress(globalQuiet);
       return dispatcher.run(cmd, args);
     }
     catch (const std::exception &ex)

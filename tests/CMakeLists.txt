@@ -148,6 +148,7 @@ add_executable(vix_cli_native_new_project_tests
   ../src/commands/NewCommand.cpp
   ../src/commands/InitCommand.cpp
   ../src/commands/new/NewGenerator.cpp
+  ../src/commands/new/Creation.cpp
   ../src/project/ProjectDiscovery.cpp
   ../src/project/native/TomlParser.cpp
   ../src/project/native/Validation.cpp
@@ -1389,4 +1390,11 @@ if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
   endif()
   add_test(NAME vix_cli_format_storage
     COMMAND vix_cli_format_storage_tests ${CMAKE_CURRENT_BINARY_DIR})
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_test(NAME vix_cli_new_init_command
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NewInitCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_new_init_command PROPERTIES TIMEOUT 120)
 endif()

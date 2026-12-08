@@ -24,6 +24,23 @@ namespace vix::cli::util
 {
   using namespace vix::cli::style;
 
+  // Invocation-local progress policy, separate from diagnostic or logger severity.
+  inline thread_local bool quiet_progress = false;
+  struct ProgressScope
+  {
+    bool previous{quiet_progress};
+    explicit ProgressScope(bool quiet)
+    {
+      quiet_progress = quiet;
+    }
+    ~ProgressScope()
+    {
+      quiet_progress = previous;
+    }
+    ProgressScope(const ProgressScope &) = delete;
+    ProgressScope &operator=(const ProgressScope &) = delete;
+  };
+
   inline std::string quote(std::string_view s)
   {
     return std::string("\"") + std::string(s) + "\"";

@@ -1,4 +1,5 @@
 #include <vix/cli/commands/NewCommand.hpp>
+#include <vix/cli/commands/new/Creation.hpp>
 #include <vix/cli/commands/InitCommand.hpp>
 #include <vix/cli/project/ProjectDiscovery.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
@@ -107,6 +108,47 @@ int main()
   assert(vix::commands::InitCommand::run({}) == 0);
   assert(fs::exists(legacyOnly / "vix.json") && fs::exists(legacyOnly / "vix.app"));
   assert(parse_native_manifest_file(legacyOnly / "vix.toml").valid());
+
+  // Deterministic late collision: preserve the competing file and remove only our output.
+  const auto collision = root / "collision";
+  fs::create_directory(collision);
+  write_text(collision / "keep", "user content");
+  bool failed = false;
+  try
+  {
+    vix::commands::new_cmd::Creation creation(collision, false);
+    creation.write("ours", "generated");
+    creation.write("keep", "must not overwrite");
+    creation.finish();
+  }
+  catch (const std::exception &)
+  {
+    failed = true;
+  }
+  assert(failed && !fs::exists(collision / "ours"));
+  {
+    std::ifstream in(collision / "keep");
+    std::string bytes((std::istreambuf_iterator<char>(in)), {});
+    assert(bytes == "user content");
+  }
+#ifndef _WIN32
+  // If someone edits our newly-created file, rollback must not remove their bytes.
+  try
+  {
+    vix::commands::new_cmd::Creation creation(collision, false);
+    creation.write("edited", "generated");
+    write_text(collision / "edited", "user edit");
+    creation.write("keep", "must not overwrite");
+  }
+  catch (const std::exception &)
+  {
+  }
+  {
+    std::ifstream in(collision / "edited");
+    std::string bytes((std::istreambuf_iterator<char>(in)), {});
+    assert(bytes == "user edit");
+  }
+#endif
 
   std::error_code error;
   fs::current_path(pathGuard.original);

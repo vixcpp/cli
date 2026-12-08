@@ -358,6 +358,8 @@ add_executable(vix_cli_native_package_command_runtime_tests
   ../src/project/native/PackageContentStore.cpp
   ../src/project/native/RegistryContentTransport.cpp
 )
+target_link_libraries(vix_cli_native_package_command_runtime_tests PRIVATE vix::engine)
+
 target_include_directories(vix_cli_native_package_command_runtime_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
@@ -714,6 +716,8 @@ add_executable(vix_cli_native_development_runtime_tests
   ../src/project/native/ProjectLockState.cpp
   ../src/project/native/PackageBuildGraph.cpp
 )
+target_link_libraries(vix_cli_native_development_runtime_tests PRIVATE vix::engine)
+
 target_include_directories(vix_cli_native_development_runtime_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
@@ -780,6 +784,8 @@ add_executable(vix_cli_native_git_package_content_source_tests
   ../src/project/native/TomlParser.cpp
   ../src/project/native/Validation.cpp
 )
+target_link_libraries(vix_cli_native_git_package_content_source_tests PRIVATE vix::engine)
+
 target_include_directories(vix_cli_native_git_package_content_source_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
@@ -804,6 +810,8 @@ add_executable(vix_cli_native_git_package_metadata_source_tests
   ../src/project/native/TomlParser.cpp
   ../src/project/native/Validation.cpp
 )
+target_link_libraries(vix_cli_native_git_package_metadata_source_tests PRIVATE vix::engine)
+
 target_include_directories(vix_cli_native_git_package_metadata_source_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
@@ -1413,3 +1421,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NewInitCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_new_init_command PROPERTIES TIMEOUT 120)
 endif()
+
+find_package(Python3 3.11 COMPONENTS Interpreter REQUIRED)
+add_executable(vix_cli_plugin_activation_fixture PluginActivationFixture.cpp ../src/util/ProjectMutation.cpp)
+target_include_directories(vix_cli_plugin_activation_fixture PRIVATE ../include)
+add_test(NAME vix_cli_managed_plugins
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ManagedPluginsTest.py
+    $<TARGET_FILE:vix_cli> ${CMAKE_CURRENT_BINARY_DIR} $<TARGET_FILE:vix_cli_plugin_activation_fixture>)
+set_tests_properties(vix_cli_managed_plugins PROPERTIES TIMEOUT 180)

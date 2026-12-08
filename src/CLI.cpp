@@ -13,6 +13,7 @@
  */
 
 #include <vix/cli/CLI.hpp>
+#include <vix/cli/plugins/Managed.hpp>
 #include <vix/cli/diagnostics/Diagnostic.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
 #include <vix/cli/commands/Dispatch.hpp>
@@ -262,6 +263,14 @@ namespace vix
     std::string cmd = argv[index];
     std::vector<std::string> args(argv + index + 1, argv + argc);
 
+    // Plugin argv is opaque to Vix, including help, separators and verbosity.
+    if (!dispatcher.has(cmd) && cmd != "help")
+    {
+      const vix::cli::util::ProgressScope progress(globalQuiet);
+      if (auto status = vix::cli::plugins::dispatch(cmd, args))
+        return *status;
+    }
+
     bool oppositeCommandVerbosity = false;
     for (const auto &arg : args)
     {
@@ -341,6 +350,9 @@ namespace vix
       if (vix::cli::dispatch::global().has(cmd))
         return vix::cli::dispatch::global().help(cmd);
 
+      if (auto status = vix::cli::plugins::installed_help(cmd))
+        return *status;
+
       present_argument_error(
           "unknown help topic " + vix::cli::util::quote(cmd));
 
@@ -371,6 +383,7 @@ namespace vix
     out << "  publish                    Publish the current Registry package\n\n";
 
     out << "System:\n";
+    out << "  plugin                     Manage installed executable plugins\n";
     out << "  upgrade                    Upgrade Vix\n\n";
 
     out << "Global options:\n";

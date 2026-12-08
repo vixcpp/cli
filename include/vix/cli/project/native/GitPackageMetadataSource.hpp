@@ -29,12 +29,23 @@ namespace vix::cli::project::native
       const GitPackageIdentity &identity) = 0;
   };
 
+  // Immutable repository-root acquisition, independent of library export metadata.
+  struct GitSourceTreeResult
+  {
+    GitQueryStatus status{GitQueryStatus::failed};
+    std::optional<CanonicalPackageTree> tree;
+    std::string commit;
+    std::string diagnostic;
+  };
+
   class GitPackageMetadataSource final : public GitDefaultBranchSource
   {
   public:
     GitPackageMetadataSource(std::filesystem::path workRoot, GitCommandRunner &runner)
       : workRoot_(std::move(workRoot)), runner_(runner) {}
 
+    [[nodiscard]] GitSourceTreeResult acquire_source_tree(const GitPackageIdentity &identity,
+                                                          const GitRevisionRequirement &revision);
     [[nodiscard]] GitQueryResult resolve_git(
       const GitPackageIdentity &identity, const GitRevisionRequirement &revision);
     [[nodiscard]] GitDefaultBranchResult discover_default_branch(

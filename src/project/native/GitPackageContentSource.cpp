@@ -1,6 +1,8 @@
 #include <vix/cli/project/native/GitPackageContentSource.hpp>
 
 #include <algorithm>
+#include <vix/engine/Process.hpp>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -37,23 +39,6 @@ namespace vix::cli::project::native
         std::all_of(commit.begin(), commit.end(), [](char c)
         { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
     }
-
-#ifdef _WIN32
-    std::string quote_windows(const std::string &value)
-    {
-      std::string out{"\""};
-      std::size_t slashes = 0;
-      for (const char c : value)
-      {
-        if (c == '\\') { ++slashes; continue; }
-        if (c == '"') { out.append(slashes * 2 + 1, '\\'); out.push_back(c); slashes = 0; continue; }
-        out.append(slashes, '\\'); slashes = 0; out.push_back(c);
-      }
-      out.append(slashes * 2, '\\');
-      out.push_back('"');
-      return out;
-    }
-#endif
 
     bool valid_utf8(std::string_view value)
     {
@@ -193,151 +178,64 @@ namespace vix::cli::project::native
 
   GitCommandResult NativeGitCommandRunner::run(const GitCommand &command)
   {
-    if (command.arguments.empty()) return {};
-    std::vector<std::string> arguments;
-    arguments.reserve(command.arguments.size() + 2);
-    arguments.push_back(command.arguments.front());
-    arguments.push_back("-c");
-    arguments.push_back("credential.interactive=never");
-    arguments.insert(arguments.end(), command.arguments.begin() + 1, command.arguments.end());
-#ifdef _WIN32
-    SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
-    HANDLE outRead{}, outWrite{}, errRead{}, errWrite{}, inRead{}, inWrite{};
-    if (!CreatePipe(&outRead, &outWrite, &sa, 0) || !CreatePipe(&errRead, &errWrite, &sa, 0) ||
-        !CreatePipe(&inRead, &inWrite, &sa, 0))
-    {
-      for (const auto handle : {outRead, outWrite, errRead, errWrite, inRead, inWrite})
-        if (handle)
-          CloseHandle(handle);
+    constexpr std::size_t protocolLimit = 256u * 1024u * 1024u;
+    if (command.arguments.empty() || command.standardInput.size() > protocolLimit)
       return {};
-    }
-    SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(errRead, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0);
-    std::string commandLine;
-    for (const auto &arg : arguments)
-    { if (!commandLine.empty()) commandLine.push_back(' '); commandLine += quote_windows(arg); }
-    std::vector<char> mutableLine(commandLine.begin(), commandLine.end()); mutableLine.push_back('\0');
-    STARTUPINFOA startup{}; startup.cb = sizeof(startup); startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = inRead; startup.hStdOutput = outWrite; startup.hStdError = errWrite;
-    PROCESS_INFORMATION process{};
-    const BOOL created = CreateProcessA(nullptr, mutableLine.data(), nullptr, nullptr, TRUE,
-      CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process);
-    CloseHandle(inRead); CloseHandle(outWrite); CloseHandle(errWrite);
-    if (!created) { CloseHandle(outRead); CloseHandle(errRead); CloseHandle(inWrite); return {}; }
-    GitCommandResult result; result.started = true;
-    std::thread writer([&]
+    engine::process::Command child;
+    child.argv = {command.arguments.front(), "-c", "credential.interactive=never"};
+    child.argv.insert(child.argv.end(), command.arguments.begin() + 1, command.arguments.end());
+    child.environment = {{"GIT_TERMINAL_PROMPT", "0"}};
+    child.mergeStdErr = false;
+    struct Capture
     {
-      DWORD wrote = 0;
-      std::size_t pos = 0;
-      while (pos < command.standardInput.size())
-      {
-        const auto count = static_cast<DWORD>(std::min<std::size_t>(
-          command.standardInput.size() - pos, 1u << 20));
-        if (!WriteFile(inWrite, command.standardInput.data() + pos, count, &wrote, nullptr) || !wrote)
+      std::string out, err;
+      std::atomic<bool> exceeded{false};
+      std::chrono::steady_clock::time_point deadline;
+    } capture{{}, {}, false, std::chrono::steady_clock::now() + std::chrono::minutes(5)};
+    engine::process::ObservationOptions options;
+    options.standardInput = command.standardInput;
+    options.ownProcessGroup = true;
+    options.forwardInterrupts = true;
+    options.retainedBytes = 0;
+    options.sink = {
+        &capture,
+        [](void *opaque, engine::process::OutputStream stream, std::string_view bytes) noexcept
         {
-          break;
-        }
-        pos += wrote;
-      }
-      CloseHandle(inWrite);
-    });
-    auto reader = [](HANDLE handle, std::string &target)
+          auto &state = *static_cast<Capture *>(opaque);
+          auto &destination =
+              stream == engine::process::OutputStream::stdout_stream ? state.out : state.err;
+          const auto limit = stream == engine::process::OutputStream::stdout_stream ? protocolLimit
+                                                                                    : 1024u * 1024u;
+          if (bytes.size() > limit - destination.size())
+          {
+            state.exceeded.store(true);
+            return false;
+          }
+          try
+          {
+            destination.append(bytes);
+          }
+          catch (...)
+          {
+            state.exceeded.store(true);
+            return false;
+          }
+          return true;
+        }};
+    options.stopContext = &capture;
+    options.pollStop = [](void *opaque) noexcept
     {
-      char buffer[8192];
-      DWORD got = 0;
-      while (ReadFile(handle, buffer, sizeof(buffer), &got, nullptr) && got)
-      {
-        target.append(buffer, got);
-      }
-      CloseHandle(handle);
+      auto &state = *static_cast<Capture *>(opaque);
+      return state.exceeded.load() || std::chrono::steady_clock::now() >= state.deadline;
     };
-    std::thread outReader(reader, outRead, std::ref(result.standardOutput));
-    std::thread errReader(reader, errRead, std::ref(result.standardError));
-    WaitForSingleObject(process.hProcess, INFINITE); DWORD code = 127; GetExitCodeProcess(process.hProcess, &code);
-    result.exitCode = static_cast<int>(code); writer.join(); outReader.join(); errReader.join();
-    CloseHandle(process.hThread); CloseHandle(process.hProcess); return result;
-#else
-    int inPipe[2]{-1, -1}, outPipe[2]{-1, -1}, errPipe[2]{-1, -1};
-    const auto closePipes = [&]
-    {
-      for (const auto fd : {inPipe[0], inPipe[1], outPipe[0], outPipe[1], errPipe[0], errPipe[1]})
-        if (fd >= 0)
-          ::close(fd);
-    };
-    if (::pipe(inPipe) || ::pipe(outPipe) || ::pipe(errPipe))
-    {
-      closePipes();
-      return {};
-    }
-    std::vector<char *> argv;
-    argv.reserve(arguments.size() + 1);
-    for (const auto &arg : arguments)
-      argv.push_back(const_cast<char *>(arg.c_str()));
-    argv.push_back(nullptr);
-    const pid_t pid = ::fork();
-    if (pid < 0)
-    {
-      closePipes();
-      return {};
-    }
-    if (pid == 0)
-    {
-      (void)::dup2(inPipe[0], STDIN_FILENO); (void)::dup2(outPipe[1], STDOUT_FILENO); (void)::dup2(errPipe[1], STDERR_FILENO);
-      ::close(inPipe[0]); ::close(inPipe[1]); ::close(outPipe[0]); ::close(outPipe[1]); ::close(errPipe[0]); ::close(errPipe[1]);
-      (void)::setenv("GIT_TERMINAL_PROMPT", "0", 1);
-      ::execvp(argv[0], argv.data()); _exit(127);
-    }
-    ::close(inPipe[0]); ::close(outPipe[1]); ::close(errPipe[1]);
-    GitCommandResult result; result.started = true;
-    auto writeInput = [&] {
-      sigset_t blockedSignals;
-      (void)sigemptyset(&blockedSignals);
-      (void)sigaddset(&blockedSignals, SIGPIPE);
-      (void)::pthread_sigmask(SIG_BLOCK, &blockedSignals, nullptr);
-      std::size_t pos = 0;
-      while (pos < command.standardInput.size())
-      {
-        const auto amount = ::write(inPipe[1], command.standardInput.data() + pos,
-          command.standardInput.size() - pos);
-        if (amount < 0 && errno == EINTR)
-        {
-          continue;
-        }
-        if (amount <= 0)
-        {
-          break;
-        }
-        pos += static_cast<std::size_t>(amount);
-      }
-      ::close(inPipe[1]); };
-    auto readOutput = [](int fd, std::string &target)
-    {
-      char buffer[8192];
-      for (;;)
-      {
-        const auto amount = ::read(fd, buffer, sizeof(buffer));
-        if (amount < 0 && errno == EINTR)
-        {
-          continue;
-        }
-        if (amount <= 0)
-        {
-          break;
-        }
-        target.append(buffer, static_cast<std::size_t>(amount));
-      }
-      ::close(fd);
-    };
-    std::thread writer(writeInput), outReader(readOutput, outPipe[0], std::ref(result.standardOutput)),
-      errReader(readOutput, errPipe[0], std::ref(result.standardError));
-    int status = 0;
-    pid_t waited = -1;
-    do { waited = ::waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
-    writer.join(); outReader.join(); errReader.join();
-    if (waited < 0) return {};
-    result.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 128; return result;
-#endif
+    const auto result = engine::process::observe(child, options);
+    if (!result.started || result.interrupted || !result.inputComplete || !result.captureComplete ||
+        result.sinkClosed || capture.exceeded.load())
+      return {result.started,
+              127,
+              {},
+              "Git acquisition exceeded its resource policy or process observation failed"};
+    return {true, result.exitCode, std::move(capture.out), std::move(capture.err)};
   }
 
   GitObjectTreeReadResult read_git_object_tree(

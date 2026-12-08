@@ -19,6 +19,7 @@ command gate also invokes `vix help <command>` for every canonical command.
 | `update` | main | yes | UpdateCommand | — | REGISTERED | vix_cli_mutation_command_contracts |
 | `install` | main | yes | InstallCommand | — | REGISTERED | vix_cli_install_reconciliation_contract |
 | `publish` | main | yes | PublishCommand | — | REGISTERED | vix_cli_native_package_publication_tests |
+| `plugin` | main | yes | Managed plugins | — | REGISTERED | vix_cli_managed_plugins |
 | `upgrade` | main | yes | UpgradeCommand | — | REGISTERED | vix_cli_distribution_runtime_tests |
 
 `help` and `version` are CLI infrastructure routes, not public commands. No

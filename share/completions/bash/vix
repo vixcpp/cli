@@ -1,6 +1,14 @@
-# Bash completion for the current Vix CLI.
+# Bash completion for the current Vix CLI. Never execute plugins to complete.
 _vix_complete() {
-  local commands="new init build run test dev fmt add remove update install publish upgrade"
-  COMPREPLY=( $(compgen -W "$commands" -- "${COMP_WORDS[COMP_CWORD]}") )
+  local commands="new init build run test dev fmt add remove update install publish upgrade plugin"
+  local choices=""
+  if [[ "$COMP_CWORD" == 1 ]]; then
+    choices="$commands"
+  elif [[ "${COMP_WORDS[1]}" == plugin && "$COMP_CWORD" == 2 ]]; then
+    choices="install update remove list"
+  elif [[ "${COMP_WORDS[1]}" == plugin && "${COMP_WORDS[2]}" == install ]]; then
+    choices="--branch --tag --commit"
+  fi
+  COMPREPLY=( $(compgen -W "$choices" -- "${COMP_WORDS[COMP_CWORD]}") )
 }
 complete -F _vix_complete vix

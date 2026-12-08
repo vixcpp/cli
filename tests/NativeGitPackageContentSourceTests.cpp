@@ -692,8 +692,18 @@ static void partial_pipe_failure_retires_descriptors()
 }
 #endif
 
-int main()
+int main(int argc, char **argv)
 {
+  if (argc > 1)
+  {
+    std::cerr << std::string(2 * 1024 * 1024, 'e');
+    return 0;
+  }
+  NativeGitCommandRunner boundedRunner;
+  const auto oversized = boundedRunner.run({{std::filesystem::absolute(argv[0]).string()}, {}});
+  assert(oversized.started && oversized.exitCode != 0 && oversized.standardOutput.empty());
+  assert(oversized.standardError.size() < 1024);
+
 #ifdef __linux__
   partial_pipe_failure_retires_descriptors();
 #endif

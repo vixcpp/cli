@@ -27,6 +27,7 @@
 #include <vix/cli/commands/UpgradeCommand.hpp>
 
 #include <stdexcept>
+#include <vix/cli/plugins/Managed.hpp>
 
 namespace vix::cli::dispatch
 {
@@ -36,6 +37,8 @@ namespace vix::cli::dispatch
     {
       map_.emplace(e.name, std::move(e));
     };
+    add({"plugin", "System", "Manage explicitly installed executable plugins", [](const Args &a)
+         { return vix::cli::plugins::manage(a); }, []() { return vix::cli::plugins::help(); }});
     // Project
     add({"new",
          "Project",

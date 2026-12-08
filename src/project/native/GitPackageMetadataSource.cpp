@@ -44,11 +44,15 @@ namespace vix::cli::project::native
       return checked.started && checked.exitCode == 0;
     }
 
-    GitQueryResult failed(std::string message)
-    { return {GitQueryStatus::failed, std::nullopt, std::move(message)}; }
+    GitSourceTreeResult failed(std::string message)
+    {
+      return {GitQueryStatus::failed, std::nullopt, {}, std::move(message)};
+    }
 
-    GitQueryResult missing(std::string message)
-    { return {GitQueryStatus::not_found, std::nullopt, std::move(message)}; }
+    GitSourceTreeResult missing(std::string message)
+    {
+      return {GitQueryStatus::not_found, std::nullopt, {}, std::move(message)};
+    }
 
     std::optional<std::string> package_contract_bytes(const CanonicalPackageTree &tree)
     {
@@ -62,8 +66,9 @@ namespace vix::cli::project::native
     }
   }
 
-  GitQueryResult GitPackageMetadataSource::resolve_git(
-    const GitPackageIdentity &identity, const GitRevisionRequirement &revision)
+  GitSourceTreeResult
+  GitPackageMetadataSource::acquire_source_tree(const GitPackageIdentity &identity,
+                                                const GitRevisionRequirement &revision)
   {
     if (!identity.repositoryRoot || identity.normalizedRepository.empty() ||
         identity.normalizedRepository.find_first_of("\r\n") != std::string::npos ||
@@ -163,20 +168,32 @@ namespace vix::cli::project::native
     const auto objectTree = read_git_object_tree(runner_, gitDir, fullCommit);
     if (objectTree.status != GitObjectTreeReadStatus::available || !objectTree.tree)
       return failed(objectTree.diagnostic.empty() ? "could not inspect exact Git commit objects" : objectTree.diagnostic);
-    const auto contractBytes = package_contract_bytes(*objectTree.tree);
-    if (!contractBytes) return failed("exact Git commit is missing a regular vix.package.toml at repository root");
+    return {GitQueryStatus::found, std::move(objectTree.tree), std::move(fullCommit), {}};
+  }
+
+  GitQueryResult GitPackageMetadataSource::resolve_git(const GitPackageIdentity &identity,
+                                                       const GitRevisionRequirement &revision)
+  {
+    const auto acquired = acquire_source_tree(identity, revision);
+    if (acquired.status != GitQueryStatus::found || !acquired.tree)
+      return {acquired.status, std::nullopt, acquired.diagnostic};
+    const auto failure = [](std::string message) -> GitQueryResult
+    { return {GitQueryStatus::failed, std::nullopt, std::move(message)}; };
+    const auto contractBytes = package_contract_bytes(*acquired.tree);
+    if (!contractBytes)
+      return failure("exact Git commit is missing a regular vix.package.toml at repository root");
     const auto parsedContract = parse_package_contract_text(*contractBytes, "Git vix.package.toml");
     if (!parsedContract.valid() || !parsedContract.value || !validate_package_contract(*parsedContract.value).valid())
-      return failed("exact Git vix.package.toml is malformed or semantically invalid");
+      return failure("exact Git vix.package.toml is malformed or semantically invalid");
     if (!std::holds_alternative<GitPackageContractIdentity>(parsedContract.value->identity))
-      return failed("exact Git vix.package.toml declares a non-Git package identity");
-    const auto canonical = canonicalize_package_content_tree(*objectTree.tree);
+      return failure("exact Git vix.package.toml declares a non-Git package identity");
+    const auto canonical = canonicalize_package_content_tree(*acquired.tree);
     if (!canonical.valid() || !canonical.contentId)
-      return failed("exact Git package tree cannot be represented by the P10O canonical contract");
-
+      return failure("exact Git package tree cannot be represented by the P10O canonical contract");
     return {GitQueryStatus::found,
-      GitResolution{identity.normalizedRepository, revision, std::move(fullCommit),
-        canonical.contentId->digest(), *parsedContract.value}, {}};
+            GitResolution{identity.normalizedRepository, revision, acquired.commit,
+                          canonical.contentId->digest(), *parsedContract.value},
+            {}};
   }
 
   GitDefaultBranchResult GitPackageMetadataSource::discover_default_branch(

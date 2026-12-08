@@ -9,7 +9,7 @@ MANIFEST="$ROOT/tests/contracts/CommandCoverage.md"
 CLI="${1:-}"
 
 mapfile -t commands < <(sed -n 's/^[[:space:]]*add({"\([^"]*\)".*/\1/p' "$DISPATCH" | sort -u)
-expected_commands=(add build dev fmt init install new publish remove run test update upgrade)
+expected_commands=(add build dev fmt init install new plugin publish remove run test update upgrade)
 expected_sorted="$(printf '%s\n' "${expected_commands[@]}" | sort)"
 actual_sorted="$(printf '%s\n' "${commands[@]}")"
 [[ "$actual_sorted" == "$expected_sorted" ]] || {
@@ -38,7 +38,7 @@ for command in "${commands[@]}"; do
   esac
 done
 
-for command in new init build run test dev fmt add remove update install publish upgrade; do
+for command in new init build run test dev fmt add remove update install publish upgrade plugin; do
   grep -Fq "add({\"$command\"" "$DISPATCH" || {
     echo "Required canonical command is not registered: $command" >&2
     exit 1
@@ -48,7 +48,7 @@ done
 for completion in bash/vix zsh/_vix fish/vix.fish; do
   file="$ROOT/share/completions/$completion"
   [[ -f "$file" ]] || { echo "Missing shell completion asset: $completion" >&2; exit 1; }
-  for command in new init build run test dev fmt add remove update install publish upgrade; do
+  for command in new init build run test dev fmt add remove update install publish upgrade plugin; do
     grep -Eq "(^|[^[:alnum:]_-])$command([^[:alnum:]_-]|$)" "$file" || {
       echo "Shell completion omits canonical command $command: $completion" >&2; exit 1; }
   done

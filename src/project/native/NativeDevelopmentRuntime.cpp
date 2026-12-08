@@ -44,6 +44,7 @@ namespace vix::cli::project::native
     struct PreparedNativeBuild
     {
       NativeProject project;
+      std::string configurationEvidence;
       Lockfile lock;
       std::vector<MaterializedLockedPackage> packages;
       fs::path projectRoot;
@@ -472,6 +473,26 @@ namespace vix::cli::project::native
         const auto result = hooks->execute(argv, cwd, diagnosticMode);
         return {result.success, result.exitCode, {}, result.output, result.diagnostic, !result.output.empty()};
       }
+      if (hooks && hooks->forwardInterrupts)
+      {
+        namespace process = vix::engine::process;
+        auto command = execution_command(std::move(argv), cwd, diagnosticMode);
+        command.mergeStdErr = false;
+        process::ObservationOptions options;
+        options.ownProcessGroup = true;
+        options.forwardInterrupts = true;
+        options.stopRequested = hooks->stopRequested;
+        options.retainedBytes = 1024 * 1024;
+        const auto observed = process::observe(command, options);
+        const bool complete = observed.captureComplete && observed.evidenceComplete;
+        return {observed.started,
+                !complete && observed.exitCode == 0 ? 1 : observed.exitCode,
+                {},
+                observed.stdoutEvidence + observed.stderrEvidence,
+                complete ? observed.errorMessage
+                         : "Native configuration observation was interrupted or incomplete",
+                observed.stdoutBytes != 0 || observed.stderrBytes != 0};
+      }
       if (hooks && hooks->stopRequested)
       {
         namespace process = vix::engine::process;
@@ -599,6 +620,7 @@ namespace vix::cli::project::native
           root, preset->buildType == "Release" ? "release" : "development",
           native_platform_identity(), native_toolchain_identity(root),
           preset->generator, diagnosticMode);
+      prepared.configurationEvidence = native_build_context_metadata(context, {});
       prepared.sourceRoot = context.generatedSourceDir;
       prepared.buildRoot = context.backendDir;
       if (clean)
@@ -829,7 +851,9 @@ namespace vix::cli::project::native
           if (!preset->buildType.empty())
             configure.push_back("-DCMAKE_BUILD_TYPE=" + preset->buildType);
           configure.push_back("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON");
-          const auto configured = execute(std::move(configure));
+          const auto configured = hooks && hooks->forwardInterrupts
+                                      ? execute(std::move(configure), root, hooks)
+                                      : execute(std::move(configure));
           if (!configured.success())
           {
             diagnostic = configured.errorMessage.empty() ? configured.output : configured.errorMessage;
@@ -928,6 +952,11 @@ namespace vix::cli::project::native
       processCommand.mergeStdErr = false;
       vix::engine::process::ObservationOptions observationOptions;
       observationOptions.retainedBytes = 1024 * 1024;
+      if (hooks && hooks->forwardInterrupts)
+      {
+        observationOptions.forwardInterrupts = true;
+        observationOptions.ownProcessGroup = true;
+      }
       if (hooks && hooks->stopRequested)
       {
         observationOptions.stopRequested = hooks->stopRequested;
@@ -1076,7 +1105,8 @@ namespace vix::cli::project::native
         return failure("configured TargetArtifact is missing after backend freshness check", 1,
                        NativeDevelopmentErrorCode::artifact_unavailable);
     }
-    auto result = success();
+    auto result = built;
+    result.buildConfiguration = prepared->configurationEvidence;
     result.artifactPath = std::move(artifactPath);
     return result;
   }

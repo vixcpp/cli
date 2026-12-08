@@ -135,6 +135,12 @@ requirement = { compatible = "1.0.0" }
     GitPackageMetadataSource source{workRoot, runner};
     const GitPackageIdentity identity{"https://example.invalid/repository.git", true};
 
+    runner.includeContract = false;
+    const auto root = source.acquire_source_tree(identity, CommitRevision{commitOid});
+    assert(root.status == GitQueryStatus::found && root.tree && root.commit == commitOid);
+    assert(source.resolve_git(identity, CommitRevision{commitOid}).status ==
+           GitQueryStatus::failed);
+    runner.includeContract = true;
     const auto commit = source.resolve_git(identity, CommitRevision{commitOid});
     assert(commit.status == GitQueryStatus::found && commit.resolution);
     assert(commit.resolution->commit == commitOid);

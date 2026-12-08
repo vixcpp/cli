@@ -55,6 +55,8 @@ namespace vix::cli::project::native
     bool captureComplete{true};
     unsigned long long runtimeProcessId{0};
     int terminatingSignal{0};
+    std::string
+        buildConfiguration{};     // Authoritative native context metadata for artifact consumers.
     bool runtimePresented{false}; // command-owned runner forwarded streams/status
     [[nodiscard]] bool success() const noexcept { return exitCode == 0; }
   };
@@ -91,6 +93,9 @@ namespace vix::cli::project::native
     std::function<NativeDevelopmentCallbackResult(
         const std::vector<std::string> &, const std::filesystem::path &,
         vix::engine::SanitizerMode)> execute;
+    // Opt-in CLI management supervision; existing Run/Test cancellation owners
+    // retain their current policy unless explicitly requested.
+    bool forwardInterrupts{false};
   };
 
   [[nodiscard]] NativeDevelopmentResult build_native_project(

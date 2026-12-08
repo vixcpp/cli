@@ -22,7 +22,8 @@ namespace
     entry.path = std::move(path);
     entry.kind = CanonicalPackageEntryKind::file;
     entry.executable = executable;
-    for (const unsigned char byte : bytes) entry.content.push_back(static_cast<std::byte>(byte));
+    for (const char byte : bytes)
+      entry.content.push_back(static_cast<std::byte>(static_cast<unsigned char>(byte)));
     return entry;
   }
 
@@ -69,6 +70,17 @@ namespace
     const auto binaryResult = digest(binary);
     assert(binaryResult.valid());
     assert(binaryResult.contentId->digest() == "sha256:b17df7f4477641653766ecf5ea571f17f6d5c99fc9538f2da8d796a26b7ddc00");
+    auto allBytes = file("all.bin", "");
+    for (unsigned index = 0; index < 4096; ++index)
+      allBytes.content.push_back(static_cast<std::byte>(index % 256));
+    const auto encoded = digest({{allBytes}});
+    assert(encoded.valid());
+    // Reference computed independently from the canonical byte domain with Python hashlib.
+    assert(encoded.contentId->digest() ==
+           "sha256:f6ad798ebf424c3cf323811a84ec657cfb0920b2aab40aca38de844499c2d7b2");
+    const auto decoded = parse_canonical_package_content(*encoded.canonicalBytes);
+    assert(decoded.valid() && decoded.tree->entries.size() == 1);
+    assert(decoded.tree->entries.front().content == allBytes.content);
 
     const auto nonExecutable = digest({{file("script.sh", "echo hi\n", false)}});
     const auto executable = digest({{file("script.sh", "echo hi\n", true)}});

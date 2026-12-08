@@ -44,7 +44,8 @@ namespace
     entry.path = std::move(path);
     entry.kind = CanonicalPackageEntryKind::file;
     entry.executable = executable;
-    for (const unsigned char byte : bytes) entry.content.push_back(static_cast<std::byte>(byte));
+    for (const char byte : bytes)
+      entry.content.push_back(static_cast<std::byte>(static_cast<unsigned char>(byte)));
     return entry;
   }
 
@@ -131,6 +132,15 @@ namespace
     }
     FilesystemPackageContentStore reopened{root.path()};
     assert(reopened.inspect(*encoded.contentId).value == PackageContentAvailability::available);
+    auto snapshot = reopened.read_canonical_object(*encoded.contentId);
+    assert(snapshot.valid() && snapshot.verifiedTree);
+    const auto roundtrip = canonical(*snapshot.verifiedTree);
+    assert(roundtrip.valid() && roundtrip.canonicalBytes == snapshot.canonicalBytes);
+    assert(roundtrip.contentId == encoded.contentId);
+    // Snapshot ownership never becomes a cache of filesystem integrity.
+    write_bytes(expectedPath, "corrupted after verified read");
+    assert(!reopened.read_canonical_object(*encoded.contentId).valid());
+    assert(canonical(*snapshot.verifiedTree).canonicalBytes == encoded.canonicalBytes);
   }
 
   void multiple_instances_and_cross_context_reuse_test()

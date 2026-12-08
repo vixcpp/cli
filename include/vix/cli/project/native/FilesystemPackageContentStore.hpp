@@ -18,6 +18,8 @@ namespace vix::cli::project::native
   {
     std::optional<std::string> canonicalBytes;
     std::vector<PackageContentIssue> issues;
+    // The strict parser verified this tree and its canonical bytes against the requested ID.
+    std::optional<CanonicalPackageTree> verifiedTree{};
     [[nodiscard]] bool valid() const noexcept { return canonicalBytes.has_value() && issues.empty(); }
   };
 

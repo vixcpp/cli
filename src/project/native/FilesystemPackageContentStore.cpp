@@ -217,6 +217,7 @@ namespace vix::cli::project::native
       ObjectReadState state{ObjectReadState::missing};
       std::string bytes;
       std::string message;
+      std::optional<CanonicalPackageTree> verifiedTree{};
     };
 
     ObjectRead read_object(const fs::path &path, const PackageContentId &id)
@@ -233,15 +234,18 @@ namespace vix::cli::project::native
       if (!input) return {ObjectReadState::io_error, {}, "cannot open content object"};
       std::string bytes{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
       if (input.bad()) return {ObjectReadState::io_error, {}, "cannot read complete content object"};
+      // Reject corrupted storage before allocating a parsed tree. The parser then
+      // proves exact canonical encoding; its result needs no third encoding/hash.
       if (sha256_digest(bytes) != id.digest())
         return {ObjectReadState::corrupt, {}, "content object SHA-256 does not match its content ID"};
-
-      const auto parsed = parse_canonical_package_content(bytes);
-      if (!parsed.valid()) return {ObjectReadState::corrupt, {}, "content object is not valid canonical P10O encoding"};
-      const auto canonical = canonicalize_package_content_tree(*parsed.tree);
-      if (!canonical.valid() || canonical.contentId->digest() != id.digest() || *canonical.canonicalBytes != bytes)
-        return {ObjectReadState::corrupt, {}, "content object failed canonical round-trip validation"};
-      return {ObjectReadState::valid, std::move(bytes), {}};
+      auto parsed = parse_canonical_package_content(bytes);
+      if (!parsed.valid())
+        return {
+            ObjectReadState::corrupt, {}, "content object is not valid canonical P10O encoding"};
+      if (*parsed.contentId != id)
+        return {
+            ObjectReadState::corrupt, {}, "content object SHA-256 does not match its content ID"};
+      return {ObjectReadState::valid, std::move(bytes), {}, std::move(parsed.tree)};
     }
 
     enum class PublishState { published, already_exists, failed };
@@ -420,11 +424,11 @@ namespace vix::cli::project::native
     const auto path = object_path(root, id);
     if (!prepare_managed_directory(root, path.parent_path(), error))
       return {std::nullopt, {store_issue(PackageContentIssueCode::package_content_store_io_error, id, std::move(error))}};
-    const auto read = read_object(path, id);
+    auto read = read_object(path, id);
     switch (read.state)
     {
     case ObjectReadState::valid:
-      return {read.bytes, {}};
+      return {std::move(read.bytes), {}, std::move(read.verifiedTree)};
     case ObjectReadState::missing:
       return {std::nullopt, {store_issue(PackageContentIssueCode::package_content_unavailable, id,
         "verified package content is missing from P10P")}};

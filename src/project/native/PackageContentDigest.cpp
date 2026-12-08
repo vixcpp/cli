@@ -118,9 +118,9 @@ namespace vix::cli::project::native
         if (!consume("content=")) return false;
         std::size_t length = 0;
         if (!decimal(':', length) || length > input_.size() - position_) return false;
-        value.reserve(length);
-        for (std::size_t index = 0; index < length; ++index)
-          value.push_back(static_cast<std::byte>(static_cast<unsigned char>(input_[position_ + index])));
+        value.resize(length);
+        if (length != 0)
+          std::memcpy(value.data(), input_.data() + position_, length);
         position_ += length;
         return consume("\n");
       }
@@ -230,13 +230,8 @@ namespace vix::cli::project::native
         output += "type=4:file\n";
         output += entry.executable ? "executable=1:1\n" : "executable=1:0\n";
         output += "content=" + std::to_string(entry.content.size()) + ":";
-        for (const auto byte : entry.content)
-        {
-          const auto value = std::to_integer<unsigned char>(byte);
-          char encodedByte{};
-          std::memcpy(&encodedByte, &value, 1u);
-          output.push_back(encodedByte);
-        }
+        if (!entry.content.empty())
+          output.append(reinterpret_cast<const char *>(entry.content.data()), entry.content.size());
         output.push_back('\n');
         break;
       case CanonicalPackageEntryKind::symlink:

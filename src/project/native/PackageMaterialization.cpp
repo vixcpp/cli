@@ -384,19 +384,22 @@ namespace vix::cli::project::native
   PackageMaterializationResult materialize_package_content(const PackageContentId &id,
     const FilesystemPackageContentStore &store, const fs::path &destinationRoot)
   {
-    const auto stored = store.read_canonical_object(id);
+    auto stored = store.read_canonical_object(id);
     if (!stored.valid())
       return failure(issue(PackageMaterializationErrorCode::content_store_failure,
         "could not read verified P10P package content", stored.issues));
 
-    const auto parsed = parse_canonical_package_content(*stored.canonicalBytes);
-    if (!parsed.valid() || !parsed.tree || !parsed.contentId || *parsed.contentId != id)
+    // The concrete store has already validated exact canonical encoding and ID.
+    // Keep that owned snapshot alive while checking/writing the filesystem tree.
+    if (!stored.verifiedTree)
       return failure(issue(PackageMaterializationErrorCode::invalid_content,
-        "P10P payload is not the expected canonical P10O object"));
+                           "P10P read did not return a verified canonical tree"));
 
+    stored.canonicalBytes
+        .reset(); // The tree owns its bytes; materialization needs no encoded copy.
     std::map<std::string, const CanonicalPackageEntry *> leaves;
     std::set<std::string> directories;
-    if (!expected_tree(*parsed.tree, leaves, directories))
+    if (!expected_tree(*stored.verifiedTree, leaves, directories))
       return failure(issue(PackageMaterializationErrorCode::invalid_content,
         "canonical package content contains duplicate paths"));
 
@@ -443,7 +446,7 @@ namespace vix::cli::project::native
         "could not reserve a temporary sibling for package materialization"));
     staging.owned = true;
 
-    if (!create_stage_tree(staging.path, *parsed.tree, directories, diagnostic))
+    if (!create_stage_tree(staging.path, *stored.verifiedTree, directories, diagnostic))
       return failure(issue(PackageMaterializationErrorCode::filesystem_failure, std::move(diagnostic)));
 
     ec.clear();

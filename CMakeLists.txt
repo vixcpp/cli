@@ -72,6 +72,9 @@ list(REMOVE_DUPLICATES CLI_SOURCES)
 
 add_executable(vix_cli ${CLI_SOURCES})
 add_executable(vix::cli ALIAS vix_cli)
+if(WIN32)
+  target_link_libraries(vix_cli PRIVATE advapi32)
+endif()
 
 # First-install bootstrap, deliberately separate from the public vix command
 # surface. It reuses the same distribution verification/runtime sources.

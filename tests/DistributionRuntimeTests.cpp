@@ -4,12 +4,14 @@
 
 #include <algorithm>
 #include <array>
+#include <barrier>
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <zlib.h>
@@ -63,6 +65,7 @@ namespace
     int calls{0};
     bool fail{false};
     bool omitRequiredStructure{false};
+    bool executable{true};
     Result<fs::path> extract(ArchiveFormat, const fs::path &, const fs::path &staging) override
     {
       ++calls;
@@ -76,6 +79,10 @@ namespace
         fs::create_directories(root / "include", ec);
         fs::create_directories(root / "lib" / "cmake" / "Vix", ec);
         std::ofstream(root / "bin" / "vix", std::ios::binary) << "executable-not-run";
+        if (executable)
+          fs::permissions(root / "bin" / "vix",
+                          fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec,
+                          fs::perm_options::replace, ec);
         std::ofstream(root / "lib" / "cmake" / "Vix" / "VixConfig.cmake", std::ios::binary)
             << "# fake installed Vix package\n";
       }
@@ -160,11 +167,13 @@ namespace
     return root;
   }
 
-  fs::path write_receipt(const fs::path &root, InstallKind kind = InstallKind::managed)
+  fs::path write_receipt(const fs::path &root, InstallKind kind = InstallKind::managed,
+                         const std::string &generation = "current")
   {
     const auto host = parse_host_platform("x86_64-linux-gnu");
     assert(host.valid());
-    InstallReceipt receipt{1, "current", {2, 3, 0, {}}, *host.value, "stable", kind, {}, root.generic_string()};
+    InstallReceipt receipt{1,    generation, {2, 3, 0, {}},        *host.value, "stable",
+                           kind, {},         root.generic_string()};
     if (kind == InstallKind::external) receipt.externalOwner = "test-manager";
     const auto bytes = serialize_install_receipt(receipt);
     assert(bytes.valid());
@@ -206,6 +215,45 @@ namespace
     assert(source.calls == 1 && fetcher.calls == 1 && extractor.calls == 1);
     assert(activator.activations == 1 && activator.active == std::optional<std::string>{"2.4.0"});
     assert(!fs::exists(root / "target-sdks"));
+  }
+
+  fs::path write_minimal_distribution_archive(const fs::path &path)
+  {
+    std::string tar;
+    const auto appendFile =
+        [&](const std::string &name, const std::string &body, const char *modeText)
+    {
+      std::array<char, 512> header{};
+      std::copy(name.begin(), name.end(), header.begin());
+      std::copy_n(modeText, 7, header.begin() + 100);
+      const int size =
+          std::snprintf(header.data() + 124, 12, "%011o", static_cast<unsigned>(body.size()));
+      assert(size == 11);
+      std::fill(header.begin() + 148, header.begin() + 156, ' ');
+      header[156] = '0';
+      std::copy_n("ustar\0", 6, header.begin() + 257);
+      unsigned checksum = 0;
+      for (const auto byte : header)
+        checksum += static_cast<unsigned char>(byte);
+      const int checksumSize = std::snprintf(header.data() + 148, 7, "%06o", checksum);
+      assert(checksumSize == 6);
+      header[154] = '\0';
+      header[155] = ' ';
+      tar.append(header.data(), header.size());
+      tar += body;
+      tar.resize((tar.size() + 511) / 512 * 512, '\0');
+    };
+    appendFile("bin/vix", "fixture executable contents", "0000755");
+    appendFile("share/vix/distribution/source.toml", "format = 1\n", "0000644");
+    tar.resize(tar.size() + 1024, '\0');
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+    gzFile output = gzopen(path.string().c_str(), "wb");
+    assert(output);
+    const int count = gzwrite(output, tar.data(), static_cast<unsigned>(tar.size()));
+    assert(count == static_cast<int>(tar.size()));
+    assert(gzclose(output) == Z_OK);
+    return path;
   }
 
   void unsupported_component_keeps_host_upgrade_fail_closed(const std::string &label, ReleaseComponent component)
@@ -301,6 +349,59 @@ int main()
     const std::string receiptBytes{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
     const auto parsed = parse_install_receipt(receiptBytes);
     assert(parsed.valid() && (parsed.value->version == vix::cli::project::native::Version{2, 4, 0, {}}));
+    assert(!fs::exists(root / "staging" / "2.4.0"));
+  }
+
+  {
+    const auto root = make_root("reconcile-receipt-after-interruption");
+    const auto receipt = write_receipt(root);
+    const auto trust = write_trust(root);
+    FakeSource source;
+    source.value = signed_fixture(archiveBytes, "current", std::nullopt, {2, 4, 0, {}});
+    FakeFetcher fetcher;
+    FakeExtractor extractor;
+    FakeActivator activator;
+    activator.active = "2.4.0";
+    UpgradeRuntime runtime{source, fetcher, extractor, activator};
+    const auto result = runtime.run(receipt, trust, *host.value);
+    assert(result.valid() && result.value->kind == RuntimeOutcomeKind::already_current);
+    assert(source.calls == 1 && fetcher.calls == 0 && extractor.calls == 0);
+    std::ifstream input(receipt, std::ios::binary);
+    const std::string synchronizedReceipt{std::istreambuf_iterator<char>{input},
+                                          std::istreambuf_iterator<char>{}};
+    const auto parsed = parse_install_receipt(synchronizedReceipt);
+    assert(parsed.valid() &&
+           parsed.value->version == (vix::cli::project::native::Version{2, 4, 0, {}}));
+  }
+
+  {
+    const auto root = make_root("real-archive-upgrade");
+    const auto receipt = write_receipt(root);
+    const auto trust = write_trust(root);
+    const auto archivePath = write_minimal_distribution_archive(root / "fixture-release.tar.gz");
+    std::ifstream archiveInput(archivePath, std::ios::binary);
+    const std::string signedArchiveBytes{std::istreambuf_iterator<char>{archiveInput},
+                                         std::istreambuf_iterator<char>{}};
+    FakeSource source;
+    source.value = signed_fixture(signedArchiveBytes);
+    FakeFetcher fetcher;
+    fetcher.bytes = signedArchiveBytes;
+    SafeTarGzExtractor safeExtractor;
+    FakeActivator activator;
+    UpgradeRuntime runtime{source, fetcher, safeExtractor, activator};
+    const auto result = runtime.run(receipt, trust, *host.value);
+    assert(result.valid() && result.value->kind == RuntimeOutcomeKind::upgraded);
+    assert(source.calls == 1 && fetcher.calls == 1);
+    const auto installedExecutable = root / "versions" / "2.4.0" / "bin" / "vix";
+    assert(fs::is_regular_file(installedExecutable));
+#if !defined(_WIN32)
+    assert((fs::status(installedExecutable).permissions() & fs::perms::owner_exec) !=
+           fs::perms::none);
+#endif
+    std::ifstream installedSource(root / "versions" / "2.4.0" / "share" / "vix" / "distribution" /
+                                  "source.toml");
+    assert(installedSource.good());
+    assert(!fs::exists(root / "staging" / "2.4.0"));
   }
 
   {
@@ -395,6 +496,7 @@ int main()
     const auto result = runtime.run(receipt, trust, *host.value);
     assert(!result.valid() && result.error->code == ErrorCode::activation_failed);
     assert(activator.active == std::optional<std::string>{"2.3.0"} && activator.rollbacks == 1);
+    assert(!fs::exists(root / "versions" / "2.4.0"));
   }
 
   {
@@ -429,19 +531,37 @@ int main()
     assert(activator.activations == 0 && activator.active == std::optional<std::string>{"2.3.0"});
   }
 
+#if !defined(_WIN32)
   {
-    const auto root = make_root("wrong-generation");
+    const auto root = make_root("non-executable-artifact");
     const auto receipt = write_receipt(root);
     const auto trust = write_trust(root);
     FakeSource source;
-    source.value = signed_fixture(archiveBytes, "vix2");
+    source.value = signed_fixture(archiveBytes);
+    FakeFetcher fetcher;
+    FakeExtractor fakeExtractor;
+    fakeExtractor.executable = false;
+    FakeActivator activator;
+    UpgradeRuntime runtime{source, fetcher, fakeExtractor, activator};
+    const auto result = runtime.run(receipt, trust, *host.value);
+    assert(!result.valid() && result.error->code == ErrorCode::invalid_distribution);
+    assert(activator.activations == 0 && activator.active == std::optional<std::string>{"2.3.0"});
+  }
+#endif
+
+  {
+    const auto root = make_root("wrong-generation");
+    const auto receipt = write_receipt(root, InstallKind::managed, "vix2");
+    const auto trust = write_trust(root);
+    FakeSource source;
+    source.value = signed_fixture(archiveBytes);
     FakeFetcher fetcher;
     FakeExtractor extractor;
     FakeActivator activator;
     UpgradeRuntime runtime{source, fetcher, extractor, activator};
     const auto result = runtime.run(receipt, trust, *host.value);
     assert(!result.valid() && result.error->code == ErrorCode::wrong_generation);
-    assert(fetcher.calls == 0 && extractor.calls == 0);
+    assert(source.calls == 0 && fetcher.calls == 0 && extractor.calls == 0);
   }
 
   {
@@ -489,6 +609,64 @@ int main()
   const auto symlinkEscape = write_tar_gz(archiveRoot / "symlink.tar.gz", "bin/escape", '2', "../../outside");
   const auto rejectedSymlink = extractor.extract(ArchiveFormat::tar_gz, symlinkEscape, archiveRoot / "symlink-output");
   assert(!rejectedSymlink.valid() && rejectedSymlink.error->code == ErrorCode::unsafe_archive);
+
+  {
+    const auto root = make_root("oversized-receipt");
+    const auto receipt = write_receipt(root);
+    std::ofstream(receipt, std::ios::binary | std::ios::trunc)
+        << std::string(maximum_install_receipt_bytes + 1, 'x');
+    const auto trust = write_trust(root);
+    FakeSource source;
+    FakeFetcher fetcher;
+    FakeExtractor fakeExtractor;
+    FakeActivator activator;
+    UpgradeRuntime runtime{source, fetcher, fakeExtractor, activator};
+    const auto result = runtime.run(receipt, trust, *host.value);
+    assert(!result.valid() && result.error->code == ErrorCode::invalid_receipt);
+    assert(source.calls == 0 && fetcher.calls == 0 && fakeExtractor.calls == 0);
+  }
+
+#if !defined(_WIN32)
+  {
+    const auto root = make_root("unsafe-upgrade-lock");
+    const auto receipt = write_receipt(root);
+    const auto trust = write_trust(root);
+    const auto outside = root.parent_path() / (root.filename().string() + "-outside");
+    std::ofstream(outside, std::ios::binary) << "leave intact";
+    fs::create_symlink(outside, root / "upgrade.lock");
+    FakeSource source;
+    FakeFetcher fetcher;
+    FakeExtractor fakeExtractor;
+    FakeActivator activator;
+    UpgradeRuntime runtime{source, fetcher, fakeExtractor, activator};
+    const auto result = runtime.run(receipt, trust, *host.value);
+    assert(!result.valid() && result.error->code == ErrorCode::activation_failed);
+    assert(source.calls == 0 && fetcher.calls == 0 && fakeExtractor.calls == 0);
+    std::ifstream input(outside, std::ios::binary);
+    assert((std::string{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}} ==
+            "leave intact"));
+  }
+
+  {
+    const auto root = make_root("unsafe-receipt-staging");
+    const auto receipt = write_receipt(root);
+    const auto trust = write_trust(root);
+    const auto outside = root.parent_path() / (root.filename().string() + "-outside");
+    std::ofstream(outside, std::ios::binary) << "leave intact";
+    fs::create_symlink(outside, root / "install.toml.next");
+    FakeSource source;
+    FakeFetcher fetcher;
+    FakeExtractor fakeExtractor;
+    FakeActivator activator;
+    UpgradeRuntime runtime{source, fetcher, fakeExtractor, activator};
+    const auto result = runtime.run(receipt, trust, *host.value);
+    assert(!result.valid() && result.error->code == ErrorCode::staging_failed);
+    assert(source.calls == 0 && fetcher.calls == 0 && fakeExtractor.calls == 0);
+    std::ifstream input(outside, std::ios::binary);
+    assert((std::string{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}} ==
+            "leave intact"));
+  }
+#endif
 
 #if !defined(_WIN32)
   {
@@ -667,6 +845,14 @@ int main()
     const auto trust = load_release_trust_store(trustPath);
     assert(trust.valid());
     const auto home = root / "managed";
+    const auto pluginRecord = root / "user-data" / "vix" / "plugins" / "records" / "atlas.toml";
+    fs::create_directories(pluginRecord.parent_path());
+    std::ofstream(pluginRecord, std::ios::binary) << "format = 1\nname = \"atlas\"\n";
+    const auto pluginRecordBefore = [&]
+    {
+      std::ifstream input(pluginRecord, std::ios::binary);
+      return std::string{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+    }();
     const auto bootstrap_host = parse_host_platform("x86_64-linux-gnu");
     FakeSource source;
     source.value = signed_fixture(archiveBytes, "current", {}, {2, 3, 0, {}});
@@ -686,13 +872,60 @@ int main()
            upgraded.value->version == std::optional<std::string>{"2.4.0"});
     const auto activeB = activator.current_version();
     assert(activeB.valid() && activeB.value->value() == "2.4.0");
+    {
+      std::ifstream input(pluginRecord, std::ios::binary);
+      assert((std::string{std::istreambuf_iterator<char>{input},
+                          std::istreambuf_iterator<char>{}} == pluginRecordBefore));
+    }
     assert(fs::is_directory(home / "versions" / "2.3.0") && fs::is_directory(home / "versions" / "2.4.0"));
+    assert(!fs::exists(home / "staging" / "2.4.0"));
     assert(activator.rollback(std::optional<std::string>{"2.3.0"}).valid());
     const auto rolledBack = activator.current_version();
     assert(rolledBack.valid() && rolledBack.value->value() == "2.3.0");
   }
 #endif
 
+  {
+    const auto root = make_root("concurrent-upgrade");
+    const auto receipt = write_receipt(root);
+    const auto trust = write_trust(root);
+    FakeActivator activator;
+    fs::create_directories(root / "staging");
+    std::ofstream(root / "staging" / "abandoned-partial") << "partial";
+    FakeSource source;
+    source.value = signed_fixture(archiveBytes);
+    FakeFetcher fetcher;
+    FakeExtractor concurrentExtractor;
+    UpgradeRuntime runtime{source, fetcher, concurrentExtractor, activator};
+    const auto concurrentHost = parse_host_platform("x86_64-linux-gnu");
+    assert(concurrentHost.valid());
+    std::barrier start{3};
+    std::array<std::optional<Result<RuntimeOutcome>>, 2> results;
+    std::thread first{[&]
+                      {
+                        start.arrive_and_wait();
+                        results[0] = runtime.run(receipt, trust, *concurrentHost.value);
+                      }};
+    std::thread second{[&]
+                       {
+                         start.arrive_and_wait();
+                         results[1] = runtime.run(receipt, trust, *concurrentHost.value);
+                       }};
+    start.arrive_and_wait();
+    first.join();
+    second.join();
+    assert(results[0] && results[0]->valid() && results[1] && results[1]->valid());
+    const auto upgradedCount =
+        static_cast<int>(results[0]->value->kind == RuntimeOutcomeKind::upgraded) +
+        static_cast<int>(results[1]->value->kind == RuntimeOutcomeKind::upgraded);
+    const auto currentCount =
+        static_cast<int>(results[0]->value->kind == RuntimeOutcomeKind::already_current) +
+        static_cast<int>(results[1]->value->kind == RuntimeOutcomeKind::already_current);
+    assert(upgradedCount == 1 && currentCount == 1 && fetcher.calls == 1);
+    const auto active = activator.current_version();
+    assert(active.valid() && active.value->value() == "2.4.0");
+    assert(fs::is_empty(root / "staging"));
+  }
 #if !defined(_WIN32)
   {
     const auto root = make_root("posix-activation");

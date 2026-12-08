@@ -14,7 +14,11 @@
 
 namespace vix::cli::distribution
 {
-  namespace detail { struct VerifiedReleaseManifestAccess; }
+  inline constexpr std::uint64_t maximum_install_receipt_bytes = 64u * 1024u;
+  namespace detail
+  {
+    struct VerifiedReleaseManifestAccess;
+  }
 
   enum class ErrorCode
   {

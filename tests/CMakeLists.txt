@@ -1429,3 +1429,10 @@ add_test(NAME vix_cli_managed_plugins
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ManagedPluginsTest.py
     $<TARGET_FILE:vix_cli> ${CMAKE_CURRENT_BINARY_DIR} $<TARGET_FILE:vix_cli_plugin_activation_fixture>)
 set_tests_properties(vix_cli_managed_plugins PROPERTIES TIMEOUT 180)
+add_test(NAME vix_cli_upgrade_command_ownership
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/UpgradeCommandOwnershipTest.py
+    $<TARGET_FILE:vix_cli>)
+add_test(NAME vix_cli_upgrade_sdk_discovery
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/UpgradeSdkDiscoveryTest.py
+    $<TARGET_FILE:vix_cli>)
+set_tests_properties(vix_cli_upgrade_sdk_discovery PROPERTIES TIMEOUT 300)

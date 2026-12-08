@@ -34,6 +34,12 @@
 #include <functional>
 #include <utility>
 #include <climits>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace vix
 {
@@ -42,6 +48,111 @@ namespace vix
 
   namespace
   {
+    namespace fs = std::filesystem;
+
+    std::optional<fs::path> running_executable_path(const char *argumentZero)
+    {
+#ifdef _WIN32
+      std::wstring path(32768, L'\0');
+      const DWORD length =
+          GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+      if (length == 0 || length >= path.size())
+        return std::nullopt;
+      path.resize(length);
+      return fs::path{path};
+#else
+      if (!argumentZero || !*argumentZero)
+        return std::nullopt;
+      const fs::path requested{argumentZero};
+      std::error_code ec;
+      if (requested.has_parent_path())
+      {
+        const auto resolved = fs::canonical(requested, ec);
+        if (!ec && fs::is_regular_file(resolved, ec) && !ec)
+          return resolved;
+        return std::nullopt;
+      }
+      const char *pathValue = std::getenv("PATH");
+      if (!pathValue)
+        return std::nullopt;
+      std::string_view paths{pathValue};
+      std::size_t offset = 0;
+      while (offset <= paths.size())
+      {
+        const auto end = paths.find(':', offset);
+        const auto part = paths.substr(
+            offset, end == std::string_view::npos ? std::string_view::npos : end - offset);
+        const fs::path directory = part.empty() ? fs::path{"."} : fs::path{part};
+        const auto candidate = directory / requested;
+        ec.clear();
+        if (fs::is_regular_file(candidate, ec) && !ec)
+        {
+          const auto resolved = fs::canonical(candidate, ec);
+          if (!ec)
+            return resolved;
+        }
+        if (end == std::string_view::npos)
+          break;
+        offset = end + 1;
+      }
+      return std::nullopt;
+#endif
+    }
+
+    void expose_selected_installation_sdk(const char *argumentZero)
+    {
+      const auto executable = running_executable_path(argumentZero);
+      if (!executable)
+        return;
+      const auto prefix = executable->parent_path().parent_path();
+      std::error_code ec;
+      if (!fs::is_directory(prefix / "share" / "vix", ec) || ec ||
+          !fs::is_regular_file(prefix / "lib" / "cmake" / "Vix" / "VixConfig.cmake", ec) || ec)
+        return;
+#ifdef _WIN32
+      const DWORD oldSize = GetEnvironmentVariableW(L"CMAKE_PREFIX_PATH", nullptr, 0);
+      std::wstring value;
+      if (oldSize > 0)
+      {
+        value.resize(oldSize);
+        const DWORD written = GetEnvironmentVariableW(L"CMAKE_PREFIX_PATH", value.data(), oldSize);
+        if (written == 0 || written >= oldSize)
+          value.clear();
+        else
+          value.resize(written);
+      }
+      const auto nativePrefix = prefix.native();
+      const bool alreadyFirst =
+          value == nativePrefix || (value.size() > nativePrefix.size() &&
+                                    value.compare(0, nativePrefix.size(), nativePrefix) == 0 &&
+                                    value[nativePrefix.size()] == L';');
+      if (!alreadyFirst)
+      {
+        std::wstring combined = nativePrefix;
+        if (!value.empty())
+        {
+          combined.push_back(L';');
+          combined += value;
+        }
+        SetEnvironmentVariableW(L"CMAKE_PREFIX_PATH", combined.c_str());
+      }
+#else
+      const std::string nativePrefix = prefix.string();
+      const char *oldValue = std::getenv("CMAKE_PREFIX_PATH");
+      const std::string oldPrefixes = oldValue ? oldValue : "";
+      const bool alreadyFirst = oldPrefixes == nativePrefix ||
+                                (oldPrefixes.size() > nativePrefix.size() &&
+                                 oldPrefixes.compare(0, nativePrefix.size(), nativePrefix) == 0 &&
+                                 oldPrefixes[nativePrefix.size()] == ':');
+      if (!alreadyFirst)
+      {
+        const std::string combined =
+            oldPrefixes.empty() ? nativePrefix : nativePrefix + ":" + oldPrefixes;
+        setenv("CMAKE_PREFIX_PATH", combined.c_str(), 1);
+      }
+#endif
+    }
+
     std::string to_lower_copy(std::string s)
     {
       std::transform(s.begin(), s.end(), s.begin(),
@@ -172,8 +283,16 @@ namespace vix
 #ifndef _WIN32
     setenv("VIX_CLI_PATH", argv[0], 1);
 #else
-    _putenv_s("VIX_CLI_PATH", argv[0]);
+    std::wstring executablePath(32768, L'\0');
+    const DWORD pathLength = GetModuleFileNameW(nullptr, executablePath.data(),
+                                                static_cast<DWORD>(executablePath.size()));
+    if (pathLength > 0 && pathLength < executablePath.size())
+    {
+      executablePath.resize(pathLength);
+      SetEnvironmentVariableW(L"VIX_CLI_PATH", executablePath.c_str());
+    }
 #endif
+    expose_selected_installation_sdk(argc > 0 ? argv[0] : nullptr);
 
     auto &logger = Logger::getInstance();
     auto &dispatcher = vix::cli::dispatch::global();

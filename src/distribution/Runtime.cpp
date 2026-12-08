@@ -7,9 +7,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
-#include <cstring>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -18,6 +19,17 @@
 #include <system_error>
 
 #include <zlib.h>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace vix::cli::distribution
 {
@@ -28,6 +40,279 @@ namespace vix::cli::distribution
     Error fail(ErrorCode code, std::string message)
     {
       return {code, std::move(message)};
+    }
+
+    class UpgradeLock
+    {
+#ifdef _WIN32
+      HANDLE handle_{INVALID_HANDLE_VALUE};
+      OVERLAPPED overlap_{};
+#else
+      int fd_{-1};
+#endif
+    public:
+      explicit UpgradeLock(const fs::path &root)
+      {
+        const auto path = root / "upgrade.lock";
+        std::error_code ec;
+        const auto status = fs::symlink_status(path, ec);
+        if (!ec && fs::is_symlink(status))
+          return;
+        if (ec != std::errc::no_such_file_or_directory && ec)
+          return;
+#ifdef _WIN32
+        handle_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                              FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        BY_HANDLE_FILE_INFORMATION information{};
+        const bool safeHandle = handle_ != INVALID_HANDLE_VALUE &&
+                                GetFileInformationByHandle(handle_, &information) &&
+                                (information.dwFileAttributes &
+                                 (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0 &&
+                                information.nNumberOfLinks == 1;
+        if (handle_ != INVALID_HANDLE_VALUE &&
+            (!safeHandle ||
+             !LockFileEx(handle_, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &overlap_)))
+        {
+          CloseHandle(handle_);
+          handle_ = INVALID_HANDLE_VALUE;
+        }
+#else
+        fd_ = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+        struct stat information
+        {
+        };
+        const bool safeHandle = fd_ >= 0 && ::fstat(fd_, &information) == 0 &&
+                                S_ISREG(information.st_mode) && information.st_nlink == 1 &&
+                                information.st_uid == ::geteuid() &&
+                                (information.st_mode & 0077) == 0;
+        if (fd_ >= 0 && (!safeHandle || ::flock(fd_, LOCK_EX) != 0))
+        {
+          ::close(fd_);
+          fd_ = -1;
+        }
+#endif
+      }
+      ~UpgradeLock()
+      {
+#ifdef _WIN32
+        if (handle_ != INVALID_HANDLE_VALUE)
+        {
+          UnlockFileEx(handle_, 0, MAXDWORD, MAXDWORD, &overlap_);
+          CloseHandle(handle_);
+        }
+#else
+        if (fd_ >= 0)
+        {
+          ::flock(fd_, LOCK_UN);
+          ::close(fd_);
+        }
+#endif
+      }
+      UpgradeLock(const UpgradeLock &) = delete;
+      bool valid() const
+      {
+#ifdef _WIN32
+        return handle_ != INVALID_HANDLE_VALUE;
+#else
+        return fd_ >= 0;
+#endif
+      }
+    };
+
+    struct RemoveTreeOnExit
+    {
+      fs::path path;
+      bool active{true};
+      ~RemoveTreeOnExit()
+      {
+        if (active)
+        {
+          std::error_code ec;
+          fs::remove_all(path, ec);
+        }
+      }
+      void release() { active = false; }
+    };
+
+    Result<Unit> clear_interrupted_receipt_temp(const fs::path &root)
+    {
+      const auto path = root / "install.toml.next";
+      std::error_code ec;
+      const auto status = fs::symlink_status(path, ec);
+      if (ec == std::errc::no_such_file_or_directory || status.type() == fs::file_type::not_found)
+        return {Unit{}, {}};
+#ifdef _WIN32
+      const DWORD attributes = GetFileAttributesW(path.c_str());
+      if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+        return {{},
+                fail(ErrorCode::staging_failed,
+                     "stale receipt staging file is unsafe or cannot be retired")};
+#endif
+      if (ec || !fs::is_regular_file(status) || fs::is_symlink(status) ||
+          fs::hard_link_count(path, ec) != 1 || ec || !fs::remove(path, ec) || ec)
+        return {{},
+                fail(ErrorCode::staging_failed,
+                     "stale receipt staging file is unsafe or cannot be retired")};
+      return {Unit{}, {}};
+    }
+
+    Result<Unit> clear_interrupted_upgrade_staging(const fs::path &root)
+    {
+      const auto staging = root / "staging";
+      std::error_code ec;
+      const auto status = fs::symlink_status(staging, ec);
+      if (ec == std::errc::no_such_file_or_directory || status.type() == fs::file_type::not_found)
+        return {Unit{}, {}};
+      if (ec || !fs::is_directory(status) || fs::is_symlink(status))
+        return {
+            {},
+            fail(ErrorCode::staging_failed, "distribution staging root is invalid or symlinked")};
+#ifdef _WIN32
+      const DWORD attributes = GetFileAttributesW(staging.c_str());
+      if (attributes == INVALID_FILE_ATTRIBUTES ||
+          (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) !=
+              FILE_ATTRIBUTE_DIRECTORY)
+        return {
+            {},
+            fail(ErrorCode::staging_failed, "distribution staging root is invalid or symlinked")};
+#endif
+      fs::directory_iterator entry{staging, ec};
+      const fs::directory_iterator end;
+      while (!ec && entry != end)
+      {
+        const fs::path path = entry->path();
+        entry.increment(ec);
+        if (ec)
+          return {{},
+                  fail(ErrorCode::staging_failed, "interrupted staging data could not be retired")};
+        fs::remove_all(path, ec);
+        if (ec)
+          return {{},
+                  fail(ErrorCode::staging_failed, "interrupted staging data could not be retired")};
+      }
+      if (ec)
+        return {{}, fail(ErrorCode::staging_failed, "interrupted staging could not be inspected")};
+      return {Unit{}, {}};
+    }
+
+    Result<Unit> publish_install_receipt(const fs::path &receiptPath, const InstallReceipt &receipt)
+    {
+      const auto encoded = serialize_install_receipt(receipt);
+      if (!encoded.valid())
+        return {{}, encoded.error};
+      const fs::path temporary{receiptPath.string() + ".next"};
+      bool written = true;
+#ifdef _WIN32
+      HANDLE output = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                                  FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+      if (output == INVALID_HANDLE_VALUE)
+        return {
+            {},
+            fail(ErrorCode::activation_failed, "updated installation receipt could not be staged")};
+      std::size_t offset = 0;
+      while (offset < encoded.value->size())
+      {
+        const DWORD amount = static_cast<DWORD>(std::min<std::size_t>(
+            encoded.value->size() - offset, static_cast<std::size_t>(MAXDWORD)));
+        DWORD count = 0;
+        if (!WriteFile(output, encoded.value->data() + offset, amount, &count, nullptr) ||
+            count == 0)
+        {
+          written = false;
+          break;
+        }
+        offset += count;
+      }
+      written = written && FlushFileBuffers(output) != 0;
+      written = CloseHandle(output) != 0 && written;
+      if (!written)
+      {
+        DeleteFileW(temporary.c_str());
+        return {{},
+                fail(ErrorCode::activation_failed,
+                     "updated installation receipt could not be written")};
+      }
+      if (!MoveFileExW(temporary.c_str(), receiptPath.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+      {
+        DeleteFileW(temporary.c_str());
+        return {{},
+                fail(ErrorCode::activation_failed,
+                     "updated installation receipt could not be replaced")};
+      }
+#else
+      const int output =
+          ::open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+      if (output < 0)
+        return {
+            {},
+            fail(ErrorCode::activation_failed, "updated installation receipt could not be staged")};
+      std::size_t offset = 0;
+      while (offset < encoded.value->size())
+      {
+        const auto count =
+            ::write(output, encoded.value->data() + offset, encoded.value->size() - offset);
+        if (count < 0 && errno == EINTR)
+          continue;
+        if (count <= 0)
+        {
+          written = false;
+          break;
+        }
+        offset += static_cast<std::size_t>(count);
+      }
+      written = written && ::fsync(output) == 0;
+      written = (::close(output) == 0) && written;
+      if (!written)
+        ::unlink(temporary.c_str());
+      std::error_code renameError;
+      if (written)
+        fs::rename(temporary, receiptPath, renameError);
+      if (!written || renameError)
+      {
+        ::unlink(temporary.c_str());
+        return {{},
+                fail(ErrorCode::activation_failed,
+                     "updated installation receipt could not be replaced")};
+      }
+#endif
+      return {Unit{}, {}};
+    }
+
+    Result<std::string> read_install_receipt_bytes(const fs::path &path)
+    {
+      std::error_code ec;
+      const auto status = fs::symlink_status(path, ec);
+      if (ec || !fs::is_regular_file(status) || fs::is_symlink(status))
+        return {{},
+                fail(ErrorCode::invalid_receipt, "installation receipt is unavailable or unsafe")};
+#ifdef _WIN32
+      const DWORD attributes = GetFileAttributesW(path.c_str());
+      if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+        return {{},
+                fail(ErrorCode::invalid_receipt, "installation receipt is unavailable or unsafe")};
+#endif
+      const auto size = fs::file_size(path, ec);
+      if (ec || size > maximum_install_receipt_bytes)
+        return {
+            {},
+            fail(ErrorCode::invalid_receipt, "installation receipt exceeds the supported size")};
+      std::ifstream input(path, std::ios::binary);
+      if (!input)
+        return {{}, fail(ErrorCode::invalid_receipt, "installation receipt could not be opened")};
+      std::string bytes(static_cast<std::size_t>(size), '\0');
+      input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+      if (static_cast<std::size_t>(input.gcount()) != bytes.size())
+        return {{},
+                fail(ErrorCode::invalid_receipt, "installation receipt changed while being read")};
+      char extra{};
+      if (input.get(extra))
+        return {{},
+                fail(ErrorCode::invalid_receipt, "installation receipt changed while being read")};
+      if (!input.eof() && input.bad())
+        return {{}, fail(ErrorCode::invalid_receipt, "installation receipt could not be read")};
+      return {std::move(bytes), {}};
     }
 
     std::optional<std::string> environment_value(const char *name)
@@ -407,12 +692,21 @@ namespace vix::cli::distribution
       fs::remove_all(staging, ec);
       return {{}, extracted.error};
     }
-    if (!fs::is_regular_file(*extracted.value / "bin" / "vix", ec) || ec ||
+    const auto executablePath = *extracted.value / "bin" / "vix";
+    const auto executableStatus = fs::symlink_status(executablePath, ec);
+    if (ec || !fs::is_regular_file(executableStatus) ||
         !fs::is_directory(*extracted.value / "share" / "vix", ec) || ec)
     {
       fs::remove_all(staging, ec);
       return {{}, fail(ErrorCode::invalid_distribution, "release is missing bin/vix or share/vix")};
     }
+#ifndef _WIN32
+    if ((executableStatus.permissions() & fs::perms::owner_exec) == fs::perms::none)
+    {
+      fs::remove_all(staging, ec);
+      return {{}, fail(ErrorCode::invalid_distribution, "release bin/vix is not executable")};
+    }
+#endif
     fs::create_directories(layout.value->versions, ec);
     if (ec)
     {
@@ -881,11 +1175,10 @@ namespace vix::cli::distribution
 
   Result<RuntimeOutcome> UpgradeRuntime::run(const fs::path &receiptPath, const fs::path &trustStorePath, const HostPlatform &host)
   {
-    std::ifstream input(receiptPath, std::ios::binary);
-    if (!input)
-      return {{}, fail(ErrorCode::invalid_receipt, "installation receipt is unavailable")};
-    const std::string receiptText{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
-    auto parsedReceipt = parse_install_receipt(receiptText);
+    auto initialReceiptBytes = read_install_receipt_bytes(receiptPath);
+    if (!initialReceiptBytes.valid())
+      return {{}, initialReceiptBytes.error};
+    auto parsedReceipt = parse_install_receipt(*initialReceiptBytes.value);
     if (!parsedReceipt.valid())
       return {{}, parsedReceipt.error};
     auto receipt = std::move(*parsedReceipt.value);
@@ -893,7 +1186,55 @@ namespace vix::cli::distribution
       return {RuntimeOutcome{RuntimeOutcomeKind::externally_managed, receipt.externalOwner, {}}, {}};
     if (receipt.installKind != InstallKind::managed)
       return {RuntimeOutcome{RuntimeOutcomeKind::unmanaged_install, {}, {}}, {}};
+    if (receipt.generation != "current")
+      return {{},
+              fail(ErrorCode::wrong_generation,
+                   "this Vix distribution generation cannot self-upgrade")};
     const fs::path root = receipt.installationRoot;
+    std::error_code fileError;
+    const auto absoluteReceipt = fs::absolute(receiptPath, fileError);
+    if (root.empty() || !root.is_absolute() || root != root.lexically_normal() || fileError ||
+        absoluteReceipt.lexically_normal() != (root / "install.toml").lexically_normal())
+      return {
+          {},
+          fail(ErrorCode::invalid_receipt, "managed installation receipt path is inconsistent")};
+    const auto rootStatus = fs::symlink_status(root, fileError);
+    if (fileError || !fs::is_directory(rootStatus) || fs::is_symlink(rootStatus))
+      return {
+          {},
+          fail(ErrorCode::invalid_receipt, "managed installation root is unavailable or unsafe")};
+#ifdef _WIN32
+    const DWORD rootAttributes = GetFileAttributesW(root.c_str());
+    if (rootAttributes == INVALID_FILE_ATTRIBUTES ||
+        (rootAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) !=
+            FILE_ATTRIBUTE_DIRECTORY)
+      return {
+          {},
+          fail(ErrorCode::invalid_receipt, "managed installation root is unavailable or unsafe")};
+#endif
+    UpgradeLock upgradeLock{root};
+    if (!upgradeLock.valid())
+      return {{},
+              fail(ErrorCode::activation_failed,
+                   "another upgrade is active or the upgrade lock is unsafe")};
+    const auto cleanedStaging = clear_interrupted_upgrade_staging(root);
+    if (!cleanedStaging.valid())
+      return {{}, cleanedStaging.error};
+    const auto cleanedReceiptTemp = clear_interrupted_receipt_temp(root);
+    if (!cleanedReceiptTemp.valid())
+      return {{}, cleanedReceiptTemp.error};
+    auto refreshedBytes = read_install_receipt_bytes(receiptPath);
+    if (!refreshedBytes.valid())
+      return {{},
+              fail(ErrorCode::invalid_receipt,
+                   "installation receipt changed while waiting for the upgrade lock")};
+    auto refreshedReceipt = parse_install_receipt(*refreshedBytes.value);
+    if (!refreshedReceipt.valid() || refreshedReceipt.value->installationRoot != root.string() ||
+        refreshedReceipt.value->installKind != InstallKind::managed)
+      return {{},
+              fail(ErrorCode::invalid_receipt,
+                   "installation receipt changed while waiting for the upgrade lock")};
+    receipt = std::move(*refreshedReceipt.value);
     auto active = activator_.current_version();
     if (!active.valid())
       return {{}, active.error};
@@ -904,6 +1245,7 @@ namespace vix::cli::distribution
     const auto activeVersion = parse_path_version(oldVersion);
     if (!activeVersion)
       return {{}, fail(ErrorCode::invalid_receipt, "active version pointer is invalid")};
+    const bool receiptVersionStale = receipt.version != *activeVersion;
     receipt.version = *activeVersion;
 
     auto signedManifest = source_.fetch(receipt.channel);
@@ -926,7 +1268,15 @@ namespace vix::cli::distribution
     if (!plan.valid())
       return {{}, plan.error};
     if (plan.value->kind == PlanKind::already_current)
+    {
+      if (receiptVersionStale)
+      {
+        const auto synchronized = publish_install_receipt(receiptPath, receipt);
+        if (!synchronized.valid())
+          return {{}, synchronized.error};
+      }
       return {RuntimeOutcome{RuntimeOutcomeKind::already_current, {}, oldVersion}, {}};
+    }
     if (plan.value->kind == PlanKind::externally_managed)
       return {RuntimeOutcome{RuntimeOutcomeKind::externally_managed, plan.value->externalOwner, {}}, {}};
     if (plan.value->kind == PlanKind::archive_installation)
@@ -958,6 +1308,7 @@ namespace vix::cli::distribution
     fs::create_directories(staging, ec);
     if (ec)
       return {{}, fail(ErrorCode::staging_failed, "version staging directory could not be created")};
+    const RemoveTreeOnExit stagingCleanup{staging};
     const auto archive = fetcher_.fetch(plan.value->artifact->location, staging / "release.archive");
     if (!archive.valid())
       return {{}, archive.error};
@@ -978,9 +1329,15 @@ namespace vix::cli::distribution
     const auto extracted = extractor_.extract(plan.value->artifact->archive, *archive.value, extractedDir);
     if (!extracted.valid())
       return {{}, extracted.error};
-    if (!fs::is_regular_file(*extracted.value / "bin" / "vix", ec) || ec ||
+    const auto executablePath = *extracted.value / "bin" / "vix";
+    const auto executableStatus = fs::symlink_status(executablePath, ec);
+    if (ec || !fs::is_regular_file(executableStatus) ||
         !fs::is_directory(*extracted.value / "share" / "vix", ec) || ec)
       return {{}, fail(ErrorCode::invalid_distribution, "release is missing bin/vix or share/vix")};
+#ifndef _WIN32
+    if ((executableStatus.permissions() & fs::perms::owner_exec) == fs::perms::none)
+      return {{}, fail(ErrorCode::invalid_distribution, "release bin/vix is not executable")};
+#endif
     fs::create_directories(layout.value->versions, ec);
     if (ec)
       return {{}, fail(ErrorCode::staging_failed, "version directory could not be created")};
@@ -990,53 +1347,33 @@ namespace vix::cli::distribution
     fs::rename(*extracted.value, layout.value->versionRoot, ec);
     if (ec)
       return {{}, fail(ErrorCode::staging_failed, "validated version could not be promoted")};
+    RemoveTreeOnExit versionCleanup{layout.value->versionRoot};
     auto activated = activator_.activate(newVersion);
     if (!activated.valid())
     {
       auto rollback = activator_.rollback(oldVersion);
       if (!rollback.valid())
+      {
+        versionCleanup.release();
         return {{}, fail(ErrorCode::rollback_failed, "activation failed and previous version restoration failed")};
+      }
       return {{}, fail(ErrorCode::activation_failed, "activation failed; previous version restored")};
     }
     receipt.version = plan.value->to;
-    const auto receiptBytes = serialize_install_receipt(receipt);
-    if (!receiptBytes.valid())
+    const auto receiptPublished = publish_install_receipt(receiptPath, receipt);
+    if (!receiptPublished.valid())
     {
       auto rollback = activator_.rollback(oldVersion);
       if (!rollback.valid())
-        return {{}, fail(ErrorCode::rollback_failed, "receipt serialization failed and previous version restoration failed")};
-      return {{}, receiptBytes.error};
-    }
-    const auto tempReceipt = fs::path{receiptPath.string() + ".next"};
-    {
-      std::ofstream output(tempReceipt, std::ios::binary | std::ios::trunc);
-      if (!output)
       {
-        auto rollback = activator_.rollback(oldVersion);
-        if (!rollback.valid())
-          return {{}, fail(ErrorCode::rollback_failed, "receipt staging failed and previous version restoration failed")};
-        return {{}, fail(ErrorCode::activation_failed, "updated installation receipt could not be staged")};
+        versionCleanup.release();
+        return {{},
+                fail(ErrorCode::rollback_failed,
+                     "receipt publication failed and previous version restoration failed")};
       }
-      output.write(receiptBytes.value->data(), static_cast<std::streamsize>(receiptBytes.value->size()));
-      output.flush();
-      if (!output)
-      {
-        output.close();
-        fs::remove(tempReceipt, ec);
-        auto rollback = activator_.rollback(oldVersion);
-        if (!rollback.valid())
-          return {{}, fail(ErrorCode::rollback_failed, "receipt write failed and previous version restoration failed")};
-        return {{}, fail(ErrorCode::activation_failed, "updated installation receipt could not be written")};
-      }
+      return {{}, receiptPublished.error};
     }
-    fs::rename(tempReceipt, receiptPath, ec);
-    if (ec)
-    {
-      auto rollback = activator_.rollback(oldVersion);
-      if (!rollback.valid())
-        return {{}, fail(ErrorCode::rollback_failed, "receipt replacement failed and rollback failed")};
-      return {{}, fail(ErrorCode::activation_failed, "receipt replacement failed; previous version restored")};
-    }
+    versionCleanup.release();
     return {RuntimeOutcome{RuntimeOutcomeKind::upgraded, {}, newVersion}, {}};
   }
   Result<TargetSdkInstallOutcome> TargetSdkInstallRuntime::install(

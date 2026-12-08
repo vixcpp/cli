@@ -7,15 +7,22 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <vix/cli/diagnostics/IssueAdapters.hpp>
-#include <vix/cli/Style.hpp>
 #include <iterator>
+#include <optional>
+#include <string_view>
+#include <vix/cli/Style.hpp>
+#include <vix/cli/diagnostics/IssueAdapters.hpp>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace vix::commands
 {
   namespace
   {
-#ifndef _WIN32
     namespace fs = std::filesystem;
     using namespace vix::cli::distribution;
 
@@ -27,27 +34,65 @@ namespace vix::commands
       return value;
     }
 
-    fs::path resolve_executable(const char *rawExecutable)
+    std::optional<fs::path> environment_path(const wchar_t *wideName, const char *narrowName)
     {
-      if (!rawExecutable || !*rawExecutable)
+#ifdef _WIN32
+      const DWORD size = GetEnvironmentVariableW(wideName, nullptr, 0);
+      if (size == 0)
+        return std::nullopt;
+      std::wstring value(size, L'\0');
+      const DWORD written = GetEnvironmentVariableW(wideName, value.data(), size);
+      if (written == 0 || written >= size)
+        return std::nullopt;
+      value.resize(written);
+      return fs::path{value};
+#else
+      (void)wideName;
+      const char *value = vix::env::legacy::getenv(narrowName);
+      if (!value || !*value)
+        return std::nullopt;
+      return fs::path{value};
+#endif
+    }
+
+    fs::path resolve_executable(const fs::path &requested)
+    {
+      if (requested.empty())
         return {};
       std::error_code ec;
-      const fs::path requested{rawExecutable};
       if (requested.has_parent_path())
       {
         const auto resolved = fs::canonical(requested, ec);
         return ec ? fs::path{} : resolved;
       }
-      const char *pathValue = vix::env::legacy::getenv("PATH");
+      const auto pathValue = environment_path(L"PATH", "PATH");
       if (!pathValue)
         return {};
-      std::string paths{pathValue};
+      const auto paths = pathValue->native();
+#ifdef _WIN32
+      constexpr typename fs::path::value_type separator = L';';
+#else
+      constexpr typename fs::path::value_type separator = ':';
+#endif
       std::size_t offset = 0;
       while (offset <= paths.size())
       {
-        const auto separator = paths.find(':', offset);
-        const auto directory = paths.substr(offset, separator == std::string::npos ? std::string::npos : separator - offset);
-        const auto candidate = fs::path{directory.empty() ? "." : directory} / requested;
+        const auto end = paths.find(separator, offset);
+        const auto directory =
+            paths.substr(offset, end == fs::path::string_type::npos ? fs::path::string_type::npos
+                                                                    : end - offset);
+        fs::path searchDirectory;
+        if (directory.empty())
+        {
+#ifdef _WIN32
+          searchDirectory = L".";
+#else
+          searchDirectory = ".";
+#endif
+        }
+        else
+          searchDirectory = fs::path{directory};
+        const auto candidate = searchDirectory / requested;
         ec.clear();
         if (fs::is_regular_file(candidate, ec) && !ec)
         {
@@ -55,16 +100,21 @@ namespace vix::commands
           if (!ec)
             return resolved;
         }
-        if (separator == std::string::npos)
+        if (end == fs::path::string_type::npos)
           break;
-        offset = separator + 1;
+        offset = end + 1;
       }
       return {};
     }
 
-    fs::path receipt_path_for_executable(const char *rawExecutable)
+    fs::path cli_executable()
     {
-      const auto executable = resolve_executable(rawExecutable);
+      const auto requested = environment_path(L"VIX_CLI_PATH", "VIX_CLI_PATH");
+      return requested ? resolve_executable(*requested) : fs::path{};
+    }
+
+    fs::path receipt_path_for_executable(const fs::path &executable)
+    {
       if (executable.empty())
         return {};
       std::error_code ec;
@@ -79,26 +129,26 @@ namespace vix::commands
           break;
         candidate = parent;
       }
-      if (const char *receipt = vix::env::legacy::getenv("VIX_INSTALL_RECEIPT"); receipt && *receipt && fs::is_regular_file(receipt))
-        return fs::path{receipt};
+      if (const auto configured = environment_path(L"VIX_INSTALL_RECEIPT", "VIX_INSTALL_RECEIPT");
+          configured && fs::is_regular_file(*configured))
+        return *configured;
       const auto systemPrefixReceipt = executable.parent_path().parent_path() / "share" / "vix" / "install.toml";
       if (fs::is_regular_file(systemPrefixReceipt))
         return systemPrefixReceipt;
-      if (const char *xdg = vix::env::legacy::getenv("XDG_DATA_HOME"); xdg && *xdg)
+      if (const auto xdg = environment_path(L"XDG_DATA_HOME", "XDG_DATA_HOME"))
       {
-        const auto receipt = fs::path{xdg} / "vix" / "install.toml";
+        const auto receipt = *xdg / "vix" / "install.toml";
         if (fs::is_regular_file(receipt))
           return receipt;
       }
-      if (const char *home = vix::env::legacy::getenv("HOME"); home && *home)
+      if (const auto home = environment_path(L"HOME", "HOME"))
       {
-        const auto receipt = fs::path{home} / ".local" / "share" / "vix" / "install.toml";
+        const auto receipt = *home / ".local" / "share" / "vix" / "install.toml";
         if (fs::is_regular_file(receipt))
           return receipt;
       }
       return {};
     }
-#endif
   }
 
   int UpgradeCommand::run(const std::vector<std::string> &args)
@@ -108,18 +158,52 @@ namespace vix::commands
       vix::cli::style::error(std::string("Usage: vix upgrade"), vix::cli::diagnostics::Category::arguments);
       return 2;
     }
-#ifdef _WIN32
-    vix::cli::style::error(std::string("vix: managed self-upgrade is not supported on this platform yet."), vix::cli::diagnostics::Category::toolchain);
-    return 1;
-#else
-    const auto receiptPath = receipt_path_for_executable(vix::env::legacy::getenv("VIX_CLI_PATH"));
+    const auto runningExecutable = cli_executable();
+    const auto receiptPath = receipt_path_for_executable(runningExecutable);
     if (receiptPath.empty())
     {
       vix::cli::style::error("vix: installation receipt is unavailable; reinstall through a managed distribution before using upgrade.", vix::cli::diagnostics::Category::toolchain);
       return 1;
     }
+    std::error_code receiptError;
+    const auto receiptStatus = fs::symlink_status(receiptPath, receiptError);
+    const auto receiptSize = fs::file_size(receiptPath, receiptError);
+    if (receiptError || !fs::is_regular_file(receiptStatus) || fs::is_symlink(receiptStatus) ||
+        receiptSize > maximum_install_receipt_bytes)
+    {
+      auto finding = vix::cli::diagnostics::from_distribution_error(Error{
+          ErrorCode::invalid_receipt, "installation receipt is unavailable, unsafe, or too large"});
+      vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain,
+                                                std::cerr);
+      return 1;
+    }
+#ifdef _WIN32
+    const DWORD receiptAttributes = GetFileAttributesW(receiptPath.c_str());
+    if (receiptAttributes == INVALID_FILE_ATTRIBUTES ||
+        (receiptAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+    {
+      auto finding = vix::cli::diagnostics::from_distribution_error(
+          Error{ErrorCode::invalid_receipt, "installation receipt is unavailable or unsafe"});
+      vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain,
+                                                std::cerr);
+      return 1;
+    }
+#endif
     std::ifstream receiptInput(receiptPath, std::ios::binary);
-    const std::string receiptText{std::istreambuf_iterator<char>{receiptInput}, std::istreambuf_iterator<char>{}};
+    std::string receiptText(static_cast<std::size_t>(receiptSize), '\0');
+    receiptInput.read(receiptText.data(), static_cast<std::streamsize>(receiptText.size()));
+    const bool receiptRead = receiptInput.good() &&
+                             static_cast<std::size_t>(receiptInput.gcount()) == receiptText.size();
+    char receiptExtra{};
+    const bool receiptGrew = static_cast<bool>(receiptInput.get(receiptExtra));
+    if (!receiptRead || receiptGrew || (!receiptInput.eof() && receiptInput.bad()))
+    {
+      auto finding = vix::cli::diagnostics::from_distribution_error(
+          Error{ErrorCode::invalid_receipt, "installation receipt changed while being read"});
+      vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain,
+                                                std::cerr);
+      return 1;
+    }
     const auto receipt = parse_install_receipt(receiptText);
     if (!receipt.valid())
     {
@@ -135,14 +219,32 @@ namespace vix::commands
     }
     if (receipt.value->installKind == InstallKind::managed)
     {
+      if (receipt.value->generation != "current")
+      {
+        auto finding = vix::cli::diagnostics::from_distribution_error(Error{
+            ErrorCode::wrong_generation, "this Vix distribution generation cannot self-upgrade"});
+        vix::cli::diagnostics::present_diagnostic(
+            finding, vix::cli::diagnostics::Category::toolchain, std::cerr);
+        return 1;
+      }
+#ifdef _WIN32
+      auto finding = vix::cli::diagnostics::from_distribution_error(
+          Error{ErrorCode::activation_failed, "managed self-upgrade is not supported on Windows yet"});
+      vix::cli::diagnostics::present_diagnostic(
+          finding, vix::cli::diagnostics::Category::toolchain, std::cerr);
+      return 1;
+#endif
       std::error_code ec;
-      const auto runningExecutable = resolve_executable(vix::env::legacy::getenv("VIX_CLI_PATH"));
       if (runningExecutable.empty())
       {
         vix::cli::style::error(std::string("vix: cannot identify the running managed executable."), vix::cli::diagnostics::Category::toolchain);
         return 1;
       }
+#ifdef _WIN32
+      const auto activeExecutable = fs::canonical(root / "current" / "bin" / "vix.exe", ec);
+#else
       const auto activeExecutable = fs::canonical(root / "current" / "bin" / "vix", ec);
+#endif
       if (ec || runningExecutable != activeExecutable)
       {
         vix::cli::style::error(std::string("vix: installation receipt does not match the active managed executable."), vix::cli::diagnostics::Category::toolchain);
@@ -200,7 +302,6 @@ namespace vix::commands
       return 1;
     }
     return 1;
-#endif
   }
 
   int UpgradeCommand::help()

@@ -11,6 +11,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <vix/cli/util/ProjectMutation.hpp>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -95,12 +97,15 @@ namespace
     std::vector<GitResolution> gitRecords;
     std::vector<RegistryPackageIdentity> registryCalls;
     std::vector<GitCall> gitCalls;
+    std::function<void()> onRegistry;
     bool failRegistry{false};
     bool failGit{false};
 
     RegistryQueryResult registry_releases(const RegistryPackageIdentity &identity) override
     {
       registryCalls.push_back(identity);
+      if (onRegistry)
+        onRegistry();
       if (failRegistry) return {false, {}, "fixture Registry failure"};
       RegistryQueryResult result;
       for (const auto &release : releases)
@@ -428,6 +433,16 @@ namespace
     }
 
     MemorySource source;
+    const auto unsafe = acquire_resolution_catalog(
+        {git_req("secret", "https://user:fixture-secret@example.invalid/a.git",
+                 BranchRevision{"main"})},
+        source);
+    assert(!unsafe.valid() && source.gitCalls.empty());
+    for (const auto &issue : unsafe.issues)
+    {
+      assert(issue.subject.find("fixture-secret") == std::string::npos);
+      assert(issue.message.find("fixture-secret") == std::string::npos);
+    }
     source.releases.push_back(registry("a", {1, 2, 0, std::nullopt}));
     NativeDependencyMutationService service{root, source};
     const auto added = service.add(compatible("a", {"vix", "example", "a"}, {1, 0, 0, std::nullopt}));
@@ -458,6 +473,24 @@ namespace
     assert(std::none_of(updateOperations.touchedPaths.begin(), updateOperations.touchedPaths.end(),
       [](const auto &path) { return path.filename() == "vix.toml"; }));
 
+    // An editor changing project state during metadata acquisition must win.
+    const auto savedManifest = read_text(root / "vix.toml");
+    const auto savedLock = read_text(root / "vix.lock");
+    source.onRegistry = [&]
+    { std::ofstream(root / "vix.toml") << savedManifest << "# external edit\n"; };
+    const auto edited = service.update();
+    assert(!edited.valid() &&
+           edited.issues.front().code == NativeDependencyMutationCode::persistence_failure);
+    assert(read_text(root / "vix.toml") == savedManifest + "# external edit\n");
+    assert(read_text(root / "vix.lock") == savedLock);
+    source.onRegistry = {};
+    {
+      vix::cli::util::ProjectMutationLock competing(root);
+      assert(competing.acquired());
+      const auto busy = service.update();
+      assert(!busy.valid());
+      assert(read_text(root / "vix.lock") == savedLock);
+    }
     const auto currentManifest = read_text(root / "vix.toml");
     {
       std::ofstream output(root / "vix.toml", std::ios::binary | std::ios::trunc);

@@ -1,5 +1,7 @@
 #include <vix/cli/project/native/NativePackageInstall.hpp>
 #include <vix/env/Legacy.hpp>
+#include <vix/cli/util/ProjectMutation.hpp>
+#include <vix/cli/util/Ui.hpp>
 
 #include <vix/cli/project/native/GitPackageContentSource.hpp>
 #include <vix/cli/project/native/PackageCommandRuntime.hpp>
@@ -9,6 +11,7 @@
 #include <vix/cli/diagnostics/IssueAdapters.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -83,6 +86,12 @@ namespace vix::cli::project::native
                      diagnostics::Category::arguments);
       return 2;
     }
+    util::ProjectMutationLock operation(workingDirectory);
+    if (!operation.acquired())
+    {
+      present_simple("package.unrecognized", operation.error(), diagnostics::Category::package);
+      return 1;
+    }
     const AcquisitionMode acquisitionMode = parsedArguments.offline
         ? AcquisitionMode::offline
         : AcquisitionMode::online;
@@ -121,7 +130,11 @@ namespace vix::cli::project::native
     }
     const auto lockStatus = evaluate_project_lock_state(*project.value, lock);
     if (lockStatus.state == ProjectLockState::not_required)
-    { std::cout << "nothing to install\n"; return 0; }
+    {
+      if (!util::quiet_progress)
+        std::cout << "nothing to install\n";
+      return 0;
+    }
     if (lockStatus.state != ProjectLockState::current)
     {
       const auto code = lockStatus.state == ProjectLockState::missing ? NativePackageInstallIssueCode::lock_missing :
@@ -207,7 +220,19 @@ namespace vix::cli::project::native
                       diagnostics::Category::package);
         return 1;
       }
-      std::cout << "locked packages installed\n";
+      if (!util::quiet_progress)
+      {
+        const auto acquired =
+            std::count_if(result.content.begin(), result.content.end(), [](const auto &entry)
+                          { return entry.state == PackageContentAcquisitionState::acquired; });
+        const auto reused = std::count_if(
+            result.materializations.begin(), result.materializations.end(),
+            [](const auto &entry) { return entry.state == PackageMaterializationState::reused; });
+        std::cout << "Installed " << result.materializations.size()
+                  << " locked package(s): " << acquired << " content acquired and verified, "
+                  << result.content.size() - static_cast<std::size_t>(acquired)
+                  << " verified content reused; " << reused << " materializations reused.\n";
+      }
       return 0;
     }
     catch (const std::exception &error)

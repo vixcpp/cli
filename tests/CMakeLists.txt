@@ -313,6 +313,7 @@ add_test(NAME vix_cli_native_resolution_catalog_tests COMMAND vix_cli_native_res
 add_executable(vix_cli_native_metadata_acquisition_tests
   NativeMetadataAcquisitionTests.cpp
   ../src/project/native/NativeDependencyMutation.cpp
+  ../src/util/ProjectMutation.cpp
   ../src/project/native/MetadataAcquisition.cpp
   ../src/project/native/ResolutionCatalog.cpp
   ../src/project/native/Resolver.cpp
@@ -337,6 +338,7 @@ add_executable(vix_cli_native_package_command_runtime_tests
   ../src/diagnostics/Presentation.cpp
   ../src/project/native/PackageCommandRuntime.cpp
   ../src/project/native/NativeDependencyMutation.cpp
+  ../src/util/ProjectMutation.cpp
   ../src/project/native/MetadataAcquisition.cpp
   ../src/project/native/ResolutionCatalog.cpp
   ../src/project/native/Resolver.cpp
@@ -682,10 +684,12 @@ add_executable(vix_cli_native_development_runtime_tests
   ../src/project/cmake/CTestExecution.cpp
   ../src/project/native/NativeDevelopmentRuntime.cpp
   ../src/project/native/NativeBuildState.cpp
+  ../src/util/ProjectMutation.cpp
   ../src/project/native/NativePackageInstallCommand.cpp
   ../src/project/native/NativePackageInstall.cpp
   ../src/project/native/PackageCommandRuntime.cpp
   ../src/project/native/NativeDependencyMutation.cpp
+  ../src/util/ProjectMutation.cpp
   ../src/project/native/MetadataAcquisition.cpp
   ../src/project/native/ResolutionCatalog.cpp
   ../src/project/native/Resolver.cpp
@@ -1155,6 +1159,12 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
       --signer $<TARGET_FILE:vix_cli_registry_reference_signer>
       --openssl ${VIX_REGISTRY_REFERENCE_OPENSSL})
   set_tests_properties(vix_cli_registry_publish_consume_e2e PROPERTIES TIMEOUT 240)
+  add_test(NAME vix_cli_dependency_workflow
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/DependencyWorkflowTest.py
+      --cli $<TARGET_FILE:vix_cli>
+      --signer $<TARGET_FILE:vix_cli_registry_reference_signer>)
+  set_tests_properties(vix_cli_dependency_workflow PROPERTIES TIMEOUT 240)
+
 endif()
 
 add_executable(vix_cli_distribution_foundation_tests

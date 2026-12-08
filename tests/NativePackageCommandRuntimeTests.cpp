@@ -1,4 +1,5 @@
 #include <vix/cli/project/native/PackageCommandRuntime.hpp>
+#include <vix/cli/project/native/Validation.hpp>
 #include <vix/cli/project/native/NativeDependencyMutation.hpp>
 #include <vix/cli/project/native/Lockfile.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
@@ -174,6 +175,16 @@ namespace
     CHECK(!parse_native_add_arguments({"https://example.org/acme/math.git", "--branch", "main",
       "--tag", "v1"}).valid());
     CHECK(!parse_native_add_arguments({"owner/repo", "--branch", "main"}).valid());
+    for (const auto *url :
+         {"https://token:secret@example.org/a.git", "https://example.org/a.git?token=secret",
+          "ssh://user:secret@example.org/a.git", "https://example.org/a.git#secret"})
+    {
+      const auto invalid = parse_native_add_arguments({url, "--branch", "main"});
+      CHECK(!invalid.valid());
+      for (const auto &issue : invalid.issues)
+        CHECK(issue.message.find("secret") == std::string::npos);
+      CHECK(!valid_git_repository_identity(url));
+    }
 
     auto removal = parse_native_remove_arguments({"fmt/fmt"});
     CHECK(removal.valid() && std::get<RegistryPackageIdentity>(removal.value->identity).registry == "vix");

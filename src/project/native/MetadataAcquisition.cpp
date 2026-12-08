@@ -1,5 +1,6 @@
 #include <vix/cli/project/native/MetadataAcquisition.hpp>
 #include <vix/cli/project/native/MetadataStorage.hpp>
+#include <vix/cli/project/native/Validation.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -146,6 +147,13 @@ namespace vix::cli::project::native
         else
         {
           const auto &git = std::get<GitRequirement>(requirement.source);
+          if (!valid_git_repository_identity(git.normalizedRepository) || !git.repositoryRoot)
+          {
+            result.issues.push_back(issue(MetadataAcquisitionErrorCode::invalid_source_response,
+                                          "Git dependency",
+                                          "invalid or credential-bearing Git repository identity"));
+            return result;
+          }
           const GitPackageIdentity identity{git.normalizedRepository, git.repositoryRoot};
           const auto key = git_key(identity, git.revision);
           if (std::find(observedGit.begin(), observedGit.end(), key) != observedGit.end())

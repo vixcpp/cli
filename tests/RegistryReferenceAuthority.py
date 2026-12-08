@@ -170,8 +170,23 @@ def contract_semantics(text: str) -> bytes:
     out += field("version", version_semantics(package["version"]).decode())
     dependencies = doc.get("packages", [])
     out += number("dependency-count", len(dependencies))
-    if dependencies:
-        raise ValueError("reference fixture intentionally supports dependency-free publications only")
+    for dep in dependencies:
+        if dep["source"] != "registry":
+            raise ValueError("fixture only seeds Registry transitive requirements")
+        requirement = dep["requirement"]
+        if len(requirement) != 1 or next(iter(requirement)) not in (
+            "exact",
+            "compatible",
+        ):
+            raise ValueError("unsupported requirement")
+        kind, version = next(iter(requirement.items()))
+        semantic = field("alias", dep["alias"]) + field("source", "registry")
+        semantic += field("registry", dep["registry"]) + field(
+            "publisher", dep["publisher"]
+        )
+        semantic += field("package", dep["name"]) + field("version-kind", kind)
+        semantic += field("version", version_semantics(version).decode())
+        out += field("dependency", semantic.decode())
     integration = doc["integration"]
     if set(integration) != {"type", "include-roots"}:
         raise ValueError("unsupported integration fields")

@@ -654,8 +654,49 @@ namespace
   }
 }
 
+#ifdef __linux__
+#include <fcntl.h>
+#include <sys/resource.h>
+#include <unistd.h>
+static void partial_pipe_failure_retires_descriptors()
+{
+  rlimit original{};
+  assert(getrlimit(RLIMIT_NOFILE, &original) == 0);
+  auto limited = original;
+  limited.rlim_cur = std::min<rlim_t>(original.rlim_cur, 64);
+  assert(setrlimit(RLIMIT_NOFILE, &limited) == 0);
+  std::vector<int> held;
+  for (;;)
+  {
+    const int fd = open("/dev/null", O_RDONLY);
+    if (fd < 0)
+      break;
+    held.push_back(fd);
+  }
+  assert(held.size() >= 2);
+  close(held.back());
+  held.pop_back();
+  close(held.back());
+  held.pop_back();
+  NativeGitCommandRunner runner;
+  const auto failed = runner.run({{"git", "--version"}, {}});
+  assert(!failed.started);
+  const int first = open("/dev/null", O_RDONLY);
+  const int second = open("/dev/null", O_RDONLY);
+  assert(first >= 0 && second >= 0);
+  close(first);
+  close(second);
+  for (const int fd : held)
+    close(fd);
+  assert(setrlimit(RLIMIT_NOFILE, &original) == 0);
+}
+#endif
+
 int main()
 {
+#ifdef __linux__
+  partial_pipe_failure_retires_descriptors();
+#endif
   exact_commit_object_test();
   TempRoot root;
   parser_and_tree_contract_tests(root.path());

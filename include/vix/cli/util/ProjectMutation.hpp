@@ -2,6 +2,7 @@
 #define VIX_CLI_UTIL_PROJECT_MUTATION_HPP
 
 #include <filesystem>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -14,9 +15,15 @@ namespace vix::cli::util
     explicit ProjectMutationLock(const std::filesystem::path &projectRoot);
     ~ProjectMutationLock();
     ProjectMutationLock(const ProjectMutationLock &) = delete;
-    bool acquired() const { return fd_ >= 0; }
+    bool acquired() const
+    {
+      return fd_ != -1 && error_.empty();
+    }
     const std::string &error() const { return error_; }
-  private: int fd_{-1}; std::string error_;
+
+  private:
+    std::intptr_t fd_{-1};
+    std::string error_;
   };
 
   class ProjectMutationTransaction
@@ -34,7 +41,13 @@ namespace vix::cli::util
     // deliberately deferred to the next lock holder.
     void abandon_publish_at_for_test(std::size_t index) { abandonPublishAt_ = index; }
   private:
-    struct Item { std::filesystem::path path, temporary; std::optional<std::string> original; bool deletion{false}; };
+    struct Item
+    {
+      std::filesystem::path path, temporary;
+      std::optional<std::string> original, candidate;
+      std::filesystem::perms permissions{std::filesystem::perms::unknown};
+      bool deletion{false}, published{false};
+    };
     bool prepare_journal(std::string &error);
     void cleanup_journal();
     std::filesystem::path root_, journal_;

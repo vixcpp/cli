@@ -204,7 +204,13 @@ namespace vix::cli::project::native
     SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE outRead{}, outWrite{}, errRead{}, errWrite{}, inRead{}, inWrite{};
     if (!CreatePipe(&outRead, &outWrite, &sa, 0) || !CreatePipe(&errRead, &errWrite, &sa, 0) ||
-        !CreatePipe(&inRead, &inWrite, &sa, 0)) return {};
+        !CreatePipe(&inRead, &inWrite, &sa, 0))
+    {
+      for (const auto handle : {outRead, outWrite, errRead, errWrite, inRead, inWrite})
+        if (handle)
+          CloseHandle(handle);
+      return {};
+    }
     SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(errRead, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0);
@@ -252,21 +258,34 @@ namespace vix::cli::project::native
     result.exitCode = static_cast<int>(code); writer.join(); outReader.join(); errReader.join();
     CloseHandle(process.hThread); CloseHandle(process.hProcess); return result;
 #else
-    int inPipe[2], outPipe[2], errPipe[2];
-    if (::pipe(inPipe) || ::pipe(outPipe) || ::pipe(errPipe)) return {};
+    int inPipe[2]{-1, -1}, outPipe[2]{-1, -1}, errPipe[2]{-1, -1};
+    const auto closePipes = [&]
+    {
+      for (const auto fd : {inPipe[0], inPipe[1], outPipe[0], outPipe[1], errPipe[0], errPipe[1]})
+        if (fd >= 0)
+          ::close(fd);
+    };
+    if (::pipe(inPipe) || ::pipe(outPipe) || ::pipe(errPipe))
+    {
+      closePipes();
+      return {};
+    }
+    std::vector<char *> argv;
+    argv.reserve(arguments.size() + 1);
+    for (const auto &arg : arguments)
+      argv.push_back(const_cast<char *>(arg.c_str()));
+    argv.push_back(nullptr);
     const pid_t pid = ::fork();
-    if (pid < 0) return {};
+    if (pid < 0)
+    {
+      closePipes();
+      return {};
+    }
     if (pid == 0)
     {
       (void)::dup2(inPipe[0], STDIN_FILENO); (void)::dup2(outPipe[1], STDOUT_FILENO); (void)::dup2(errPipe[1], STDERR_FILENO);
       ::close(inPipe[0]); ::close(inPipe[1]); ::close(outPipe[0]); ::close(outPipe[1]); ::close(errPipe[0]); ::close(errPipe[1]);
       (void)::setenv("GIT_TERMINAL_PROMPT", "0", 1);
-      std::vector<char *> argv; argv.reserve(arguments.size() + 1);
-      for (const auto &arg : arguments)
-      {
-        argv.push_back(const_cast<char *>(arg.c_str()));
-      }
-      argv.push_back(nullptr);
       ::execvp(argv[0], argv.data()); _exit(127);
     }
     ::close(inPipe[0]); ::close(outPipe[1]); ::close(errPipe[1]);

@@ -2,6 +2,8 @@
 #include <vix/cli/diagnostics/IssueAdapters.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
 #include <vix/cli/Style.hpp>
+#include <vix/cli/util/Ui.hpp>
+#include <vix/cli/util/ProjectMutation.hpp>
 #include <vix/env/Legacy.hpp>
 
 #include <vix/cli/project/native/GitPackageMetadataSource.hpp>
@@ -43,7 +45,8 @@ namespace vix::cli::project::native
 
     bool valid_git_argument(std::string_view value)
     {
-      if (value.empty() || value.find_first_of(" \t\r\n") != std::string_view::npos ||
+      if (!valid_git_repository_identity(value) ||
+          value.find_first_of(" \t\r\n?#") != std::string_view::npos ||
           value.find('\0') != std::string_view::npos)
         return false;
       const auto scheme = value.find("://");
@@ -161,7 +164,8 @@ namespace vix::cli::project::native
     {
       if (result.valid())
       {
-        std::cout << "dependency state updated\n";
+        if (!util::quiet_progress)
+          std::cout << "Dependency state updated.\n";
         return 0;
       }
       if (!result.issues.empty())
@@ -580,6 +584,14 @@ namespace vix::cli::project::native
   {
     const auto parsed = parse_native_add_arguments(arguments);
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
+    {
+      util::ProjectMutationLock recovery(workingDirectory);
+      if (!recovery.acquired())
+      {
+        style::error(recovery.error(), diagnostics::Category::package);
+        return 1;
+      }
+    }
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
     { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
@@ -599,6 +611,14 @@ namespace vix::cli::project::native
   {
     const auto parsed = parse_native_remove_arguments(arguments);
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
+    {
+      util::ProjectMutationLock recovery(workingDirectory);
+      if (!recovery.acquired())
+      {
+        style::error(recovery.error(), diagnostics::Category::package);
+        return 1;
+      }
+    }
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
     { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
@@ -614,6 +634,14 @@ namespace vix::cli::project::native
   {
     const auto parsed = parse_native_update_arguments(arguments);
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
+    {
+      util::ProjectMutationLock recovery(workingDirectory);
+      if (!recovery.acquired())
+      {
+        style::error(recovery.error(), diagnostics::Category::package);
+        return 1;
+      }
+    }
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
     { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
@@ -628,6 +656,14 @@ namespace vix::cli::project::native
   {
     const auto parsed = parse_native_add_arguments(arguments);
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
+    {
+      util::ProjectMutationLock recovery(workingDirectory);
+      if (!recovery.acquired())
+      {
+        style::error(recovery.error(), diagnostics::Category::package);
+        return 1;
+      }
+    }
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
     { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
@@ -654,6 +690,14 @@ namespace vix::cli::project::native
   {
     const auto parsed = parse_native_remove_arguments(arguments);
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
+    {
+      util::ProjectMutationLock recovery(workingDirectory);
+      if (!recovery.acquired())
+      {
+        style::error(recovery.error(), diagnostics::Category::package);
+        return 1;
+      }
+    }
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
     { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
@@ -697,6 +741,14 @@ namespace vix::cli::project::native
   {
     const auto parsed = parse_native_update_arguments(arguments);
     if (!parsed.valid()) return report_parse_issue(parsed.issues.front());
+    {
+      util::ProjectMutationLock recovery(workingDirectory);
+      if (!recovery.acquired())
+      {
+        style::error(recovery.error(), diagnostics::Category::package);
+        return 1;
+      }
+    }
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
     { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }

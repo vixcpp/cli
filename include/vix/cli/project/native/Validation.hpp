@@ -15,6 +15,8 @@
 
 namespace vix::cli::project::native
 {
+  [[nodiscard]] bool valid_git_repository_identity(std::string_view repository) noexcept;
+
   enum class ValidationCode
   {
     unsupported_format,

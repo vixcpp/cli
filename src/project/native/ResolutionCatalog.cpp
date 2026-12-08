@@ -61,22 +61,6 @@ namespace vix::cli::project::native
       { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
     }
 
-    bool valid_repository_identity(std::string_view repository)
-    {
-      if (repository.empty() || std::any_of(repository.begin(), repository.end(), [](unsigned char c)
-          { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; })) return false;
-      const auto scheme = repository.find("://");
-      if (scheme != std::string_view::npos)
-      {
-        const auto authorityStart = scheme + 3;
-        const auto authorityEnd = repository.find_first_of("/?#", authorityStart);
-        const auto authority = repository.substr(authorityStart,
-          authorityEnd == std::string_view::npos ? repository.size() - authorityStart : authorityEnd - authorityStart);
-        if (authority.empty() || authority.find('@') != std::string_view::npos) return false;
-      }
-      return true;
-    }
-
     bool same_identity(const PackageContractIdentity &left, const PackageContractIdentity &right)
     {
       if (left.index() != right.index()) return false;
@@ -240,8 +224,11 @@ namespace vix::cli::project::native
 
     for (const auto &resolution : git)
     {
-      const auto key = resolution.normalizedRepository + " (" + revision_key(resolution.requestedRevision) + ")";
-      if (!valid_repository_identity(resolution.normalizedRepository))
+      const auto key = valid_git_repository_identity(resolution.normalizedRepository)
+                           ? resolution.normalizedRepository + " (" +
+                                 revision_key(resolution.requestedRevision) + ")"
+                           : std::string{"invalid Git repository identity"};
+      if (!valid_git_repository_identity(resolution.normalizedRepository))
         result.issues.push_back(catalog_issue(ResolutionCatalogErrorCode::invalid_repository_identity, key,
           "Git repository identity must be nonempty, whitespace-free, and credential-free"));
       if ((resolution.commit.size() != 40 && resolution.commit.size() != 64) ||

@@ -157,6 +157,11 @@ namespace
     credential.normalizedRepository = "https://user:token@example.invalid/org/protocol.git";
     built = build_resolution_catalog({}, {credential});
     assert(!built.valid() && has_issue(built, ResolutionCatalogErrorCode::invalid_repository_identity));
+    for (const auto &issue : built.issues)
+    {
+      assert(issue.subject.find("user:token") == std::string::npos);
+      assert(issue.message.find("user:token") == std::string::npos);
+    }
   }
 
   void catalog_resolver_integration_tests()

@@ -170,7 +170,7 @@ namespace vix::cli::project::native
         }
         else
         {
-          if (source.normalizedRepository.empty() || !source.repositoryRoot)
+          if (!valid_git_repository_identity(source.normalizedRepository) || !source.repositoryRoot)
             add(result, ValidationCode::invalid_package_identity, subject, "Git requirement must identify a repository-root package");
           std::visit([&](const auto &revision)
           {
@@ -374,6 +374,29 @@ namespace vix::cli::project::native
       result.append(part);
     }
     return result;
+  }
+
+  bool valid_git_repository_identity(std::string_view repository) noexcept
+  {
+    if (repository.empty() || repository.find_first_of(" \t\r\n\f\v?#") != repository.npos ||
+        repository.find('\0') != repository.npos)
+      return false;
+    const auto separator = repository.find("://");
+    if (separator == repository.npos)
+    {
+      const auto at = repository.find('@');
+      return at == repository.npos || repository.substr(0, at).find(':') == repository.npos;
+    }
+    const auto start = separator + 3;
+    const auto end = repository.find('/', start);
+    const auto authority =
+        repository.substr(start, end == repository.npos ? repository.size() - start : end - start);
+    // Local absolute file URLs are already valid locked Git identities. Keep
+    // resolver and install validation consistent without admitting URL userinfo.
+    if (authority.empty())
+      return repository.substr(0, separator) == "file" && end == start &&
+             repository.size() > start + 1 && repository[start + 1] != '/';
+    return authority.find('@') == authority.npos;
   }
 
   ValidationResult validate_native_project(const NativeProject &project)
@@ -730,7 +753,7 @@ namespace vix::cli::project::native
       else
       {
         const auto &git = std::get<NormalizedDeclaredGit>(root.declared);
-        if (git.normalizedRepository.empty() || !git.repositoryRoot)
+        if (!valid_git_repository_identity(git.normalizedRepository) || !git.repositoryRoot)
           add(result, ValidationCode::invalid_package_identity, root.alias, "invalid Git root identity");
         std::visit([&](const auto &rev)
         {
@@ -762,7 +785,8 @@ namespace vix::cli::project::native
         }
         else
         {
-          if (n.normalizedRepository.empty() || !n.repositoryRoot || !valid_commit(n.commit))
+          if (!valid_git_repository_identity(n.normalizedRepository) || !n.repositoryRoot ||
+              !valid_commit(n.commit))
             add(result, ValidationCode::invalid_package_identity, id, "invalid Git lock node identity or commit");
         }
         std::unordered_set<std::string> aliases;

@@ -18,6 +18,7 @@
 #include <vix/cli/commands/RunCommand.hpp>
 #include <vix/cli/commands/DevCommand.hpp>
 #include <vix/cli/commands/TestsCommand.hpp>
+#include <vix/cli/commands/FmtCommand.hpp>
 #include <vix/cli/commands/AddCommand.hpp>
 #include <vix/cli/commands/RemoveCommand.hpp>
 #include <vix/cli/commands/PublishCommand.hpp>
@@ -83,6 +84,10 @@ namespace vix::cli::dispatch
          { return vix::commands::TestsCommand::run(a); },
          []()
          { return vix::commands::TestsCommand::help(); }});
+
+    add({"fmt", "Project", "Format owned C++ sources or an explicit selection",
+         [](const Args &a) { return vix::commands::FmtCommand::run(a); },
+         []() { return vix::commands::FmtCommand::help(); }});
 
     add({"add",
          "Registry",

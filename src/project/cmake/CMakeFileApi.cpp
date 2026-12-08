@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <system_error>
 
@@ -25,11 +26,26 @@ namespace vix::cli::project::cmake
 
     [[nodiscard]] std::optional<json> read_json(const Path &path)
     {
+      std::error_code error;
+      if (!std::filesystem::is_regular_file(path, error) || error ||
+          std::filesystem::is_symlink(path, error) || error ||
+          std::filesystem::file_size(path, error) > 16 * 1024 * 1024 || error)
+        return std::nullopt;
       std::ifstream input(path, std::ios::binary);
       if (!input)
         return std::nullopt;
 
-      return json::parse(input, nullptr, false, true);
+      std::string bytes;
+      std::array<char, 8192> buffer{};
+      while (input.read(buffer.data(), buffer.size()) || input.gcount())
+      {
+        if (static_cast<std::size_t>(input.gcount()) > 16 * 1024 * 1024 - bytes.size())
+          return std::nullopt;
+        bytes.append(buffer.data(), static_cast<std::size_t>(input.gcount()));
+      }
+      if (!input.eof())
+        return std::nullopt;
+      return json::parse(bytes, nullptr, false, true);
     }
 
     [[nodiscard]] const json *object_member(const json &value, const char *name)
@@ -110,13 +126,13 @@ namespace vix::cli::project::cmake
       return true;
     }
 
-    [[nodiscard]] std::optional<CMakeFileApiTarget> parse_target(
-        const Path &replyRoot,
-        const json &targetReference,
-        const Path &metadataBuildRoot)
+    [[nodiscard]] std::optional<CMakeFileApiTarget> parse_target(const Path &replyRoot,
+                                                                 const json &targetReference,
+                                                                 const Path &metadataBuildRoot,
+                                                                 const Path &metadataSourceRoot)
     {
       const auto jsonFile = string_value(targetReference, "jsonFile");
-      if (!jsonFile)
+      if (!jsonFile || Path(*jsonFile).filename() != Path(*jsonFile))
         return std::nullopt;
       const auto target = read_json(replyRoot / *jsonFile);
       if (!target || target->is_discarded() || !target->is_object())
@@ -137,6 +153,29 @@ namespace vix::cli::project::cmake
       parsed.generatorProvided = bool_value(*target, "isGeneratorProvided");
       parsed.imported = bool_value(*target, "imported");
       parsed.abstract = bool_value(*target, "abstract");
+
+      if (const auto *paths = object_member(*target, "paths"))
+        if (const auto directory = json_path(*paths, "source"))
+          parsed.sourceDirectory =
+              (directory->is_absolute() ? *directory : metadataSourceRoot / *directory)
+                  .lexically_normal();
+      if (!parsed.sourceDirectory.empty() && parsed.sourceDirectory.filename().empty())
+        parsed.sourceDirectory = parsed.sourceDirectory.parent_path();
+      if (const auto *sources = object_member(*target, "sources"); sources && sources->is_array())
+        for (const auto &entry : *sources)
+        {
+          const auto *generated = object_member(entry, "isGenerated");
+          if (generated && (!generated->is_boolean() || generated->get<bool>()))
+            continue;
+          if (const auto path = json_path(entry, "path"))
+          {
+            if (std::find(path->begin(), path->end(), Path("..")) != path->end())
+              parsed.sourceDirectory.clear();
+            else
+              parsed.formattingSources.push_back(
+                  (path->is_absolute() ? *path : metadataSourceRoot / *path).lexically_normal());
+          }
+        }
 
       const json *artifacts = object_member(*target, "artifacts");
       if (artifacts != nullptr)
@@ -184,7 +223,7 @@ namespace vix::cli::project::cmake
       return {std::nullopt, ProjectError::configured_metadata_unavailable};
     const json *response = client_codemodel_response(*index);
     const auto codemodelFile = response == nullptr ? std::nullopt : string_value(*response, "jsonFile");
-    if (!codemodelFile)
+    if (!codemodelFile || Path(*codemodelFile).filename() != Path(*codemodelFile))
       return {std::nullopt, ProjectError::configured_metadata_unavailable};
 
     int major = 0;
@@ -251,7 +290,8 @@ namespace vix::cli::project::cmake
         return {std::nullopt, ProjectError::configured_metadata_unavailable};
       for (const json &targetReference : *targets)
       {
-        const auto target = parse_target(replyRoot, targetReference, model.buildRoot);
+        const auto target =
+            parse_target(replyRoot, targetReference, model.buildRoot, model.sourceRoot);
         if (!target)
           return {std::nullopt, ProjectError::configured_metadata_unavailable};
         parsed.targets.push_back(*target);

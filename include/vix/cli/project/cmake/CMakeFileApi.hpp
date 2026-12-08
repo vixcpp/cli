@@ -30,6 +30,9 @@ namespace vix::cli::project::cmake
     bool imported{false};
     bool abstract{false};
     std::vector<Path> artifacts;
+    // Formatting ownership only; absent metadata must not broaden discovery.
+    Path sourceDirectory{};
+    std::vector<Path> formattingSources{};
   };
 
   struct CMakeFileApiConfiguration

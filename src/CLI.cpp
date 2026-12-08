@@ -358,6 +358,7 @@ namespace vix
     out << "  build                      Build the project\n";
     out << "  run                        Build and run the project\n";
     out << "  test                       Run registered project tests\n";
+    out << "  fmt                        Format C++ sources or check their layout\n";
     out << "  dev                        Run while watching for changes\n";
     out << "\n";
 

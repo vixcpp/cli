@@ -12,6 +12,7 @@ command gate also invokes `vix help <command>` for every canonical command.
 | `build` | main | yes | BuildCommand | — | REGISTERED | vix_cli_build_core_contract |
 | `run` | main | yes | RunCommand | — | REGISTERED | vix_cli_run_core_contract |
 | `dev` | main | yes | DevCommand | — | REGISTERED | vix_cli_dev_command_forwarding_tests |
+| `fmt` | main | yes | FmtCommand | — | REGISTERED | vix_cli_format_command |
 | `test` | main | yes | TestsCommand | — | REGISTERED | vix_cli_tests_command_contract |
 | `add` | main | yes | AddCommand | — | REGISTERED | vix_cli_mutation_command_contracts |
 | `remove` | main | yes | RemoveCommand | — | REGISTERED | vix_cli_mutation_command_contracts |

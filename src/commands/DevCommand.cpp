@@ -1,10 +1,10 @@
 #include <vix/cli/commands/DevCommand.hpp>
 #include <vix/cli/commands/RunCommand.hpp>
 
-#include <iostream>
-#include <vix/cli/Style.hpp>
 #include <filesystem>
+#include <iostream>
 #include <vector>
+#include <vix/cli/Style.hpp>
 
 namespace vix::commands::DevCommand
 {
@@ -12,22 +12,25 @@ namespace vix::commands::DevCommand
   {
     for (std::size_t index = 0; index < arguments.size(); ++index)
     {
-      if (arguments[index] == "--") break;
+      if (arguments[index] == "--")
+        break;
       const auto &argument = arguments[index];
       // Run owns option validation. Only positional input can select source mode;
       // option payloads and the program tail must remain untouched.
-      if (argument == "--dir" || argument == "-d" || argument == "--cwd" ||
-          argument == "--env" || argument == "--cmake" ||
-          argument == "--compiler-arg" || argument == "--linker-arg")
+      if (argument == "--dir" || argument == "-d" || argument == "--cwd" || argument == "--env" ||
+          argument == "--cmake" || argument == "--compiler-arg" || argument == "--linker-arg")
       {
-        if (index + 1 < arguments.size()) ++index;
+        if (index + 1 < arguments.size())
+          ++index;
         continue;
       }
-      if (!argument.empty() && argument.front() == '-') continue;
+      if (!argument.empty() && argument.front() == '-')
+        continue;
       const std::filesystem::path input{argument};
       if (input.extension() == ".cpp" || input.extension() == ".cc" || input.extension() == ".cxx")
       {
-        vix::cli::style::error("vix dev accepts a project target, not a single source file.", vix::cli::diagnostics::Category::arguments);
+        vix::cli::style::error("vix dev accepts a project target, not a single source file.",
+                               vix::cli::diagnostics::Category::arguments);
         return 2;
       }
     }
@@ -36,26 +39,32 @@ namespace vix::commands::DevCommand
 
   int help()
   {
-    std::cout << "Usage:\n"
-              << "  vix dev [target] [options] [-- program-args...]\n\n"
-              << "For native Vix projects, build and restart a target as project files change.\n"
-              << "External CMake projects currently run once; automatic watching is not available.\n\n"
-              << "Options:\n"
-              << "  -d, --dir <path>          Project directory\n"
-              << "  --release                 Build with release settings\n"
-              << "  --cwd <path>              Runtime working directory\n"
-              << "  --env <K=V>               Set a runtime environment variable\n"
-              << "  --verbose                 Show additional output\n"
-              << "  -q, --quiet               Reduce command output\n\n"
-              << "Advanced:\n"
-              << "  --cmake <arg>             One configure argument for external CMake projects\n\n"
-              << "Diagnostics:\n"
-              << "  Recommended diagnostics are enabled by default when Vix controls compilation.\n"
-              << "  --san                     ASan + UBSan\n"
-              << "  --asan                    Detect memory-safety errors\n"
-              << "  --ubsan                   Detect undefined behavior\n"
-              << "  --tsan                    Detect data races\n"
-              << "  --diagnostics=off         Disable automatic diagnostics\n";
+    std::cout
+        << "Usage:\n"
+        << "  vix dev [target] [options] [-- program-args...]\n\n"
+        << "For native Vix projects, build and restart a target as project files change.\n"
+        << "External CMake projects currently run once; automatic watching is not available.\n\n"
+        << "Options:\n"
+        << "  -d, --dir <path>          Project directory\n"
+        << "  --release                 Build with release settings\n"
+        << "  --cwd <path>              Runtime working directory\n"
+        << "  --env <K=V>               Set a runtime environment variable\n"
+        << "  --verbose                 Show additional output\n"
+        << "  -q, --quiet               Reduce command output\n\n"
+        << "  -h, --help                Show this help\n\n"
+        << "Advanced:\n"
+        << "  --cmake <arg>             One configure argument for external CMake projects\n\n"
+        << "Diagnostics:\n"
+        << "  Recommended diagnostics are enabled by default when Vix controls compilation.\n"
+        << "  --san                     ASan + UBSan\n"
+        << "  --asan                    Detect memory-safety errors\n"
+        << "  --ubsan                   Detect undefined behavior\n"
+        << "  --tsan                    Detect data races\n"
+        << "  --diagnostics=off         Disable automatic diagnostics\n\n"
+        << "Examples:\n"
+        << "  vix dev\n"
+        << "  vix dev app\n"
+        << "  vix dev app -- --port 8080\n";
     return 0;
   }
-}
+} // namespace vix::commands::DevCommand

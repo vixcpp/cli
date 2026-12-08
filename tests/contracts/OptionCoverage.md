@@ -63,3 +63,5 @@ listed as supported syntax.
 | test | `--diagnostics=off` |
 | test | `--ctest` |
 | test | `--help` |
+
+| dev | `--help` | PublicOptionCoverageTest.sh invokes dev --help; help text excludes program-tail examples from option enumeration. |

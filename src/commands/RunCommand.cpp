@@ -328,8 +328,7 @@ namespace
 
       if (rc == 130)
       {
-        hint("ℹ Program interrupted by user (SIGINT).");
-        return 0;
+        return 130;
       }
 
       if (rc < 0)

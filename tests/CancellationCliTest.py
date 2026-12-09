@@ -18,6 +18,8 @@ class Cancellation(unittest.TestCase):
         self.workspace = tempfile.TemporaryDirectory(prefix="vix-cancel-")
         self.root = pathlib.Path(self.workspace.name)
         self.env = dict(os.environ, NO_COLOR="1", CCACHE_DISABLE="1")
+        (self.root / "home").mkdir()
+        self.env["HOME"] = str(self.root / "home")
 
     def tearDown(self):
         self.workspace.cleanup()
@@ -86,6 +88,74 @@ class Cancellation(unittest.TestCase):
             '  TEST_MARKER=${CMAKE_SOURCE_DIR}/started sh -c "touch $TEST_MARKER; sleep 30")\n'
         )
         self.interrupt(project, marker)
+
+    def test_standalone_compiler_interruption(self):
+        source = self.root / "main.cpp"
+        source.write_text("int main() { return 0; }\n")
+        marker = self.root / "compiler.pid"
+        compiler = self.root / "slow-cxx"
+        compiler.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s' \"$$\" > '{marker}'\n"
+            "sleep 30\n"
+            "exec /usr/bin/c++ \"$@\"\n"
+        )
+        compiler.chmod(0o755)
+        env = dict(self.env, CXX=str(compiler))
+        process = subprocess.Popen(
+            [VIX, "run", str(source), "--diagnostics=off"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 20
+            while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(marker.exists(), "compiler did not start")
+            compiler_pid = int(marker.read_text())
+            os.killpg(process.pid, signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=10)
+            self.assertEqual(process.returncode, 130, (stdout, stderr))
+            cache = self.root / "home" / ".vix" / "cache" / "scripts"
+            self.assertFalse(list(cache.rglob("binary.*.pending")))
+            with self.assertRaises(ProcessLookupError):
+                os.kill(compiler_pid, 0)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate(timeout=5)
+
+    def test_direct_source_application_interruption(self):
+        source = self.root / "runtime.cpp"
+        marker = self.root / "application.pid"
+        source.write_text(
+            "#include <fstream>\n#include <unistd.h>\n"
+            f'int main() {{ std::ofstream("{marker}") << getpid(); sleep(30); }}\n'
+        )
+        process = subprocess.Popen(
+            [VIX, str(source), "--diagnostics=off"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=self.env,
+            start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 20
+            while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(marker.exists(), "application did not start")
+            application_pid = int(marker.read_text())
+            os.killpg(process.pid, signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=10)
+            self.assertEqual(process.returncode, 130, (stdout, stderr))
+            with self.assertRaises(ProcessLookupError):
+                os.kill(application_pid, 0)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate(timeout=5)
 
 
 if __name__ == "__main__":

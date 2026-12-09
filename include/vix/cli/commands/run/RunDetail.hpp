@@ -314,10 +314,13 @@ namespace vix::commands::RunCommand::detail
     fs::path workingDir;
     fs::path binaryPath;
     fs::path cacheDir;
+    fs::path pendingBinaryPath;
+    fs::path pendingDependenciesPath;
 
     std::string exeName;
     std::string cacheKey;
     std::string compileCmd;
+    std::vector<std::string> compileArgv;
     std::string runCmd;
 
     bool shouldCompile = true;

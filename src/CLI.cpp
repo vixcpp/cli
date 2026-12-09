@@ -106,8 +106,7 @@ namespace vix
         return;
       const auto prefix = executable->parent_path().parent_path();
       std::error_code ec;
-      if (!fs::is_directory(prefix / "share" / "vix", ec) || ec ||
-          !fs::is_regular_file(prefix / "lib" / "cmake" / "Vix" / "VixConfig.cmake", ec) || ec)
+      if (!fs::is_regular_file(prefix / "lib" / "cmake" / "Vix" / "VixConfig.cmake", ec) || ec)
         return;
 #ifdef _WIN32
       const DWORD oldSize = GetEnvironmentVariableW(L"CMAKE_PREFIX_PATH", nullptr, 0);

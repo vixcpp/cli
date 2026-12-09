@@ -11,20 +11,21 @@
  *  Vix.cpp
  *
  */
-#include <vix/cli/commands/run/RunDetail.hpp>
+#include <vix/cli/Style.hpp>
+#include <vix/cli/build/BuildStyle.hpp>
 #include <vix/cli/commands/InstallCommand.hpp>
 #include <vix/cli/commands/helpers/TextHelpers.hpp>
+#include <vix/cli/commands/run/RunDetail.hpp>
 #include <vix/cli/commands/run/RunScriptHelpers.hpp>
 #include <vix/cli/commands/run/detail/DirectScriptRunner.hpp>
-#include <vix/cli/commands/run/detail/ScriptProbe.hpp>
-#include <vix/cli/commands/run/detail/ScriptCMake.hpp>
-#include <vix/cli/errors/RawLogDetectors.hpp>
-#include <vix/cli/build/BuildStyle.hpp>
-#include <vix/cli/Style.hpp>
-#include <vix/cli/util/Ui.hpp>
-#include <vix/env/Legacy.hpp>
 #include <vix/cli/commands/run/detail/RunnableExecutableResolver.hpp>
+#include <vix/cli/commands/run/detail/ScriptCMake.hpp>
+#include <vix/cli/commands/run/detail/ScriptProbe.hpp>
+#include <vix/cli/errors/RawLogDetectors.hpp>
+#include <vix/cli/util/Ui.hpp>
+#include <vix/engine/DependencyFile.hpp>
 #include <vix/engine/Process.hpp>
+#include <vix/env/Legacy.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -1303,7 +1304,7 @@ namespace vix::commands::RunCommand::detail
       if (interruptedBySigint)
       {
         hint("ℹ Program interrupted by user (SIGINT).");
-        return 0;
+        return 130;
       }
 
       if (stoppedByDesktopOrSupervisor)
@@ -1604,87 +1605,19 @@ namespace vix::commands::RunCommand::detail
             append_fingerprint_path(fingerprint);
         }
 
-        std::error_code ec;
-        fs::create_directories(directPlan.cacheDir, ec);
-        if (ec)
+        const int buildCode = build_direct_script_artifact(o, directPlan);
+        if (buildCode != 0)
+          return buildCode;
+
+        if (watchInputs)
         {
-          error("Failed to create direct script cache directory.");
-          return 1;
-        }
-
-#ifndef _WIN32
-        apply_sanitizer_env_if_needed(o.diagnosticMode);
-#endif
-
-        const DirectScriptCacheState &cache = directPlan.cacheState;
-
-        if (cache.cachedFailure)
-        {
-          return report_cached_script_compile_failure(
-              directPlan,
-              cache);
-        }
-
-        if (cache.needsRebuild)
-        {
-          const auto compileStart = std::chrono::steady_clock::now();
-          const LiveRunResult build = run_cmd_live_filtered_capture(
-              directPlan.compileCmd,
-              "Compiling script...",
-              false,
-              0,
-              o.diagnosticMode != DiagnosticMode::None,
-              true);
-          if (const char *trace = vix::env::legacy::getenv("VIX_PERF_TRACE");
-              trace && std::string(trace) == "1")
+          const auto dependencies =
+              vix::engine::read_dependency_file(directPlan.cacheDir / "dependencies.d");
+          if (dependencies)
           {
-            const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now() - compileStart);
-            std::cerr << "[vix-perf] compiler_and_linker="
-                      << static_cast<double>(elapsed.count()) / 1000.0 << "ms\n";
-          }
-
-          if (build.exitCode != 0)
-          {
-            if (build.exitCode == 130)
-              return 130;
-
-            if (!persist_direct_script_failure_cache(
-                    directPlan,
-                    build.exitCode,
-                    build.stdoutText,
-                    build.stderrText))
-            {
-              vix::cli::build::print_build_warning(std::cerr, "unable to persist direct script failure cache");
-            }
-
-            bool handled = false;
-
-            if (!build.stdoutText.empty() || !build.stderrText.empty())
-            {
-              const std::string compileLog = build.stdoutText + build.stderrText;
-              handled = vix::cli::ErrorHandler::printBuildErrors(
-                  compileLog,
-                  directPlan.scriptPath,
-                  "Script compile failed");
-            }
-
-            if (!handled)
-              error("Script compile failed.");
-
-            return build.exitCode != 0 ? build.exitCode : 1;
-          }
-
-          const auto persistenceStart = std::chrono::steady_clock::now();
-          if (!persist_direct_script_cache_metadata(directPlan))
-            vix::cli::build::print_build_warning(std::cerr, "unable to persist direct script cache metadata");
-          if (const char *trace = vix::env::legacy::getenv("VIX_PERF_TRACE");
-              trace && std::string(trace) == "1")
-          {
-            const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now() - persistenceStart);
-            std::cerr << "[vix-perf] cache_persistence="
-                      << static_cast<double>(elapsed.count()) / 1000.0 << "ms\n";
+            for (const auto &dependency : dependencies->dependencies)
+              if (dependency != directPlan.scriptPath)
+                watchInputs->push_back(dependency);
           }
         }
 
@@ -1817,7 +1750,7 @@ namespace vix::commands::RunCommand::detail
     const int code = configure_and_build_script(o, state);
 
     if (code == 130)
-      return 0;
+      return 130;
 
     if (code != 0)
       return code;
@@ -2039,7 +1972,7 @@ namespace vix::commands::RunCommand::detail
           Clock::now() - buildStart);
       presentation.finish();
       if (buildCode == 130)
-        return 0;
+        return 130;
       if (buildCode != 0)
       {
         // Keep the last successful dependency set while a rebuild fails.

@@ -78,6 +78,7 @@ cat >"$ROOT/fake_sanitizer.cpp" <<'CPP'
 int main() {
   std::puts("fake.cpp:3:59: runtime error: signed integer overflow");
   std::fprintf(stderr, "ERROR: AddressSanitizer: heap-use-after-free\n");
+  std::fprintf(stderr, "fake.cpp:3:59: runtime error: store to null pointer of type int\n");
   return 7;
 }
 CPP
@@ -96,9 +97,11 @@ grep -Fq 'fake.cpp:3:59: runtime error: signed integer overflow' "$ROOT/fake.std
   { echo "fake stdout was lost" >&2; exit 1; }
 grep -Fq 'ERROR: AddressSanitizer: heap-use-after-free' "$ROOT/fake.stderr" ||
   { echo "fake stderr was lost" >&2; exit 1; }
+grep -Fq 'fake.cpp:3:59: runtime error: store to null pointer' "$ROOT/fake.stderr" ||
+  { echo "fake UBSan-shaped stderr was lost" >&2; exit 1; }
 ! grep -Fq 'AddressSanitizer' "$ROOT/fake.stdout" ||
   { echo "fake stderr moved to stdout" >&2; exit 1; }
-! grep -Fq 'fake.cpp:3:59' "$ROOT/fake.stderr" ||
+! grep -Fq 'signed integer overflow' "$ROOT/fake.stderr" ||
   { echo "fake stdout moved to stderr" >&2; exit 1; }
 ! grep -Eq 'error\[R[0-9]+\]|runtime error: use-after-free' "$ROOT/fake.stderr" ||
   { echo "uncorroborated output received a Vix sanitizer diagnosis" >&2; exit 1; }

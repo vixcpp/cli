@@ -12,17 +12,22 @@
  *  Vix.cpp
  *
  */
-#include <vix/cli/commands/run/detail/DirectScriptRunner.hpp>
+#include <vix/cli/ErrorHandler.hpp>
+#include <vix/cli/Style.hpp>
 #include <vix/cli/commands/helpers/ProcessHelpers.hpp>
 #include <vix/cli/commands/helpers/TextHelpers.hpp>
 #include <vix/cli/commands/run/RunScriptHelpers.hpp>
+#include <vix/cli/commands/run/detail/DirectScriptRunner.hpp>
 #include <vix/cli/errors/RawLogDetectors.hpp>
-#include <vix/cli/ErrorHandler.hpp>
-#include <vix/cli/Style.hpp>
+#include <vix/engine/DependencyFile.hpp>
+#include <vix/engine/Engine.hpp>
+#include <vix/engine/Process.hpp>
 #include <vix/env/Legacy.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -378,17 +383,6 @@ namespace vix::commands::RunCommand::detail
     }
 
     /**
-     * @brief Append a shell-quoted value to a command stream.
-     */
-    void append_quoted(std::ostringstream &cmd, const std::string &value)
-    {
-      if (value.empty())
-        return;
-
-      cmd << " " << process::quote(value);
-    }
-
-    /**
      * @brief Return true when the file exists.
      */
     bool file_exists(const fs::path &p)
@@ -417,26 +411,25 @@ namespace vix::commands::RunCommand::detail
     /**
      * @brief Run a compiler query and return a trimmed result.
      */
-    std::string compiler_query(const std::string &compiler, const std::string &arg)
+    std::string compiler_query(const std::string &compiler, const std::vector<std::string> &args)
     {
       static std::unordered_map<std::string, std::string> cache;
-      const std::string key = compiler + "\n" + arg;
+      vix::engine::process::Command command;
+      command.argv.push_back(compiler);
+      command.argv.insert(command.argv.end(), args.begin(), args.end());
+      const std::string key = vix::engine::process::display_command(command);
 
       if (const auto it = cache.find(key); it != cache.end())
         return it->second;
 
-      int code = 0;
-      const std::string out = run_and_capture_with_code(
-          process::quote(compiler) + " " + arg,
-          code);
-
-      if (code != 0)
+      const auto observed = vix::engine::process::execute(command);
+      if (!observed.success())
       {
         cache[key] = "unknown";
         return "unknown";
       }
 
-      std::string s = out;
+      std::string s = observed.output;
       while (!s.empty() &&
              (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '\t'))
       {
@@ -466,8 +459,21 @@ namespace vix::commands::RunCommand::detail
       return "unknown";
 #else
       if (!direct_compiler_queries_enabled(opt))
-        return "fast";
-      return compiler_query(compiler, "-dumpfullversion -dumpversion");
+      {
+        std::error_code ec;
+        const fs::path resolved = fs::weakly_canonical(compiler, ec);
+        if (ec)
+          return "unresolved:" + compiler;
+        const auto size = fs::file_size(resolved, ec);
+        if (ec)
+          return "unreadable:" + resolved.string();
+        const auto modified = fs::last_write_time(resolved, ec);
+        if (ec)
+          return "unreadable:" + resolved.string();
+        return resolved.string() + ":" + std::to_string(size) + ":" +
+               std::to_string(modified.time_since_epoch().count());
+      }
+      return compiler_query(compiler, {"-dumpfullversion", "-dumpversion"});
 #endif
     }
 
@@ -483,7 +489,7 @@ namespace vix::commands::RunCommand::detail
 #else
       if (!direct_compiler_queries_enabled(opt))
         return "native";
-      return compiler_query(compiler, "-dumpmachine");
+      return compiler_query(compiler, {"-dumpmachine"});
 #endif
     }
 
@@ -556,44 +562,22 @@ namespace vix::commands::RunCommand::detail
       return abs.string() + "|content=" + file_content_hash_hex(abs);
     }
 
-    std::vector<std::string> collect_direct_header_fingerprints(
-        const fs::path &cppPath,
-        const ScriptProbeResult &probe,
-        const std::string &compiler,
-        const std::vector<std::string> &compilerArgs)
+    std::vector<std::string> collect_direct_header_fingerprints(const fs::path &cppPath,
+                                                                const fs::path &depfilePath)
     {
-      std::ostringstream cmd;
-      cmd << process::quote(compiler) << " -MM";
-      cmd << " -std=" << detect_cpp_standard(probe);
-
-      for (const auto &inc : probe.includeDirs)
-        cmd << " -I" << process::quote(inc);
-      for (const auto &inc : probe.systemIncludeDirs)
-        cmd << " -isystem " << process::quote(inc);
-      for (const auto &def : probe.defines)
-        cmd << " -D" << def;
-      for (const auto &compileOpt : probe.compileOpts)
-        append_quoted(cmd, compileOpt);
-      for (const auto &compilerArg : compilerArgs)
-        append_quoted(cmd, compilerArg);
-
-      cmd << " " << process::quote(cppPath.string());
-
-      int exitCode = 0;
-      const std::string depfile = run_and_capture_with_code(cmd.str(), exitCode);
-      if (exitCode != 0)
-        return {};
-
-      std::vector<fs::path> paths;
-      depfile_parse_paths(depfile, paths);
+      const auto depfile = vix::engine::read_dependency_file(depfilePath);
+      const fs::path source = fs::absolute(cppPath).lexically_normal();
+      if (!depfile || !depfile->valid() || !depfile->has_dependency(source))
+        return {"compiler-dependency-file-missing"};
 
       std::vector<std::string> out;
-      const fs::path source = fs::absolute(cppPath).lexically_normal();
-      for (const fs::path &path : paths)
+      for (const fs::path &path : depfile->dependencies)
       {
         std::error_code ec;
-        const fs::path absolute = fs::absolute(path, ec).lexically_normal();
-        if (ec || absolute == source || !fs::is_regular_file(absolute, ec) || ec)
+        const fs::path absolute =
+            fs::absolute(path.is_absolute() ? path : cppPath.parent_path() / path, ec)
+                .lexically_normal();
+        if (ec || absolute == source)
           continue;
         out.push_back(header_content_fingerprint(absolute));
       }
@@ -668,7 +652,7 @@ namespace vix::commands::RunCommand::detail
       const std::string compiler = resolve_executable_path(choose_cxx_compiler());
 
       DirectBuildFingerprint fp{};
-      fp.formatVersion = "1";
+      fp.formatVersion = "2";
       fp.vixVersion = vix_version_string();
 
       fp.compilerPath = compiler;
@@ -699,13 +683,6 @@ namespace vix::commands::RunCommand::detail
         for (const auto &lib : find_vix_direct_module_libs(abs))
           fp.depFingerprints.push_back(path_fingerprint(lib));
       }
-      const auto dependencyDiscoveryStart = std::chrono::steady_clock::now();
-      fp.headerFingerprints = collect_direct_header_fingerprints(
-          abs,
-          probe,
-          compiler,
-          opt.compilerArgs);
-      direct_perf_trace("dependency_discovery", dependencyDiscoveryStart);
       const auto dependencyHeaders = collect_header_fingerprints(probe);
       fp.headerFingerprints.insert(
           fp.headerFingerprints.end(),
@@ -767,7 +744,10 @@ namespace vix::commands::RunCommand::detail
      */
     std::string direct_build_fingerprint_cache_key(const DirectBuildFingerprint &fp)
     {
-      return hex_u64(fnv1a_64(serialize_direct_build_fingerprint(fp)));
+      DirectBuildFingerprint configuration = fp;
+      configuration.scriptContentHash.clear();
+      configuration.headerFingerprints.clear();
+      return hex_u64(fnv1a_64(serialize_direct_build_fingerprint(configuration)));
     }
 
     /**
@@ -1088,15 +1068,12 @@ namespace vix::commands::RunCommand::detail
     /**
      * @brief Build the compile command for the direct path.
      */
-    std::string make_direct_compile_cmd(const Options &opt, const DirectScriptPlan &plan)
+    std::vector<std::string> make_direct_compile_argv(const Options &opt,
+                                                      const DirectScriptPlan &plan)
     {
-      std::ostringstream cmd;
-
-      cmd << process::quote(plan.fingerprint.compilerPath);
-
-      append_quoted(cmd, plan.scriptPath.string());
-      cmd << " -o";
-      append_quoted(cmd, plan.binaryPath.string());
+      std::vector<std::string> argv{plan.fingerprint.compilerPath, plan.scriptPath.string(), "-o",
+                                    plan.pendingBinaryPath.string()};
+      argv.insert(argv.end(), {"-MMD", "-MF", plan.pendingDependenciesPath.string()});
 
       bool hasStd = false;
       for (const auto &compileOpt : plan.probe.compileOpts)
@@ -1109,7 +1086,7 @@ namespace vix::commands::RunCommand::detail
       }
 
       if (!hasStd)
-        cmd << " -std=c++20";
+        argv.push_back("-std=c++20");
 
       // --- Vix runtime fast path ---
       // If vix is installed (~/.vix/include + ~/.vix/lib/libvix.a), link directly
@@ -1118,14 +1095,17 @@ namespace vix::commands::RunCommand::detail
       if (plan.probe.usesVixRuntime)
       {
         if (const auto incDir = find_vix_include_dir())
-          cmd << " -I" << process::quote(incDir->string());
+          argv.push_back("-I" + incDir->string());
 
         if (const auto pch = find_vix_pch())
-          cmd << " -include-pch " << process::quote(pch->string());
+        {
+          argv.push_back("-include-pch");
+          argv.push_back(pch->string());
+        }
 
         if (const auto vixLib = find_vix_lib())
         {
-          cmd << " " << process::quote(vixLib->string());
+          argv.push_back(vixLib->string());
         }
         else
         {
@@ -1133,39 +1113,42 @@ namespace vix::commands::RunCommand::detail
           if (!libs.empty())
           {
 #ifndef __APPLE__
-            cmd << " -Wl,--start-group";
+            argv.push_back("-Wl,--start-group");
 #endif
             for (const auto &moduleLib : libs)
-              cmd << " " << process::quote(moduleLib.string());
+              argv.push_back(moduleLib.string());
 #ifndef __APPLE__
-            cmd << " -Wl,--end-group";
+            argv.push_back("-Wl,--end-group");
 #endif
           }
         }
 
-        cmd << " -lspdlog -lfmt -pthread -ldl";
+        argv.insert(argv.end(), {"-lspdlog", "-lfmt", "-pthread", "-ldl"});
 #ifdef __APPLE__
-        cmd << " -framework CoreFoundation";
+        argv.insert(argv.end(), {"-framework", "CoreFoundation"});
 #endif
       }
 
       for (const auto &inc : plan.probe.includeDirs)
-        cmd << " -I" << process::quote(inc);
+        argv.push_back("-I" + inc);
 
       for (const auto &inc : plan.probe.systemIncludeDirs)
-        cmd << " -isystem " << process::quote(inc);
+      {
+        argv.push_back("-isystem");
+        argv.push_back(inc);
+      }
 
       for (const auto &def : plan.probe.defines)
-        cmd << " -D" << def;
+        argv.push_back("-D" + def);
 
       for (const auto &compileOpt : plan.probe.compileOpts)
-        append_quoted(cmd, compileOpt);
+        argv.push_back(compileOpt);
 
       for (const auto &compilerArg : opt.compilerArgs)
-        append_quoted(cmd, compilerArg);
+        argv.push_back(compilerArg);
 
       for (const auto &linkerArg : opt.linkerArgs)
-        append_quoted(cmd, linkerArg);
+        argv.push_back(linkerArg);
 
       const bool san = want_any_sanitizer(opt.diagnosticMode);
 
@@ -1173,42 +1156,33 @@ namespace vix::commands::RunCommand::detail
       {
         if (opt.diagnosticMode == DiagnosticMode::Thread)
         {
-          cmd << " -fsanitize=thread";
-          cmd << " -O1";
-          cmd << " -g";
-          cmd << " -fno-omit-frame-pointer";
+          argv.insert(argv.end(), {"-fsanitize=thread", "-O1", "-g", "-fno-omit-frame-pointer"});
         }
         else if (opt.diagnosticMode == DiagnosticMode::Undefined)
         {
-          cmd << " -fsanitize=undefined";
-          cmd << " -g";
-          cmd << " -fno-sanitize-recover=all";
+          argv.insert(argv.end(), {"-fsanitize=undefined", "-g", "-fno-sanitize-recover=all"});
         }
         else if (opt.diagnosticMode == DiagnosticMode::Address)
         {
-          cmd << " -fsanitize=address";
-          cmd << " -fno-omit-frame-pointer";
-          cmd << " -g";
+          argv.insert(argv.end(), {"-fsanitize=address", "-fno-omit-frame-pointer", "-g"});
         }
         else
         {
-          cmd << " -fsanitize=address,undefined";
-          cmd << " -fno-omit-frame-pointer";
-          cmd << " -fno-sanitize-recover=all";
-          cmd << " -g";
+          argv.insert(argv.end(), {"-fsanitize=address,undefined", "-fno-omit-frame-pointer",
+                                   "-fno-sanitize-recover=all", "-g"});
         }
       }
 
       for (const auto &dir : plan.probe.libDirs)
-        cmd << " -L" << process::quote(dir);
+        argv.push_back("-L" + dir);
 
       for (const auto &lib : plan.probe.libs)
-        cmd << " -l" << lib;
+        argv.push_back("-l" + lib);
 
       for (const auto &linkOpt : plan.probe.linkOpts)
-        append_quoted(cmd, linkOpt);
+        argv.push_back(linkOpt);
 
-      return cmd.str();
+      return argv;
     }
 
     /**
@@ -1312,7 +1286,7 @@ namespace vix::commands::RunCommand::detail
     return out;
   }
 
-    DirectScriptPlan make_direct_script_plan(
+  DirectScriptPlan make_direct_script_plan(
       const Options &opt,
       const ScriptProbeResult &probe)
   {
@@ -1330,14 +1304,30 @@ namespace vix::commands::RunCommand::detail
     plan.cacheKey = direct_build_fingerprint_cache_key(plan.fingerprint);
     plan.cacheDir = get_direct_scripts_cache_root(opt.localCache) / plan.cacheKey;
 
+    static std::atomic<std::uint64_t> nextPending{0};
+    const auto nonce =
+        static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+    const std::string pendingId = hex_u64(nonce) + "-" + hex_u64(nextPending.fetch_add(1));
+    plan.pendingBinaryPath = plan.cacheDir / ("binary." + pendingId + ".pending");
+    plan.pendingDependenciesPath = plan.cacheDir / ("dependencies." + pendingId + ".pending");
+
     plan.binaryPath = plan.cacheDir / (plan.exeName + executable_suffix());
 
     plan.shouldRun = true;
     plan.passthroughRuntime = !opt.forceServerLike;
     plan.effectiveTimeoutSec = effective_timeout_sec(opt);
     plan.probe = probe;
+    plan.fingerprint.headerFingerprints =
+        collect_direct_header_fingerprints(plan.scriptPath, plan.cacheDir / "dependencies.d");
+    const auto dependencyHeaders = collect_header_fingerprints(probe);
+    plan.fingerprint.headerFingerprints.insert(plan.fingerprint.headerFingerprints.end(),
+                                               dependencyHeaders.begin(), dependencyHeaders.end());
+    sort_unique(plan.fingerprint.headerFingerprints);
 
-    plan.compileCmd = make_direct_compile_cmd(opt, plan);
+    plan.compileArgv = make_direct_compile_argv(opt, plan);
+    vix::engine::process::Command displayCommand;
+    displayCommand.argv = plan.compileArgv;
+    plan.compileCmd = vix::engine::process::display_command(displayCommand);
     plan.runCmd = make_direct_run_cmd(opt, plan);
 
     const auto cacheValidationStart = std::chrono::steady_clock::now();
@@ -1376,10 +1366,15 @@ namespace vix::commands::RunCommand::detail
         plan.cacheDir / "stderr.log",
         ec);
 
-    const std::string meta =
-        make_direct_cache_meta(
-            plan.scriptPath,
-            plan);
+    DirectScriptPlan completed = plan;
+    completed.fingerprint.headerFingerprints =
+        collect_direct_header_fingerprints(plan.scriptPath, plan.cacheDir / "dependencies.d");
+    const auto dependencyHeaders = collect_header_fingerprints(plan.probe);
+    completed.fingerprint.headerFingerprints.insert(completed.fingerprint.headerFingerprints.end(),
+                                                    dependencyHeaders.begin(),
+                                                    dependencyHeaders.end());
+    sort_unique(completed.fingerprint.headerFingerprints);
+    const std::string meta = make_direct_cache_meta(plan.scriptPath, completed);
 
     return text::write_text_file(
         plan.cacheDir / "meta.txt",
@@ -1472,7 +1467,7 @@ namespace vix::commands::RunCommand::detail
                ? cache.cachedFailureExitCode
                : 1;
   }
-  int run_single_cpp_direct(const Options &opt, const DirectScriptPlan &plan)
+  int build_direct_script_artifact(const Options &opt, const DirectScriptPlan &plan)
   {
     std::error_code ec;
     fs::create_directories(plan.cacheDir, ec);
@@ -1498,18 +1493,49 @@ namespace vix::commands::RunCommand::detail
 
     if (cache.needsRebuild)
     {
+      const fs::path pendingBinary = plan.pendingBinaryPath;
+      const fs::path pendingDependencies = plan.pendingDependenciesPath;
+      std::error_code pendingError;
+      fs::remove(pendingBinary, pendingError);
+      pendingError.clear();
+      fs::remove(pendingDependencies, pendingError);
       const auto compileStart = std::chrono::steady_clock::now();
-      const LiveRunResult build = run_cmd_live_filtered_capture(
-          plan.compileCmd,
-          "",
-          false,
-          0,
-          want_any_sanitizer(opt.diagnosticMode),
-          true);
+      vix::engine::BuildTask task;
+      task.id = "compile:" + plan.cacheKey;
+      task.kind = vix::engine::BuildTaskKind::Compile;
+      task.command = plan.compileArgv;
+      task.workingDirectory = plan.workingDir;
+      vix::engine::Options engineOptions;
+      engineOptions.projectDir = plan.workingDir;
+      engineOptions.jobs = 1;
+      engineOptions.forwardInterrupts = true;
+      if (!opt.quiet)
+      {
+        engineOptions.onEvent = [&](const vix::engine::Event &event)
+        {
+          if (event.kind == vix::engine::EventKind::TaskStarted)
+            vix::cli::build::print_build_step(std::cerr, "Compiling " + plan.exeName);
+        };
+      }
+      engineOptions.tasks.push_back(std::move(task));
+      const auto executed = vix::engine::Engine{}.execute(engineOptions);
+      LiveRunResult build;
+      build.exitCode = executed.exitCode;
+      if (!executed.taskResults.empty())
+      {
+        build.stdoutText = executed.taskResults.front().stdoutEvidence;
+        build.stderrText = executed.taskResults.front().stderrEvidence;
+      }
       direct_perf_trace("compiler_and_linker", compileStart);
 
       if (build.exitCode != 0)
       {
+        pendingError.clear();
+        fs::remove(pendingBinary, pendingError);
+        pendingError.clear();
+        fs::remove(pendingDependencies, pendingError);
+        if (executed.status == vix::engine::ExecutionStatus::Cancelled)
+          return 130;
         if (!persist_direct_script_failure_cache(
                 plan,
                 build.exitCode,
@@ -1543,14 +1569,57 @@ namespace vix::commands::RunCommand::detail
                    : 1;
       }
 
+      if (!fs::exists(pendingBinary) || !vix::engine::read_dependency_file(pendingDependencies))
+      {
+        error("Compiler did not produce an artifact and dependency file.");
+        return 1;
+      }
+      // Metadata commits the binary and depfile pair. Invalidate the old
+      // marker before publishing either replacement.
+      pendingError.clear();
+      fs::remove(plan.cacheDir / "meta.txt", pendingError);
+#ifdef _WIN32
+      // std::filesystem::rename does not replace an existing destination on
+      // Windows. The complete new binary already exists in the same directory.
+      pendingError.clear();
+      fs::remove(plan.binaryPath, pendingError);
+      pendingError.clear();
+      fs::remove(plan.cacheDir / "dependencies.d", pendingError);
+#endif
+      pendingError.clear();
+      fs::rename(pendingBinary, plan.binaryPath, pendingError);
+      if (pendingError)
+      {
+        error("Failed to publish compiled script artifact.");
+        return 1;
+      }
+      pendingError.clear();
+      fs::rename(pendingDependencies, plan.cacheDir / "dependencies.d", pendingError);
+      if (pendingError)
+      {
+        error("Failed to publish compiler dependencies.");
+        return 1;
+      }
+
+      if (!build.stdoutText.empty())
+        std::cerr << build.stdoutText;
+      if (!build.stderrText.empty())
+        std::cerr << build.stderrText;
+
       const auto persistenceStart = std::chrono::steady_clock::now();
       if (!persist_direct_script_cache_metadata(plan))
         vix::cli::build::print_build_warning(std::cerr, "unable to persist direct script cache metadata");
       direct_perf_trace("cache_persistence", persistenceStart);
     }
 
-    if (!plan.shouldRun)
-      return 0;
+    return 0;
+  }
+
+  int run_single_cpp_direct(const Options &opt, const DirectScriptPlan &plan)
+  {
+    const int buildCode = build_direct_script_artifact(opt, plan);
+    if (buildCode != 0 || !plan.shouldRun)
+      return buildCode;
 
     RuntimeLaunch launch;
     launch.arguments.push_back(fs::absolute(plan.binaryPath).string());
@@ -1570,7 +1639,7 @@ namespace vix::commands::RunCommand::detail
     if (is_user_interrupt_result(run))
     {
       hint("ℹ Program interrupted by user (SIGINT).");
-      return 0;
+      return 130;
     }
 
     bool handled = run.failureHandled;

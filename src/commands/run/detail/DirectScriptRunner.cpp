@@ -1569,9 +1569,16 @@ namespace vix::commands::RunCommand::detail
                    : 1;
       }
 
-      if (!fs::exists(pendingBinary) || !vix::engine::read_dependency_file(pendingDependencies))
+      const auto emittedDependencies = vix::engine::read_dependency_file(pendingDependencies);
+      if (!fs::exists(pendingBinary) || !emittedDependencies ||
+          !emittedDependencies->valid() ||
+          !emittedDependencies->has_dependency(plan.scriptPath))
       {
-        error("Compiler did not produce an artifact and dependency file.");
+        pendingError.clear();
+        fs::remove(pendingBinary, pendingError);
+        pendingError.clear();
+        fs::remove(pendingDependencies, pendingError);
+        error("Compiler did not produce an artifact with usable source dependencies.");
         return 1;
       }
       // Metadata commits the binary and depfile pair. Invalidate the old

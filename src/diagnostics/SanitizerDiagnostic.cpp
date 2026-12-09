@@ -79,6 +79,18 @@ namespace vix::cli::diagnostics
         diagnostic.helps = {"use wider integer types or check bounds before arithmetic"};
         diagnostic.notes = {"signed overflow is undefined behavior"};
       }
+      else if (kind == SanitizerKind::undefined &&
+               (title.find("load of null pointer") != title.npos ||
+                title.find("store to null pointer") != title.npos ||
+                title.find("member access within null pointer") != title.npos))
+      {
+        diagnostic.title = "null pointer dereference";
+      }
+      else if (kind == SanitizerKind::address &&
+               title.find("heap-buffer-overflow") != title.npos)
+      {
+        diagnostic.title = "heap buffer overflow";
+      }
       else if (kind == SanitizerKind::thread && title.find("data race") != title.npos)
         {
         diagnostic.identity = "runtime.thread_data_race";

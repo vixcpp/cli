@@ -63,6 +63,25 @@ int main()
       addressed.findings[0].related[0].location.line == 4 &&
       addressed.findings[0].related[0].location.role == "deallocation" &&
       addressed.findings[0].related[1].location.role == "allocation", "ASan roles lost");
+    d::ReportInspection nullReport;
+    nullReport.status = d::ReportStatus::corroborated;
+    nullReport.evidence = "main.cpp:5:3: runtime error: store to null pointer of type 'int'\n";
+    const auto nullTitle = nullReport.evidence.find("runtime error:");
+    nullReport.findings.push_back({nullTitle, nullReport.evidence.size() - nullTitle - 1});
+    const auto nullFinding = d::sanitizer_diagnostics(nullReport, d::SanitizerKind::undefined);
+    require(nullFinding.findings.size() == 1 &&
+      nullFinding.findings[0].title == "null pointer dereference" &&
+      nullFinding.findings[0].identity == "runtime.unrecognized",
+      "UBSan null pointer evidence was not interpreted conservatively");
+    d::ReportInspection overflowReport;
+    overflowReport.status = d::ReportStatus::corroborated;
+    overflowReport.evidence = "ERROR: AddressSanitizer: heap-buffer-overflow\n";
+    overflowReport.findings.push_back({0, overflowReport.evidence.size() - 1});
+    const auto overflowFinding = d::sanitizer_diagnostics(overflowReport, d::SanitizerKind::address);
+    require(overflowFinding.findings.size() == 1 &&
+      overflowFinding.findings[0].title == "heap buffer overflow" &&
+      overflowFinding.findings[0].identity == "runtime.unrecognized",
+      "ASan heap overflow evidence was not interpreted conservatively");
     d::ReportInspection tsan;
     tsan.status = d::ReportStatus::corroborated;
     tsan.evidence = "WARNING: ThreadSanitizer: data race\n"

@@ -1954,7 +1954,10 @@ namespace vix::commands::RunCommand::detail
         const auto batch = d::sanitizer_diagnostics(report, kind);
         for (const auto &finding : batch.findings)
         {
-          if (finding.identity == "runtime.unrecognized")
+          const bool recognizedTitle =
+              finding.title == "null pointer dereference" ||
+              finding.title == "heap buffer overflow";
+          if (finding.identity == "runtime.unrecognized" && !recognizedTitle)
           { needsRawFallback = true; continue; }
           d::present_diagnostic(finding, d::Category::runtime, std::cerr);
           interpreted = true;

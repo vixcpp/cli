@@ -8,6 +8,7 @@ export HOME="$ROOT/home"
 export XDG_CACHE_HOME="$ROOT/cache"
 export XDG_CONFIG_HOME="$ROOT/config"
 export XDG_DATA_HOME="$ROOT/data"
+export CCACHE_DISABLE=1
 mkdir -p "$HOME" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME"
 
 fail() { echo "ExternalCMakeBuildStateCliTest: $*" >&2; exit 1; }
@@ -72,5 +73,34 @@ fi
 [[ -f "$BACKEND_B/clean-sentinel" ]] || fail "clean removed state from the other context"
 [[ -f "$PROJECT/build/sentinel" && -f "$PROJECT/build-dev/sentinel" && -f "$PROJECT/build-release/sentinel" ]] ||
   fail "Vix clean touched a user-owned build directory"
+
+# Run must build the selected executable and its dependency closure, not the
+# external project's default all target.
+SELECTIVE="$ROOT/selective"
+mkdir -p "$SELECTIVE"
+cat >"$SELECTIVE/CMakeLists.txt" <<'CMAKE'
+cmake_minimum_required(VERSION 3.20)
+project(selective LANGUAGES CXX)
+add_executable(app main.cpp)
+add_library(unrelated STATIC unrelated.cpp)
+CMAKE
+printf '#include <cstdio>\nint main(){puts("selected");}\n' >"$SELECTIVE/main.cpp"
+printf 'invalid syntax!\n' >"$SELECTIVE/unrelated.cpp"
+"$VIX_BIN" run --dir "$SELECTIVE" --diagnostics=off >"$ROOT/selective.out" 2>"$ROOT/selective.err" ||
+  fail "default Run built unrelated CMake work"
+grep -Fq 'selected' "$ROOT/selective.out" || fail "Run did not execute the selected artifact"
+[[ ! -s "$ROOT/selective.err" ]] || fail "successful Run emitted backend evidence"
+if "$VIX_BIN" build --dir "$SELECTIVE" >"$ROOT/all.out" 2>"$ROOT/all.err"; then
+  fail "default Build unexpectedly skipped the unrelated target"
+fi
+
+cat >>"$SELECTIVE/CMakeLists.txt" <<'CMAKE'
+add_executable(second main.cpp)
+CMAKE
+if "$VIX_BIN" run --dir "$SELECTIVE" --diagnostics=off >"$ROOT/ambiguous.out" 2>"$ROOT/ambiguous.err"; then
+  fail "ambiguous default Run selected a target without instruction"
+fi
+grep -Fq 'Available: app, second' "$ROOT/ambiguous.err" ||
+  fail "ambiguous Run did not identify available runnable targets"
 
 echo "ExternalCMakeBuildStateCliTest passed"

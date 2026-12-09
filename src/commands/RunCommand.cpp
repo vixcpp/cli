@@ -95,6 +95,8 @@ namespace
         "--preset", opt.preset,
         "--require-project-metadata",
         "--quiet"};
+    if (requestedName.empty())
+      buildArgs.push_back("--build-default-runnable");
     for (const auto &argument : opt.cmakeArgs)
     {
       buildArgs.push_back("--cmake");

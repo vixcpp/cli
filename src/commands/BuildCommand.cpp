@@ -2002,6 +2002,11 @@ namespace vix::commands::BuildCommand
         {
           o.requireProjectMetadata = true;
         }
+        else if (a == "--build-default-runnable")
+        {
+          o.buildDefaultRunnable = true;
+          o.requireProjectMetadata = true;
+        }
         else if (a.rfind("--build-target=", 0) == 0)
         {
           o.buildTarget = a.substr(std::string("--build-target=").size());
@@ -4564,7 +4569,7 @@ namespace vix::commands::BuildCommand
           }
         }
 
-        if (explicitCmakeTarget)
+        if (explicitCmakeTarget || opt_.buildDefaultRunnable)
         {
           const auto snapshot =
               vix::cli::project::cmake::load_cmake_target_snapshot(
@@ -4576,13 +4581,26 @@ namespace vix::commands::BuildCommand
             return 1;
           }
 
-          const auto selected =
-              vix::cli::project::select_buildable_target_by_name(
-                  *snapshot.snapshot, opt_.buildTarget);
+          const auto selected = opt_.buildDefaultRunnable
+              ? vix::cli::project::select_default_runnable_target(*snapshot.snapshot)
+              : vix::cli::project::select_buildable_target_by_name(
+                    *snapshot.snapshot, opt_.buildTarget);
           if (!selected.success())
           {
-            error("Unable to resolve --build-target '" + opt_.buildTarget + "' (" +
-                  std::string(vix::cli::project::to_string(*selected.error)) + ").");
+            if (opt_.buildDefaultRunnable)
+            {
+              std::string choices;
+              for (const auto &candidate : snapshot.snapshot->project.targets)
+                if (candidate.capabilities.runnable)
+                  choices += (choices.empty() ? "" : ", ") + candidate.name;
+              error("Unable to select a default runnable target (" +
+                    std::string(vix::cli::project::to_string(*selected.error)) + ")." +
+                    (choices.empty() ? "" : " Available: " + choices +
+                     ". Use vix run <target>."));
+            }
+            else
+              error("Unable to resolve --build-target '" + opt_.buildTarget + "' (" +
+                    std::string(vix::cli::project::to_string(*selected.error)) + ").");
             return 1;
           }
 

@@ -90,6 +90,7 @@ namespace vix::cli::process
     bool graphExecutorExplicit = false;
     bool listTargets = false;
     bool requireProjectMetadata{false};
+    bool buildDefaultRunnable{false};
     bool sanitizerSelectionExplicit = false;
     bool exportBin = false;
     bool singleCpp = false;

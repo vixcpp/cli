@@ -3972,6 +3972,26 @@ namespace vix::commands::BuildCommand
           milliseconds);
     }
 
+    static bool verified_ninja_no_work_log(const fs::path &logPath)
+    {
+      std::istringstream lines(util::read_text_file_or_empty(logPath));
+      std::string line;
+      bool sawNoWork = false;
+      while (std::getline(lines, line))
+      {
+        const std::string trimmed = util::trim(line);
+        if (trimmed.empty() || trimmed.rfind("ninja: Entering directory", 0) == 0)
+          continue;
+        if (trimmed == "ninja: no work to do.")
+        {
+          sawNoWork = true;
+          continue;
+        }
+        return false;
+      }
+      return sawNoWork;
+    }
+
     class BuildCommand
     {
     public:
@@ -4081,6 +4101,10 @@ namespace vix::commands::BuildCommand
         const bool defer = false;
         DeferredConsole out(defer);
         bool buildHeaderPrinted = false;
+        const bool deferNinjaHeader = !verboseMode && !rawBuildOutput &&
+            plan_.preset.generator == "Ninja" &&
+            !needs_build_graph(opt_, forceBuildGraph_);
+        std::string pendingBuildHeader;
 
         auto printBuildHeaderEarly = [&]()
         {
@@ -4101,13 +4125,20 @@ namespace vix::commands::BuildCommand
           }
           else
           {
-            build::print_build_header_full(
-                std::cout,
-                build::default_build_target_name(opt_, plan_),
-                display_build_profile(plan_),
-                std::nullopt,
-                std::nullopt,
-                0);
+            if (deferNinjaHeader)
+            {
+              std::ostringstream header;
+              build::print_build_header_full(
+                  header, build::default_build_target_name(opt_, plan_),
+                  display_build_profile(plan_), std::nullopt, std::nullopt, 0);
+              pendingBuildHeader = header.str();
+            }
+            else
+            {
+              build::print_build_header_full(
+                  std::cout, build::default_build_target_name(opt_, plan_),
+                  display_build_profile(plan_), std::nullopt, std::nullopt, 0);
+            }
           }
 
           buildHeaderPrinted = true;
@@ -4459,6 +4490,9 @@ namespace vix::commands::BuildCommand
           if (liveBuild)
             liveBuild->begin_configure();
 
+          if (deferNinjaHeader && !opt_.quiet)
+            info("Configuring project");
+
           if (verboseMode && !opt_.quiet)
           {
             if (debug_build_details_enabled(opt_))
@@ -4654,6 +4688,8 @@ namespace vix::commands::BuildCommand
             print_vix_build_success("Artifact cache hit");
             liveBuild->finish(0);
           }
+          else if (!opt_.quiet)
+            info("Up to date " + opt_.buildTarget);
           return 0;
         }
 
@@ -4941,10 +4977,52 @@ namespace vix::commands::BuildCommand
 
           const bool legacyBuildQuiet =
               opt_.quiet ||
+              deferNinjaHeader ||
               (liveBuild &&
                !showRawBuildOutput) ||
               (!watch_stdout_is_tty() &&
                !showRawBuildOutput);
+
+          build::BuildOutputParser observedBuildOutput;
+          std::string observedBuildLine;
+          std::set<std::string> observedCompileTargets;
+          std::set<std::string> observedLinkTargets;
+          const auto existingObserver = liveBuild
+              ? liveBuild->observer() : build::BuildOutputObserver{};
+          const build::BuildOutputObserver buildObserver =
+              [&](std::string_view chunk)
+          {
+            if (existingObserver)
+              existingObserver(chunk);
+            if (!deferNinjaHeader)
+              return;
+            observedBuildLine.append(chunk);
+            std::size_t newline = 0;
+            while ((newline = observedBuildLine.find('\n')) != std::string::npos)
+            {
+              const std::string line = observedBuildLine.substr(0, newline);
+              observedBuildLine.erase(0, newline + 1);
+              for (const auto &event : observedBuildOutput.consume(line))
+              {
+                if (event.kind == build::BuildEventKind::CompileProgress &&
+                    !event.target.empty() &&
+                    observedCompileTargets.insert(event.target).second)
+                {
+                  info("Compiling " + event.target);
+                  pendingBuildHeader.clear();
+                }
+                else if (event.kind == build::BuildEventKind::LinkStarted &&
+                         !event.target.empty() &&
+                         observedLinkTargets.insert(event.target).second)
+                {
+                  info("Linking " + event.target);
+                  pendingBuildHeader.clear();
+                }
+              }
+            }
+            if (observedBuildLine.size() > 64 * 1024)
+              observedBuildLine.clear();
+          };
 
           const process::ExecResult r =
               measurePhase(
@@ -4958,9 +5036,7 @@ namespace vix::commands::BuildCommand
                         legacyBuildQuiet,
                         opt_.cmakeVerbose,
                         progressOnly,
-                        liveBuild
-                            ? liveBuild->observer()
-                            : build::BuildOutputObserver{},
+                        buildObserver,
                         opt_.heartbeat);
                   });
 
@@ -5088,34 +5164,57 @@ namespace vix::commands::BuildCommand
             {
               out.flush_to_stdout();
 
-              if (!buildHeaderPrinted)
+              const std::string conciseProfile =
+                  plan_.preset.buildType == "Release" ? "release" : "debug";
+
+              if (deferNinjaHeader && verified_ninja_no_work_log(plan_.buildLog))
               {
-                const std::optional<std::string> effectiveLauncher =
-                    plan_.launcher ? plan_.launcher : std::optional<std::string>{"none"};
-                build::print_build_header_full(
-                    std::cout,
-                    build::default_build_target_name(
-                        opt_,
-                        plan_),
-                    display_build_profile(plan_),
-                    verboseMode ? effectiveLauncher : std::nullopt,
-                    verboseMode ? plan_.fastLinkerFlag : std::nullopt,
-                    verboseMode
-                        ? (opt_.jobs <= 0
-                               ? build::default_jobs()
-                               : opt_.jobs)
-                        : 0);
+                pendingBuildHeader.clear();
+                if (configuredThisRun)
+                  info("Finished " + conciseProfile + " build in " +
+                       util::format_seconds(ms));
+                else
+                  info(opt_.buildTarget.empty() ? "Up to date" :
+                       "Up to date " + opt_.buildTarget);
               }
+              else
+              {
+                if (!pendingBuildHeader.empty() && observedCompileTargets.empty() &&
+                    observedLinkTargets.empty())
+                {
+                  std::cout << pendingBuildHeader;
+                  pendingBuildHeader.clear();
+                }
 
-              const std::string profile =
-                  (plan_.preset.buildType == "Release")
-                      ? "release [optimized]"
-                      : "dev [unoptimized + debuginfo]";
+                if (!buildHeaderPrinted && !deferNinjaHeader)
+                {
+                  const std::optional<std::string> effectiveLauncher =
+                      plan_.launcher ? plan_.launcher : std::optional<std::string>{"none"};
+                  build::print_build_header_full(
+                      std::cout,
+                      build::default_build_target_name(opt_, plan_),
+                      display_build_profile(plan_),
+                      verboseMode ? effectiveLauncher : std::nullopt,
+                      verboseMode ? plan_.fastLinkerFlag : std::nullopt,
+                      verboseMode
+                          ? (opt_.jobs <= 0 ? build::default_jobs() : opt_.jobs)
+                          : 0);
+                }
 
-              build::print_build_done(
-                  std::cout,
-                  profile,
-                  util::format_seconds(ms));
+                const std::string profile =
+                    (plan_.preset.buildType == "Release")
+                        ? "release [optimized]"
+                        : "dev [unoptimized + debuginfo]";
+
+                if (deferNinjaHeader)
+                  info("Finished " + conciseProfile + " build in " +
+                       util::format_seconds(ms));
+                else
+                  build::print_build_done(
+                      std::cout,
+                      profile,
+                      util::format_seconds(ms));
+              }
             }
           }
         }

@@ -452,7 +452,7 @@ namespace vix::cli::build
         compileFinished_ = true;
       }
 
-      if (!linkStarted_)
+      if (linkedTargets_.insert(std::string(linkTarget)).second)
       {
         BuildEvent event;
 
@@ -474,7 +474,6 @@ namespace vix::cli::build
         events.push_back(
             std::move(event));
 
-        linkStarted_ = true;
       }
 
       return events;
@@ -490,7 +489,7 @@ namespace vix::cli::build
     compileStarted_ = false;
     compileFinished_ = false;
 
-    linkStarted_ = false;
+    linkedTargets_.clear();
   }
 
 } // namespace vix::cli::build

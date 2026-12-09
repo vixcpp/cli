@@ -12,18 +12,35 @@ normalize_pty_output() {
 cat >"$PROJECT/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 3.20)
 project(output_contract LANGUAGES CXX)
+add_library(math STATIC math.cpp)
 add_executable(app main.cpp)
+target_link_libraries(app PRIVATE math)
 CMAKE
+cat >"$PROJECT/math.cpp" <<'CPP'
+int answer() { return 42; }
+CPP
 cat >"$PROJECT/main.cpp" <<'CPP'
 #include <iostream>
 int main() { std::cout << "OUTPUT_CONTRACT_MARKER\n"; }
 CPP
-"$VIX_BIN" build app --dir "$PROJECT" >"$ROOT/build.out" 2>&1
+VIX_GRAPH_EXECUTOR=off "$VIX_BIN" build app --dir "$PROJECT" >"$ROOT/build.out" 2>&1
 if ! grep -Eiq 'Compiling.*app|Finished.*app' "$ROOT/build.out"; then
   cat "$ROOT/build.out" >&2; echo 'vix build did not present Vix-owned build progress' >&2; exit 1
 fi
+for event in 'Compiling math' 'Compiling app' 'Linking libmath.a' 'Linking app'; do
+  if ! grep -Fq "$event" "$ROOT/build.out"; then
+    cat "$ROOT/build.out" >&2; echo "missing observed build event: $event" >&2; exit 1
+  fi
+done
 if grep -Eiq 'ninja:|cmake --build|-- Configuring done|-- Generating done|\[[0-9]+/[0-9]+\] Building|\] Linking CXX' "$ROOT/build.out"; then
   cat "$ROOT/build.out" >&2; echo 'raw backend progress leaked from vix build' >&2; exit 1
+fi
+VIX_GRAPH_EXECUTOR=off "$VIX_BIN" build app --dir "$PROJECT" >"$ROOT/warm.out" 2>&1
+if ! grep -Fq 'Up to date app' "$ROOT/warm.out"; then
+  cat "$ROOT/warm.out" >&2; echo 'verified no-work build was not reported' >&2; exit 1
+fi
+if grep -Eq 'Compiling|Linking|Finished|ninja:' "$ROOT/warm.out"; then
+  cat "$ROOT/warm.out" >&2; echo 'no-work build reported backend activity' >&2; exit 1
 fi
 run_output="$("$VIX_BIN" run app --dir "$PROJECT" 2>&1)"
 run_output="$(normalize_pty_output "$run_output")"

@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include <set>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -54,7 +56,7 @@ namespace vix::cli::build
     bool compileStarted_{false};
     bool compileFinished_{false};
 
-    bool linkStarted_{false};
+    std::set<std::string> linkedTargets_;
   };
 
 } // namespace vix::cli::build

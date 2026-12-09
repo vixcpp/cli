@@ -1125,44 +1125,51 @@ namespace vix::commands::RunCommand::detail
       if (state.skipBuild)
         return 0;
 
-      std::ostringstream oss;
-      oss << "cd " << quote(state.projectDir.string())
-          << " && cmake --build build-ninja --target "
-          << state.targetName;
-
+      vix::engine::process::Command buildCommand;
+      buildCommand.argv = {"cmake", "--build", "build-ninja", "--target", state.targetName};
+      buildCommand.workingDirectory = state.projectDir;
+      buildCommand.mergeStdErr = true;
 #ifdef _WIN32
       if (opt.jobs > 0)
-        oss << " -- /m:" << opt.jobs;
-#else
-      oss << " -- -d keepdepfile";
-
-      if (opt.jobs > 0)
-        oss << " -j " << opt.jobs;
-#endif
-
-      oss << " >" << quote(state.buildLogPath.string()) << " 2>&1";
-
-#ifdef _WIN32
-      RuntimeLaunch buildLaunch;
-      buildLaunch.arguments = {"cmake", "--build", "build-ninja", "--target", state.targetName};
-      buildLaunch.cwd = state.projectDir.string();
-      if (opt.jobs > 0)
       {
-        buildLaunch.arguments.emplace_back("--parallel");
-        buildLaunch.arguments.emplace_back(std::to_string(opt.jobs));
-      }
-      const LiveRunResult buildResult = run_cmd_live_filtered_capture(
-          "", "Building script...", false, 0, false, true, nullptr, {}, &buildLaunch);
-      const int code = normalize_exit_code(buildResult.exitCode);
-      {
-        std::ofstream logOut(state.buildLogPath, std::ios::binary | std::ios::trunc);
-        if (logOut) logOut << buildResult.stdoutText << buildResult.stderrText;
+        buildCommand.argv.emplace_back("--parallel");
+        buildCommand.argv.emplace_back(std::to_string(opt.jobs));
       }
 #else
-      const std::string buildCmd = oss.str();
-      int code = std::system(buildCmd.c_str());
-      code = normalize_exit_code(code);
+      buildCommand.argv.insert(buildCommand.argv.end(), {"--", "-d", "keepdepfile"});
+      if (opt.jobs > 0)
+      {
+        buildCommand.argv.emplace_back("-j");
+        buildCommand.argv.emplace_back(std::to_string(opt.jobs));
+      }
 #endif
+      std::ofstream logOut(state.buildLogPath, std::ios::binary | std::ios::trunc);
+      if (!logOut)
+      {
+        error("Unable to open standalone build log.");
+        return 1;
+      }
+      vix::engine::process::ObservationOptions observationOptions;
+      observationOptions.retainedBytes = 64 * 1024;
+      observationOptions.ownProcessGroup = true;
+      observationOptions.forwardInterrupts = true;
+      observationOptions.sink.context = &logOut;
+      observationOptions.sink.write = [](void *context,
+          vix::engine::process::OutputStream, std::string_view bytes) noexcept
+      {
+        auto &file = *static_cast<std::ofstream *>(context);
+        file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        return file.good();
+      };
+      const auto observed = vix::engine::process::observe(buildCommand, observationOptions);
+      logOut.flush();
+      if (!observed.errorMessage.empty())
+        logOut << observed.errorMessage << '\n';
+      const int code = observed.interrupted ? 130 :
+          (!observed.started ? 127 :
+           (!observed.captureComplete || observed.sinkClosed || !logOut.good()) &&
+                   observed.exitCode == 0 ? 1 : observed.exitCode);
+      logOut.close();
 
       if (code == 0)
       {

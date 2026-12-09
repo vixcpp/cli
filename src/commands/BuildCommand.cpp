@@ -2954,6 +2954,30 @@ namespace vix::commands::BuildCommand
       return compile_task_source_subject(graph, *task, projectDir);
     }
 
+    static std::string compile_task_target_for_id(
+        const build::BuildGraph &graph,
+        const std::string &taskId,
+        const fs::path &projectDir)
+    {
+      const build::BuildTask *task = graph.find_task(taskId);
+      if (task)
+      {
+        for (const std::string &outputId : task->outputs)
+        {
+          const build::BuildNode *output = graph.find_node(outputId);
+          if (!output)
+            continue;
+          const fs::path parent = output->path.parent_path();
+          const std::string directory = parent.filename().string();
+          if (parent.parent_path().filename() == "CMakeFiles" &&
+              directory.size() > 4 &&
+              directory.ends_with(".dir"))
+            return directory.substr(0, directory.size() - 4);
+        }
+      }
+      return compile_task_subject_for_id(graph, taskId, projectDir);
+    }
+
     static std::string compile_task_summary_subject(
         const build::BuildGraph &graph,
         const std::vector<std::string> &taskIds,
@@ -4102,8 +4126,7 @@ namespace vix::commands::BuildCommand
         DeferredConsole out(defer);
         bool buildHeaderPrinted = false;
         const bool deferNinjaHeader = !verboseMode && !rawBuildOutput &&
-            plan_.preset.generator == "Ninja" &&
-            !needs_build_graph(opt_, forceBuildGraph_);
+            plan_.preset.generator == "Ninja";
         std::string pendingBuildHeader;
 
         auto printBuildHeaderEarly = [&]()
@@ -4744,6 +4767,44 @@ namespace vix::commands::BuildCommand
                   importedCompileCommands,
                   importedNinjaTasks))
           {
+            build::BuildOutputParser graphOutputParser;
+            std::string graphOutputLine;
+            std::set<std::string> graphCompiledTargets;
+            std::set<std::string> graphLinkedTargets;
+            const auto graphOutputObserver =
+                [&](std::string_view chunk)
+            {
+              if (liveBuild)
+                liveBuild->observer()(chunk);
+              if (!deferNinjaHeader)
+                return;
+              graphOutputLine.append(chunk);
+              std::size_t newline = 0;
+              while ((newline = graphOutputLine.find('\n')) != std::string::npos)
+              {
+                const std::string line = graphOutputLine.substr(0, newline);
+                graphOutputLine.erase(0, newline + 1);
+                for (const auto &event : graphOutputParser.consume(line))
+                {
+                  if (event.kind == build::BuildEventKind::CompileProgress &&
+                      !event.target.empty() &&
+                      graphCompiledTargets.insert(event.target).second)
+                  {
+                    info("Compiling " + event.target);
+                    pendingBuildHeader.clear();
+                  }
+                  else if (event.kind == build::BuildEventKind::LinkStarted &&
+                           !event.target.empty() &&
+                           graphLinkedTargets.insert(event.target).second)
+                  {
+                    info("Linking " + event.target);
+                    pendingBuildHeader.clear();
+                  }
+                }
+              }
+              if (graphOutputLine.size() > 64 * 1024)
+                graphOutputLine.clear();
+            };
             build::BuildGraphExecutorOptions executorOptions;
             executorOptions.buildDir = plan_.buildDir;
             executorOptions.target = build::default_graph_target_name(opt_, plan_);
@@ -4761,14 +4822,24 @@ namespace vix::commands::BuildCommand
               return build::execute_graph_ninja_target(
                   request,
                   !rawBuildOutput,
-                  liveBuild
-                      ? liveBuild->observer()
-                      : build::BuildOutputObserver{});
+                  graphOutputObserver);
             };
 
             executorDependencies.onEvent =
                 [&](const build::BuildGraphExecutorEvent &event)
             {
+              if (deferNinjaHeader &&
+                  event.kind == build::BuildGraphExecutorEventKind::CompilingTask &&
+                  !event.taskId.empty())
+              {
+                const std::string target = compile_task_target_for_id(
+                    graph, event.taskId, plan_.userProjectDir);
+                if (graphCompiledTargets.insert(target).second)
+                {
+                  info("Compiling " + target);
+                  pendingBuildHeader.clear();
+                }
+              }
               if (liveBuild &&
                   event.kind ==
                       build::BuildGraphExecutorEventKind::CompilingTask &&
@@ -4881,36 +4952,44 @@ namespace vix::commands::BuildCommand
                  */
                 if (!liveBuild)
                 {
-                  if (!buildHeaderPrinted)
+                  if (!buildHeaderPrinted && !deferNinjaHeader)
                     print_vix_build_header(
                         "Building",
                         opt_,
                         plan_);
 
-                  if (configuredThisRun)
-                    print_vix_build_success(
-                        "Configured");
-
-                  print_vix_build_success(
-                      "Graph target: " +
-                      graphResult.target);
-
-                  if (graphResult.dirtyCompileTasks == 0)
+                  if (deferNinjaHeader)
                   {
-                    print_vix_build_success(
-                        "Up to date");
+                    const bool verifiedNoWork =
+                        graphResult.executedCompileTasks == 0 &&
+                        graphCompiledTargets.empty() &&
+                        graphLinkedTargets.empty() &&
+                        (graphResult.status == build::BuildGraphExecutorStatus::UpToDate ||
+                         (graphResult.usedNinja &&
+                          verified_ninja_no_work_log(plan_.buildLog)));
+                    if (verifiedNoWork)
+                      info("Up to date " + graphResult.target);
+                    else
+                      info("Finished " +
+                           std::string(plan_.preset.buildType == "Release" ?
+                                       "release" : "debug") +
+                           " build in " + util::format_seconds(
+                               std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now() - commandStart).count()));
                   }
                   else
                   {
-                    print_vix_build_success(
-                        "Compiled " +
-                        std::to_string(
-                            graphResult.dirtyCompileTasks) +
-                        " dirty files");
+                    if (configuredThisRun)
+                      print_vix_build_success("Configured");
+                    print_vix_build_success("Graph target: " + graphResult.target);
+                    if (graphResult.executedCompileTasks == 0)
+                      print_vix_build_success("Up to date");
+                    else
+                      print_vix_build_success(
+                          "Compiled " + std::to_string(
+                              graphResult.executedCompileTasks) + " files");
+                    print_vix_build_success("Done");
                   }
-
-                  print_vix_build_success(
-                      "Done");
                 }
               }
 

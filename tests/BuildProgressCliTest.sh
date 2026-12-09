@@ -42,6 +42,25 @@ fi
 if grep -Eq 'Compiling|Linking|Finished|ninja:' "$ROOT/warm.out"; then
   cat "$ROOT/warm.out" >&2; echo 'no-work build reported backend activity' >&2; exit 1
 fi
+GRAPH_PROJECT="$ROOT/graph-project"
+mkdir -p "$GRAPH_PROJECT"
+cp "$PROJECT/CMakeLists.txt" "$PROJECT/math.cpp" "$PROJECT/main.cpp" "$GRAPH_PROJECT/"
+"$VIX_BIN" build app --dir "$GRAPH_PROJECT" >"$ROOT/graph-build.out" 2>&1
+for event in 'Compiling math' 'Compiling app' 'Linking libmath.a' 'Linking app'; do
+  if ! grep -Fq "$event" "$ROOT/graph-build.out"; then
+    cat "$ROOT/graph-build.out" >&2; echo "missing graph build event: $event" >&2; exit 1
+  fi
+done
+graph_artifact="$(find "$GRAPH_PROJECT/.vix/build" -type f -name app -perm -u+x -print -quit)"
+test -n "$graph_artifact"
+graph_before="$(stat -c '%i:%s:%y' "$graph_artifact")"
+"$VIX_BIN" build app --dir "$GRAPH_PROJECT" >"$ROOT/graph-warm.out" 2>&1
+graph_after="$(stat -c '%i:%s:%y' "$graph_artifact")"
+test "$graph_before" = "$graph_after"
+if ! grep -Fq 'Up to date app' "$ROOT/graph-warm.out" ||
+   grep -Eq 'Compiling|Linking|Compiled|Finished|ninja:' "$ROOT/graph-warm.out"; then
+  cat "$ROOT/graph-warm.out" >&2; echo 'graph warm build fabricated work' >&2; exit 1
+fi
 run_output="$("$VIX_BIN" run app --dir "$PROJECT" 2>&1)"
 run_output="$(normalize_pty_output "$run_output")"
 grep -Fxq 'OUTPUT_CONTRACT_MARKER' <<<"$run_output"

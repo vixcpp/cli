@@ -92,9 +92,14 @@ namespace vix::cli::style
     std::cout << " " << msg << "\n";
   }
 
+  inline void info(std::ostream &out, const std::string &msg)
+  {
+    out << PAD << msg << "\n";
+  }
+
   inline void info(const std::string &msg)
   {
-    std::cout << PAD << msg << "\n";
+    info(std::cout, msg);
   }
 
   inline void hint(const std::string &msg)

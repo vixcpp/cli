@@ -1514,7 +1514,7 @@ namespace vix::commands::RunCommand::detail
         engineOptions.onEvent = [&](const vix::engine::Event &event)
         {
           if (event.kind == vix::engine::EventKind::TaskStarted)
-            vix::cli::build::print_build_step(std::cerr, "Compiling " + plan.exeName);
+            vix::cli::style::info(std::cerr, "Compiling " + plan.exeName);
         };
       }
       engineOptions.tasks.push_back(std::move(task));

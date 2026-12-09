@@ -16,7 +16,14 @@
 #include <iostream>
 #include <string>
 #include <initializer_list>
+#include <cstdlib>
 #include <vix/cli/diagnostics/Presentation.hpp>
+
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace vix::cli::style
 {
@@ -48,6 +55,20 @@ namespace vix::cli::style
   inline constexpr const char *MAGENTA = "\033[1;95m";
   inline constexpr const char *PAD = "  ";
 
+  inline bool color_enabled(const std::ostream &out) noexcept
+  {
+    if (std::getenv("NO_COLOR") != nullptr)
+      return false;
+#ifdef _WIN32
+    if (&out == &std::cout) return _isatty(_fileno(stdout)) != 0;
+    if (&out == &std::cerr) return _isatty(_fileno(stderr)) != 0;
+#else
+    if (&out == &std::cout) return ::isatty(STDOUT_FILENO) != 0;
+    if (&out == &std::cerr) return ::isatty(STDERR_FILENO) != 0;
+#endif
+    return false;
+  }
+
   // Compatibility for string-only operational callers. Structured issues use
   // their domain adapters; this entry has no independent formatting policy.
   inline void error(const std::string &msg,
@@ -64,7 +85,11 @@ namespace vix::cli::style
 
   inline void success(const std::string &msg)
   {
-    std::cout << PAD << SUCCESS << "✔" << RESET << " " << msg << "\n";
+    std::cout << PAD;
+    if (color_enabled(std::cout)) std::cout << SUCCESS;
+    std::cout << "✔";
+    if (color_enabled(std::cout)) std::cout << RESET;
+    std::cout << " " << msg << "\n";
   }
 
   inline void info(const std::string &msg)
@@ -74,7 +99,11 @@ namespace vix::cli::style
 
   inline void hint(const std::string &msg)
   {
-    std::cout << PAD << WARNING << "➜" << RESET << " " << msg << "\n";
+    std::cout << PAD;
+    if (color_enabled(std::cout)) std::cout << WARNING;
+    std::cout << "➜";
+    if (color_enabled(std::cout)) std::cout << RESET;
+    std::cout << " " << msg << "\n";
   }
 
   inline void step(const std::string &msg)
@@ -84,7 +113,11 @@ namespace vix::cli::style
 
   inline void section_title(std::ostream &out, const std::string &label)
   {
-    out << PAD << ACCENT << label << RESET << "\n";
+    out << PAD;
+    if (color_enabled(out)) out << ACCENT;
+    out << label;
+    if (color_enabled(out)) out << RESET;
+    out << "\n";
   }
 
   inline void blank(std::ostream &out = std::cout)
@@ -94,12 +127,12 @@ namespace vix::cli::style
 
   inline void dim_note(std::ostream &out, const std::string &label)
   {
-    out << PAD << MUTED << label << RESET << "\n";
+    out << PAD << label << "\n";
   }
 
   inline std::string link(const std::string &url)
   {
-    return std::string(ACCENT) + url + RESET;
+    return color_enabled(std::cout) ? std::string(ACCENT) + url + RESET : url;
   }
 
 } // namespace vix::cli::style

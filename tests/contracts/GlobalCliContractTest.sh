@@ -20,6 +20,13 @@ expect_fail() {
 
 expect_ok "$VIX_BIN" --help
 grep -q 'Global options' "$TEST_ROOT/out"
+if LC_ALL=C grep -q $'\033' "$TEST_ROOT/out"; then
+  echo 'Redirected help contains terminal color escapes' >&2; exit 1
+fi
+NO_COLOR=1 "$VIX_BIN" --help >"$TEST_ROOT/out" 2>"$TEST_ROOT/err"
+if LC_ALL=C grep -q $'\033' "$TEST_ROOT/out"; then
+  echo 'NO_COLOR help contains terminal color escapes' >&2; exit 1
+fi
 for option in '-h, --help' '-v, --version' '--verbose' '-q, --quiet'; do
   grep -Fq -- "$option" "$TEST_ROOT/out" || { echo "Global help omits $option" >&2; exit 1; }
 done

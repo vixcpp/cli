@@ -25,6 +25,7 @@
 #include <vix/cli/build/BuildGraphExecutor.hpp>
 #include <vix/cli/build/BuildGraphExecutorAdapter.hpp>
 #include <vix/cli/build/BuildLiveProcess.hpp>
+#include <vix/cli/build/BuildOutputParser.hpp>
 #include <vix/cli/build/BuildTaskProcessExecutor.hpp>
 #include <vix/cli/build/BuildStyle.hpp>
 #include <vix/cli/build/BuildContext.hpp>
@@ -40,6 +41,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <mutex>
@@ -3150,6 +3152,58 @@ namespace vix::commands::BuildCommand
       return retained;
     }
 
+    static void present_native_build_output(std::string_view output,
+                                            const std::optional<std::string> &requested,
+                                            std::string_view profile,
+                                            std::chrono::steady_clock::duration elapsed)
+    {
+      build::BuildOutputParser parser;
+      std::set<std::string> compiled;
+      std::set<std::string> linked;
+      bool noWork = false;
+      std::istringstream lines{std::string(output)};
+      std::string line;
+      while (std::getline(lines, line))
+      {
+        if (line == "ninja: no work to do.")
+        {
+          noWork = true;
+          continue;
+        }
+        const auto events = parser.consume(line);
+        bool recognized = false;
+        for (const auto &event : events)
+        {
+          if (event.kind == build::BuildEventKind::CompileProgress &&
+              !event.target.empty())
+          {
+            recognized = true;
+            if (compiled.insert(event.target).second)
+              info("Compiling " + event.target);
+          }
+          else if (event.kind == build::BuildEventKind::LinkStarted &&
+                   !event.target.empty())
+          {
+            recognized = true;
+            if (linked.insert(event.target).second)
+              info("Linking " + event.target);
+          }
+        }
+        if (!recognized)
+          std::cout << line << '\n';
+      }
+      if (noWork && compiled.empty() && linked.empty())
+      {
+        info(requested ? "Up to date " + *requested : "Up to date");
+        return;
+      }
+      std::ostringstream summary;
+      summary << "Finished " << profile << " build in " << std::fixed
+              << std::setprecision(2)
+              << std::chrono::duration<double>(elapsed).count() << 's';
+      info(summary.str());
+    }
+
     static std::vector<build::BuildWarning> collect_all_build_warnings(
         const std::string &output, bool &complete)
     {
@@ -5374,6 +5428,7 @@ namespace vix::commands::BuildCommand
     const std::optional<std::string> requestedBuildTarget =
       opt.buildTarget.empty() || opt.buildTarget == "all"
         ? std::nullopt : std::optional<std::string>{opt.buildTarget};
+    const auto nativeBuildStarted = std::chrono::steady_clock::now();
     const auto nativeBuild = opt.singleCpp
       ? std::optional<vix::cli::project::native::NativeDevelopmentResult>{}
       : vix::cli::project::dispatch_native_build(
@@ -5408,12 +5463,26 @@ namespace vix::commands::BuildCommand
       }
       else if (!opt.quiet)
       {
-        std::cout << without_presented_compiler_findings(built.output, true);
-        std::cerr << without_presented_compiler_findings(built.stderrOutput, true);
-        std::string compilerOutput = built.output;
-        compilerOutput += built.stderrOutput;
-        vix::cli::ErrorHandler::printCompilerWarnings(compilerOutput, opt.verbose);
-        success("Build succeeded.");
+        if (opt.verbose)
+        {
+          std::cout << built.output;
+          std::cerr << built.stderrOutput;
+        }
+        else
+        {
+          const auto preset = build::resolve_builtin_preset(opt.preset);
+          std::string profile = preset ? preset->buildType : opt.preset;
+          std::transform(profile.begin(), profile.end(), profile.begin(),
+                         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+          present_native_build_output(
+              without_presented_compiler_findings(built.output, true),
+              requestedBuildTarget, profile,
+              std::chrono::steady_clock::now() - nativeBuildStarted);
+          std::cerr << without_presented_compiler_findings(built.stderrOutput, true);
+          std::string compilerOutput = built.output;
+          compilerOutput += built.stderrOutput;
+          vix::cli::ErrorHandler::printCompilerWarnings(compilerOutput, false);
+        }
       }
       if (!built.captureComplete)
       {

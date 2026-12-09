@@ -40,8 +40,18 @@ CMAKE
   ! grep -Fq ': warning:' "$project/stdout" ||
     fail "$backend warning leaked into progress stdout"
   if [[ "$backend" == native ]]; then
-    grep -Fq 'Build succeeded' "$project/stdout" ||
+    grep -Fq 'Compiling app' "$project/stdout" ||
+      fail "native compilation event was lost"
+    grep -Fq 'Linking app' "$project/stdout" ||
+      fail "native link event was lost"
+    grep -Fq 'Finished debug build' "$project/stdout" ||
       fail "native build progress was lost"
+    "$VIX_BIN" build --dir "$project" >"$project/warm-stdout" 2>"$project/warm-stderr" ||
+      fail "native warm build failed"
+    grep -Fxq '  Up to date' "$project/warm-stdout" ||
+      fail "native no-work evidence was not presented"
+    ! grep -Fq 'ninja: no work to do.' "$project/warm-stdout" ||
+      fail "native warm build exposed backend output"
   fi
 done
 

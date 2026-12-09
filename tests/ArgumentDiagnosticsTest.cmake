@@ -22,7 +22,14 @@ endfunction()
 
 check_failure(2 "cannot be used together" --verbose --quiet)
 check_failure(2 "cannot be used together" --verbose build --quiet)
-check_failure(2 "explicit command" unavailable.cpp)
+# Direct .cpp execution is a supported command form. A missing source is a
+# source-path failure, rather than an unrecognized-subcommand argument.
+execute_process(COMMAND "${VIX_BIN}" unavailable.cpp
+  RESULT_VARIABLE source_status OUTPUT_VARIABLE source_output ERROR_VARIABLE source_error)
+if(NOT "${source_status}" STREQUAL "1" OR NOT source_output STREQUAL "" OR
+   NOT source_error MATCHES "error\\[R0000\\]: C\\+\\+ file not found:")
+  message(FATAL_ERROR "Missing direct source diagnostic changed: ${source_status}: ${source_error}")
+endif()
 check_failure(1 "A similar command exists: \"build\"" buid)
 check_failure(1 "A similar command exists: \"build\"" buid --help)
 check_failure(1 "unknown help topic" help completely-unknown-command)

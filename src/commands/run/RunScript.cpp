@@ -24,6 +24,7 @@
 #include <vix/cli/util/Ui.hpp>
 #include <vix/env/Legacy.hpp>
 #include <vix/cli/commands/run/detail/RunnableExecutableResolver.hpp>
+#include <vix/engine/Process.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -1014,66 +1015,34 @@ namespace vix::commands::RunCommand::detail
       if (!state.needConfigure)
         return 0;
 
-      std::ostringstream oss;
-      oss << "cd " << quote(state.projectDir.string())
-          << " && cmake -S . -B build-ninja -G Ninja";
-
+      vix::engine::process::Command configureCommand;
+      configureCommand.argv = {"cmake", "-S", ".", "-B", "build-ninja", "-G", "Ninja"};
+      configureCommand.workingDirectory = state.projectDir;
+      configureCommand.mergeStdErr = false;
       if (has_ccache())
       {
-        oss << " -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
-            << " -DCMAKE_C_COMPILER_LAUNCHER=ccache";
+        configureCommand.argv.emplace_back("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache");
+        configureCommand.argv.emplace_back("-DCMAKE_C_COMPILER_LAUNCHER=ccache");
       }
-
+      configureCommand.argv.emplace_back(want_any_sanitizer(opt.diagnosticMode)
+          ? "-DVIX_ENABLE_SANITIZERS=ON" : "-DVIX_ENABLE_SANITIZERS=OFF");
       if (want_any_sanitizer(opt.diagnosticMode))
-      {
-        oss << " -DVIX_ENABLE_SANITIZERS=ON"
-            << " -DVIX_SANITIZER_MODE="
-            << sanitizer_mode_string(opt.diagnosticMode);
-      }
-      else
-      {
-        oss << " -DVIX_ENABLE_SANITIZERS=OFF";
-      }
-
-      const std::string cmd = oss.str();
+        configureCommand.argv.emplace_back("-DVIX_SANITIZER_MODE=" +
+            sanitizer_mode_string(opt.diagnosticMode));
 
       if (vix::env::legacy::getenv("VIX_PROCESS_DEBUG"))
       {
-        std::cerr << "[vix:process] script configure cmd="
-                  << cmd
-                  << "\n";
+        std::cerr << "[vix:process] script configure in " << state.projectDir << "\n";
       }
-
-#ifdef _WIN32
-      // cmd.exe does not use the CRT argv quoting rules of Engine Command.
-      // Launch CMake directly so paths and the working directory stay structured.
-      RuntimeLaunch configureLaunch;
-      configureLaunch.arguments = {"cmake", "-S", ".", "-B", "build-ninja", "-G", "Ninja"};
-      configureLaunch.cwd = state.projectDir.string();
-      if (has_ccache())
-      {
-        configureLaunch.arguments.emplace_back("-DCMAKE_CXX_COMPILER_LAUNCHER=ccache");
-        configureLaunch.arguments.emplace_back("-DCMAKE_C_COMPILER_LAUNCHER=ccache");
-      }
-      configureLaunch.arguments.emplace_back(want_any_sanitizer(opt.diagnosticMode)
-          ? "-DVIX_ENABLE_SANITIZERS=ON" : "-DVIX_ENABLE_SANITIZERS=OFF");
-      if (want_any_sanitizer(opt.diagnosticMode))
-        configureLaunch.arguments.emplace_back("-DVIX_SANITIZER_MODE=" + sanitizer_mode_string(opt.diagnosticMode));
-      const LiveRunResult configureResult = run_cmd_live_filtered_capture(
-          "", "Configuring script...", false, 0, false, true, nullptr, {}, &configureLaunch);
-#else
-      const LiveRunResult configureResult = run_cmd_live_filtered_capture(
-          cmd,
-          "Configuring script...",
-          false,
-          0,
-          false,
-          false,
-          nullptr);
-
-#endif
-
-      const int code = normalize_exit_code(configureResult.exitCode);
+      vix::engine::process::ObservationOptions observationOptions;
+      observationOptions.retainedBytes = 16 * 1024 * 1024;
+      observationOptions.ownProcessGroup = true;
+      observationOptions.forwardInterrupts = true;
+      const auto observed = vix::engine::process::observe(configureCommand, observationOptions);
+      const int code = observed.interrupted ? 130 :
+          (!observed.started ? 127 :
+           (!observed.captureComplete || !observed.evidenceComplete || observed.sinkClosed) &&
+                   observed.exitCode == 0 ? 1 : observed.exitCode);
 
       {
         std::ofstream logOut(
@@ -1082,10 +1051,9 @@ namespace vix::commands::RunCommand::detail
 
         if (logOut)
         {
-          logOut << configureResult.stdoutText;
-
-          if (!configureResult.stderrText.empty())
-            logOut << configureResult.stderrText;
+          logOut << observed.stdoutEvidence << observed.stderrEvidence;
+          if (!observed.errorMessage.empty())
+            logOut << observed.errorMessage << '\n';
         }
       }
 

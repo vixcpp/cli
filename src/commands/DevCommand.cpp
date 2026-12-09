@@ -18,7 +18,8 @@ namespace vix::commands::DevCommand
       // Run owns option validation. Only positional input can select source mode;
       // option payloads and the program tail must remain untouched.
       if (argument == "--dir" || argument == "-d" || argument == "--cwd" || argument == "--env" ||
-          argument == "--cmake" || argument == "--compiler-arg" || argument == "--linker-arg")
+          argument == "--cmake" || argument == "--compiler-arg" || argument == "--linker-arg" ||
+          argument == "-m" || argument == "-c" || argument == "-l")
       {
         if (index + 1 < arguments.size())
           ++index;
@@ -46,14 +47,14 @@ namespace vix::commands::DevCommand
         << "External CMake projects currently run once; automatic watching is not available.\n\n"
         << "Options:\n"
         << "  -d, --dir <path>          Project directory\n"
-        << "  --release                 Build with release settings\n"
+        << "  -r, --release             Build with release settings\n"
         << "  --cwd <path>              Runtime working directory\n"
-        << "  --env <K=V>               Set a runtime environment variable\n"
+        << "  --env <K=V>               Override a runtime variable (shell variables are inherited)\n"
         << "  --verbose                 Show additional output\n"
         << "  -q, --quiet               Reduce command output\n\n"
         << "  -h, --help                Show this help\n\n"
         << "Advanced:\n"
-        << "  --cmake <arg>             One configure argument for external CMake projects\n\n"
+        << "  -m, --cmake <arg>         One configure argument for external CMake projects\n\n"
         << "Diagnostics:\n"
         << "  Recommended diagnostics are enabled by default when Vix controls compilation.\n"
         << "  --san                     ASan + UBSan\n"

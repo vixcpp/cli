@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deterministic contracts for global parsing and explicit source-file routing.
+# Deterministic contracts for global parsing and direct source-file routing.
 set -euo pipefail
 
 VIX_BIN="${1:-/vixcpp/vix/modules/cli/build-ninja/vix}"
@@ -46,13 +46,16 @@ grep -q 'cannot be used together' "$TEST_ROOT/err"
 expect_fail "$VIX_BIN" --verbose build --quiet
 grep -q 'cannot be used together' "$TEST_ROOT/err"
 
-# Source files require an explicit command; there is no implicit top-level route.
+# Direct source-file execution shares the explicit run failure path.
 expect_fail "$VIX_BIN" run "$TEST_ROOT/missing.cpp"
 explicit="$(cat "$TEST_ROOT/out" "$TEST_ROOT/err")"
 expect_fail "$VIX_BIN" "$TEST_ROOT/missing.cpp"
 implicit="$(cat "$TEST_ROOT/out" "$TEST_ROOT/err")"
 grep -qi 'script\|file' <<<"$explicit"
-grep -qi 'explicit command: vix build' <<<"$implicit"
+grep -qi 'script\|file' <<<"$implicit"
+if grep -qi 'unrecognized subcommand' <<<"$implicit"; then
+  echo 'direct source input was classified as an unknown command' >&2; exit 1
+fi
 
 expect_fail "$VIX_BIN" buid
 grep -q 'build' "$TEST_ROOT/err"

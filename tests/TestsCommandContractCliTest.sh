@@ -123,7 +123,7 @@ cat >"$NATIVE_FAILURE/main.cpp" <<'CPP'
 #include <iostream>
 int main() { std::cout << "NATIVE_CTEST_FAILURE_MARKER\n"; return 23; }
 CPP
-if "$VIX_BIN" test --dir "$NATIVE_FAILURE" >"$NATIVE_FAILURE/stdout" 2>"$NATIVE_FAILURE/stderr"; then
+if "$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off >"$NATIVE_FAILURE/stdout" 2>"$NATIVE_FAILURE/stderr"; then
   fail "failing native CTest unexpectedly succeeded"
 else
   NATIVE_STATUS=$?

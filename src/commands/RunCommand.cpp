@@ -673,7 +673,7 @@ namespace vix::commands::RunCommand
           normalized.push_back(arg);
           continue;
         }
-        if (arg == "--release")
+        if (arg == "--release" || arg == "-r")
         {
           normalized.push_back("--preset");
           normalized.push_back("release");
@@ -716,19 +716,23 @@ namespace vix::commands::RunCommand
           normalized.push_back(arg);
           continue;
         }
-        if (arg == "--cmake" || arg == "--compiler-arg" || arg == "--linker-arg")
+        if (arg == "--cmake" || arg == "--compiler-arg" || arg == "--linker-arg" ||
+            arg == "-m" || arg == "-c" || arg == "-l")
         {
           if (i + 1 >= args.size() || args[i + 1] == "--")
           {
             error("Missing value for " + arg, vix::cli::diagnostics::Category::arguments);
             return false;
           }
-          normalized.push_back(arg);
+          normalized.push_back(arg == "-m" ? "--cmake" :
+                               arg == "-c" ? "--compiler-arg" :
+                               arg == "-l" ? "--linker-arg" : arg);
           normalized.push_back(args[++i]);
           continue;
         }
         if (arg.rfind("--cmake=", 0) == 0 || arg.rfind("--compiler-arg=", 0) == 0 ||
-            arg.rfind("--linker-arg=", 0) == 0)
+            arg.rfind("--linker-arg=", 0) == 0 || arg.rfind("-m=", 0) == 0 ||
+            arg.rfind("-c=", 0) == 0 || arg.rfind("-l=", 0) == 0)
         {
           const auto equal = arg.find('=');
           if (equal + 1 == arg.size())
@@ -736,7 +740,14 @@ namespace vix::commands::RunCommand
             error("Missing value for " + arg.substr(0, equal), vix::cli::diagnostics::Category::arguments);
             return false;
           }
-          normalized.push_back(arg);
+          if (arg.rfind("-m=", 0) == 0)
+            normalized.push_back("--cmake=" + arg.substr(3));
+          else if (arg.rfind("-c=", 0) == 0)
+            normalized.push_back("--compiler-arg=" + arg.substr(3));
+          else if (arg.rfind("-l=", 0) == 0)
+            normalized.push_back("--linker-arg=" + arg.substr(3));
+          else
+            normalized.push_back(arg);
           continue;
         }
         if (!arg.empty() && arg.front() == '-')
@@ -776,7 +787,11 @@ namespace vix::commands::RunCommand
           error("vix run does not accept an arbitrary binary path; select a project target or .cpp source.", vix::cli::diagnostics::Category::arguments);
           return false;
         }
-        if ((inputPath.has_parent_path() || inputPath.extension() == ".exe") && inputPath.extension() != ".cpp")
+        std::error_code directoryError;
+        const bool isProjectDirectory = fs::is_directory(inputPath, directoryError) && !directoryError;
+        if (!isProjectDirectory &&
+            (inputPath.has_parent_path() || inputPath.extension() == ".exe") &&
+            inputPath.extension() != ".cpp")
         {
           error("vix run accepts a project target or .cpp source, not an arbitrary binary path.", vix::cli::diagnostics::Category::arguments);
           return false;
@@ -1044,16 +1059,16 @@ namespace vix::commands::RunCommand
     out << "\n";
     out << "Options:\n";
     out << "  -d, --dir <path>          Project directory\n";
-    out << "  --release                 Build with release settings\n";
+    out << "  -r, --release             Build with release settings\n";
     out << "  --cwd <path>              Runtime working directory\n";
-    out << "  --env <K=V>               Set a runtime environment variable\n";
+    out << "  --env <K=V>               Override a runtime variable (shell variables are inherited)\n";
     out << "  --verbose                 Show additional output\n";
     out << "  -q, --quiet               Reduce command output\n";
     out << "  -h, --help                Show this help\n";
     out << "\nAdvanced:\n";
-    out << "  --cmake <arg>             One configure argument for external CMake projects\n";
-    out << "  --compiler-arg <arg>      One compiler argument for a single source file\n";
-    out << "  --linker-arg <arg>        One linker argument for a single source file\n";
+    out << "  -m, --cmake <arg>         One configure argument for external CMake projects\n";
+    out << "  -c, --compiler-arg <arg>  One compiler argument for a single source file\n";
+    out << "  -l, --linker-arg <arg>    One linker argument for a single source file\n";
     out << "\nDiagnostics:\n";
     out << "  Recommended diagnostics are enabled by default in development when Vix controls compilation.\n";
     out << "  --san                     ASan + UBSan\n";
@@ -1065,6 +1080,7 @@ namespace vix::commands::RunCommand
     out << "  vix run\n";
     out << "  vix run app -- --port 8080\n";
     out << "  vix run src/main.cpp\n";
+    out << "  PORT=8080 vix src/main.cpp -- --port 8080\n";
 
     return 0;
   }

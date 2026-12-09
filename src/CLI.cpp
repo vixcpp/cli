@@ -384,8 +384,18 @@ namespace vix
     std::string cmd = argv[index];
     std::vector<std::string> args(argv + index + 1, argv + argc);
 
+    // A supported source path uses the same implementation as `vix run`.
+    // Built-in commands remain authoritative and plugin argv remains opaque.
+    const bool directSource = std::filesystem::path{cmd}.extension() == ".cpp";
+    const bool directRun = !dispatcher.has(cmd) && cmd != "help" && directSource;
+    if (directRun)
+    {
+      args.insert(args.begin(), cmd);
+      cmd = "run";
+    }
+
     // Plugin argv is opaque to Vix, including help, separators and verbosity.
-    if (!dispatcher.has(cmd) && cmd != "help")
+    if (!directRun && !dispatcher.has(cmd) && cmd != "help")
     {
       const vix::cli::util::ProgressScope progress(globalQuiet);
       if (auto status = vix::cli::plugins::dispatch(cmd, args))
@@ -406,13 +416,6 @@ namespace vix
     if (oppositeCommandVerbosity)
     {
       present_argument_error("--verbose and --quiet cannot be used together");
-      return 2;
-    }
-
-    if (std::filesystem::path{cmd}.extension() == ".cpp")
-    {
-      present_argument_error(
-          "a source file must be used with an explicit command: vix build <file.cpp> or vix run <file.cpp>");
       return 2;
     }
 
@@ -484,6 +487,7 @@ namespace vix
 
     out << "Usage:\n";
     out << "  vix <command> [options]\n";
+    out << "  vix <source.cpp> [options] [-- program-args...]\n";
     out << "  vix help <command>\n\n";
 
     out << "Project:\n";
@@ -491,6 +495,7 @@ namespace vix
     out << "  init                       Adopt the current directory as a Vix project\n";
     out << "  build                      Build the project\n";
     out << "  run                        Build and run the project\n";
+    out << "  <source.cpp>               Build and run directly\n";
     out << "  test                       Run registered project tests\n";
     out << "  fmt                        Format C++ sources or check their layout\n";
     out << "  dev                        Run while watching for changes\n";
@@ -513,6 +518,7 @@ namespace vix
     out << "  -h, --help                 Show command help\n";
     out << "  -v, --version              Show the installed version\n\n";
 
+    out << "Use -- to separate program arguments from Vix options.\n";
     out << "Run 'vix help <command>' for detailed command usage.\n";
     out << "Documentation: "
         << link("https://vixcpp.com/docs")

@@ -54,6 +54,7 @@ run CapabilityCoverageGateTest.sh
 run CommandCoverageGateTest.sh
 run GlobalOptionCoverageGateTest.sh
 run run/RunCoreContractTest.sh
+run run/DirectExecutionContractTest.sh
 run run/RunCacheContractTest.sh
 run run/RunVixAppContractTest.sh
 run run/RunExecutionPathsContractTest.sh

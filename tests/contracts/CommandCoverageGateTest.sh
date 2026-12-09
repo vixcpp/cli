@@ -289,12 +289,13 @@ for command in agent game cloud note desktop mobile p2p orm db service proxy hea
   fi
 done
 
-# Guard the explicit command form independently from comprehensive run
-# contracts: top-level source input must explain the supported alternatives.
-grep -Fq 'a source file must be used with an explicit command' "$ROOT/src/CLI.cpp" || {
-  echo "Top-level .cpp rejection guidance is missing" >&2; exit 1; }
-if grep -Fq 'cmd = "run"' "$ROOT/src/CLI.cpp"; then
-  echo "Top-level .cpp shortcut still dispatches to run" >&2; exit 1
+# Guard source-only direct execution independently from the run contracts.
+grep -Fq 'extension() == ".cpp"' "$ROOT/src/CLI.cpp" || {
+  echo "Top-level .cpp source recognition is missing" >&2; exit 1; }
+grep -Fq 'cmd = "run"' "$ROOT/src/CLI.cpp" || {
+  echo "Top-level .cpp shortcut does not share the run pipeline" >&2; exit 1; }
+if grep -Fq 'directDirectory' "$ROOT/src/CLI.cpp"; then
+  echo "Top-level directory input must not enter direct source execution" >&2; exit 1
 fi
 
 echo "CommandCoverageGateTest passed"

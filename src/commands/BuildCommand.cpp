@@ -5147,11 +5147,17 @@ namespace vix::commands::BuildCommand
           normalized.push_back("--dir"); normalized.push_back(args[++i]); continue;
         }
         if (arg.rfind("--dir=", 0) == 0) { if (arg.size() == 6) { error("Missing value for --dir", vix::cli::diagnostics::Category::arguments); return false; } normalized.push_back(arg); continue; }
-        if (take_option_value("--cmake", nullptr, true) ||
+        if (take_option_value("-m", "--cmake", true) ||
+            take_option_value("-c", "--compiler-arg", true) ||
+            take_option_value("-l", "--linker-arg", true) ||
+            take_option_value("--cmake", nullptr, true) ||
             take_option_value("--compiler-arg", nullptr, true) ||
             take_option_value("--linker-arg", nullptr, true))
           continue;
-        if (arg == "--cmake" || arg.rfind("--cmake=", 0) == 0 ||
+        if (arg == "-m" || arg.rfind("-m=", 0) == 0 ||
+            arg == "-c" || arg.rfind("-c=", 0) == 0 ||
+            arg == "-l" || arg.rfind("-l=", 0) == 0 ||
+            arg == "--cmake" || arg.rfind("--cmake=", 0) == 0 ||
             arg == "--compiler-arg" || arg.rfind("--compiler-arg=", 0) == 0 ||
             arg == "--linker-arg" || arg.rfind("--linker-arg=", 0) == 0)
           return false;
@@ -5168,7 +5174,7 @@ namespace vix::commands::BuildCommand
         if (take_option_value("-o", "--out") || take_option_value("--out")) continue;
         if (arg == "-o" || arg.rfind("-o=", 0) == 0 ||
             arg == "--out" || arg.rfind("--out=", 0) == 0) return false;
-        if (arg == "--release") { normalized.push_back("--preset"); normalized.push_back("release"); continue; }
+        if (arg == "--release" || arg == "-r") { normalized.push_back("--preset"); normalized.push_back("release"); continue; }
         if (!arg.empty() && arg.front() == '-')
         {
           vix::cli::diagnostics::Diagnostic finding;
@@ -6213,14 +6219,14 @@ namespace vix::commands::BuildCommand
     out << "  --clean                   Remove Vix build state, then rebuild\n";
     out << "  -p, --platform <triple>   Build for a target platform\n";
     out << "  -o, --out <path>          Output path for one source file\n";
-    out << "  --release                 Build with release settings\n";
+    out << "  -r, --release             Build with release settings\n";
     out << "  --verbose                 Show additional build details\n";
     out << "  -q, --quiet               Reduce command output\n";
     out << "  -h, --help                Show this help\n";
     out << "\nAdvanced:\n";
-    out << "  --cmake <arg>             One configure argument for external CMake projects\n";
-    out << "  --compiler-arg <arg>      One compiler argument for a single source file\n";
-    out << "  --linker-arg <arg>        One linker argument for a single source file\n";
+    out << "  -m, --cmake <arg>         One configure argument for external CMake projects\n";
+    out << "  -c, --compiler-arg <arg>  One compiler argument for a single source file\n";
+    out << "  -l, --linker-arg <arg>    One linker argument for a single source file\n";
     out << "\nDiagnostics:\n";
     out << "  Diagnostics are off by default; select a mode explicitly.\n";
     out << "  --san                     ASan + UBSan\n";
@@ -6231,6 +6237,8 @@ namespace vix::commands::BuildCommand
     out << "  vix build\n";
     out << "  vix build app\n";
     out << "  vix build src/tool.cpp\n";
+    out << "  vix build -r -j 8\n";
+    out << "  vix build -m=-DFOO=ON\n";
     out << "  vix build --platform aarch64-linux-gnu\n";
 
     return 0;

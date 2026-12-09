@@ -1233,6 +1233,41 @@ if (TARGET vix_warnings)
 endif()
 add_test(NAME vix_cli_distribution_runtime_tests
   COMMAND vix_cli_distribution_runtime_tests)
+
+# Full local distribution integration is available when the canonical SDK build
+# tree exists beside the source checkout. The test uses a private signing key and
+# a loopback TLS endpoint; it never contacts the production release service.
+if (UNIX AND TARGET vix_cli AND TARGET vix_cli_distribution_runtime_tests AND TARGET vix_release_tool)
+  get_filename_component(_vix_canonical_source_root
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+  set(_vix_distribution_sdk_build_dir "")
+  if (VIX_DISTRIBUTION_SDK_BUILD_DIR AND
+      EXISTS "${VIX_DISTRIBUTION_SDK_BUILD_DIR}/VixConfig.cmake")
+    set(_vix_distribution_sdk_build_dir "${VIX_DISTRIBUTION_SDK_BUILD_DIR}")
+  else()
+    foreach(_candidate build-ninja build build-release)
+      if (EXISTS "${_vix_canonical_source_root}/${_candidate}/VixConfig.cmake" AND
+          EXISTS "${_vix_canonical_source_root}/${_candidate}/cmake_install.cmake")
+        set(_vix_distribution_sdk_build_dir "${_vix_canonical_source_root}/${_candidate}")
+        break()
+      endif()
+    endforeach()
+  endif()
+  find_package(Python3 3.11 COMPONENTS Interpreter QUIET)
+  find_program(VIX_DISTRIBUTION_TEST_OPENSSL openssl)
+  if (_vix_distribution_sdk_build_dir AND Python3_Interpreter_FOUND AND
+      VIX_DISTRIBUTION_TEST_OPENSSL)
+    add_test(NAME vix_cli_managed_distribution_plugin_upgrade
+      COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/ManagedDistributionPluginUpgrade.py
+        $<TARGET_FILE:vix_cli>
+        $<TARGET_FILE:vix_cli_distribution_runtime_tests>
+        $<TARGET_FILE:vix_release_tool>
+        "${_vix_distribution_sdk_build_dir}")
+    set_tests_properties(vix_cli_managed_distribution_plugin_upgrade PROPERTIES TIMEOUT 420)
+  endif()
+endif()
+
 if (TARGET vix_release_tool)
   add_test(NAME vix_cli_release_spec_signing_tests
     COMMAND ${CMAKE_COMMAND}

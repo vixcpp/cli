@@ -9,8 +9,10 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -306,10 +308,46 @@ namespace
     assert(gzclose(output) == Z_OK);
     return path;
   }
+
+  int run_real_distribution_bootstrap(int argc, char **argv)
+  {
+    if (argc != 6)
+      return 2;
+    const fs::path installationRoot{argv[3]};
+    const fs::path exposedExecutable{argv[4]};
+    const auto trust = load_release_trust_store(argv[5]);
+    if (!trust.valid())
+      return 3;
+    const std::string baseUrl{argv[2]};
+    DistributionSourceConfig config;
+    config.channels.emplace("stable", ChannelSource{baseUrl + "/manifest", baseUrl + "/signature"});
+    HttpsReleaseManifestSource source{std::move(config)};
+    HttpsDistributionArtifactFetcher fetcher;
+    SafeTarGzExtractor extractor;
+    PosixInstallationActivator activator{installationRoot};
+    PosixExecutableExposure exposure{exposedExecutable};
+    ManagedInstallerRuntime runtime{source, fetcher, extractor, activator, exposure};
+    const auto host = detect_host_platform();
+    if (!host.valid())
+      return 4;
+    const auto result =
+        runtime.install(installationRoot, *trust.value, exposedExecutable, *host.value);
+    if (!result.valid())
+    {
+      std::cerr << result.error->message << '\n';
+      return 5;
+    }
+    std::cout << result.value->version << '\n';
+    return 0;
+  }
 }
 
-int main()
+int main(int argc, char **argv)
 {
+#if !defined(_WIN32)
+  if (argc > 1 && std::string_view{argv[1]} == "--real-distribution-bootstrap")
+    return run_real_distribution_bootstrap(argc, argv);
+#endif
   constexpr const char *archiveBytes = "archive-bytes";
   const auto host = parse_host_platform("x86_64-linux-gnu");
   assert(host.valid());

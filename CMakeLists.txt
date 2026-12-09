@@ -28,7 +28,7 @@ endif()
 # - If built from umbrella: DO NOT call project() here
 # ----------------------------------------------------
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-  project(vix_cli VERSION 1.16.5 LANGUAGES CXX)
+  project(vix_cli VERSION 3.0.0 LANGUAGES CXX)
 endif()
 
 include(GNUInstallDirs)
@@ -442,19 +442,19 @@ else()
   find_package(Git QUIET)
   if (Git_FOUND)
     execute_process(
-      COMMAND "${GIT_EXECUTABLE}" describe --tags --always
+      COMMAND "${GIT_EXECUTABLE}" rev-parse --short=8 HEAD
       WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}"
-      OUTPUT_VARIABLE _GIT_DESCRIBE
+      OUTPUT_VARIABLE _GIT_REVISION
       OUTPUT_STRIP_TRAILING_WHITESPACE
       ERROR_QUIET
     )
-    if (_GIT_DESCRIBE)
-      set(_VIX_CLI_VERSION "${_GIT_DESCRIBE}")
+    if (_GIT_REVISION)
+      set(_VIX_CLI_VERSION "${PROJECT_VERSION}-dev.${_GIT_REVISION}")
     endif()
   endif()
 
   if ("${_VIX_CLI_VERSION}" STREQUAL "dev" AND DEFINED PROJECT_VERSION AND NOT "${PROJECT_VERSION}" STREQUAL "")
-    set(_VIX_CLI_VERSION "v${PROJECT_VERSION}")
+    set(_VIX_CLI_VERSION "${PROJECT_VERSION}")
   endif()
 endif()
 

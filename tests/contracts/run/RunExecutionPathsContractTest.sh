@@ -10,6 +10,17 @@ normalize_pty_output() {
   printf '%s' "${normalized%$'\r'}"
 }
 PROJECT="$ROOT/project"
+mkdir -p "$ROOT/bin"
+for helper in docker ssh curl; do
+  cat >"$ROOT/bin/$helper" <<'SH'
+#!/usr/bin/env sh
+printf '%s\n' "$0 $*" >>"$VIX_RETIRED_HELPER_LOG"
+exit 0
+SH
+  chmod +x "$ROOT/bin/$helper"
+done
+export VIX_RETIRED_HELPER_LOG="$ROOT/retired-helper.log"
+export PATH="$ROOT/bin:$PATH"
 cat >"$PROJECT/CMakeLists.txt" <<'CMAKE'
 cmake_minimum_required(VERSION 3.20)
 project(run_project_contract LANGUAGES CXX)
@@ -35,9 +46,14 @@ test -f "$PROJECT/build/sentinel" || fail "user-owned build directory was change
 if "$VIX_BIN" run "$ROOT/not-a-project-binary" >/dev/null 2>&1; then
   fail "arbitrary binary-path execution was accepted"
 fi
-for retired in 'http://fixture.invalid/app' 'ssh://fixture.invalid/app' 'docker://fixture/app'; do
+for retired in 'http://fixture.invalid/app' 'https://fixture.invalid/app' \
+  'ssh://fixture.invalid/app' 'docker://fixture/app' 'container://fixture/app'; do
   if "$VIX_BIN" run "$retired" >/dev/null 2>&1; then fail "retired execution URI was accepted: $retired"; fi
 done
+test ! -e "$VIX_RETIRED_HELPER_LOG" || fail "a retired execution helper was invoked"
+out="$($VIX_BIN run run_project --dir "$PROJECT" -- 'https://fixture.invalid/app')" || fail "URL-like program argument did not run"
+out="$(normalize_pty_output "$out")"
+grep -Fq 'project:https://fixture.invalid/app:' <<<"$out" || fail "URL-like program argument was not preserved: $out"
 # Replay a CMake-reported companion artifact (as MSVC does for debug files).
 # The executable must still be selected by File API nameOnDisk, not by count.
 NATIVE="$ROOT/native-companion"

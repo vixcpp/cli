@@ -7,6 +7,7 @@
 // have a dedicated handler.
 
 #include <vix/cli/errors/build/CMakeBuildErrors.hpp>
+#include <vix/cli/build/BuildStyle.hpp>
 
 #include <cstdio>
 #include <cstring>
@@ -500,6 +501,19 @@ void test_no_false_positives()
   }
 }
 
+void test_build_progress_respects_redirected_output()
+{
+  using namespace vix::cli::build;
+  std::ostringstream out;
+  print_build_header(out, "app", "Debug");
+  print_build_progress(out, BuildProgress{"app", {}, 1, 2, "Compiling"});
+  print_build_done(out, "Debug", "120ms");
+  print_build_message(out, BuildMessageKind::Success, "Built app");
+  check("build-progress/plain redirected output",
+        out.str().find('\033') == std::string::npos,
+        "output=" + out.str());
+}
+
 // ============================================================================
 // main
 // ============================================================================
@@ -524,6 +538,7 @@ int main()
   test_existing_handlers_still_work();
   test_order_specific_before_fallback();
   test_no_false_positives();
+  test_build_progress_respects_redirected_output();
   const auto bounded = classify("CMake Error: bounded fixture\n\n" + std::string(1024 * 1024, 'x'));
   check("oversized input is explicitly incomplete", bounded.handled &&
         bounded.stderr_output.find("input limit reached") != std::string::npos);

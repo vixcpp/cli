@@ -109,7 +109,7 @@ namespace vix::cli::build
     bool valid() const;
   };
 
-  std::string build_message_prefix(BuildMessageKind kind);
+  std::string build_message_prefix(BuildMessageKind kind, std::ostream &out);
 
   void print_build_message(
       std::ostream &out,

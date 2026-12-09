@@ -30,6 +30,7 @@ grep -Fxq 'BUILD_CORE_TARGET' <<<"$out" || fail "program output was not preserve
 for retired in --sanitize --sanitize=address --no-san; do
   expect_parse_error "$VIX_BIN" build "$retired"
 done
+expect_parse_error "$VIX_BIN" build -v
 for conflict in '--san --asan' '--asan --ubsan' '--asan --tsan' '--ubsan --tsan' '--san --san'; do
   # shellcheck disable=SC2086 # Deliberate option-list expansion for parser coverage.
   expect_parse_error "$VIX_BIN" build $conflict

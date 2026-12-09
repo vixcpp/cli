@@ -17,6 +17,7 @@
 #include <vix/cli/build/BuildStyle.hpp>
 
 #include <cctype>
+#include <cstdlib>
 #include <iostream>
 #include <optional>
 #include <regex>
@@ -30,6 +31,7 @@
 
 #ifdef _WIN32
 #include <io.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -42,10 +44,15 @@ namespace vix::cli::build
   {
     bool output_is_tty(std::ostream &out) noexcept
     {
-      if (&out != &std::cout)
+      if (&out != &std::cout || std::getenv("NO_COLOR") != nullptr)
         return false;
 #ifdef _WIN32
-      return _isatty(_fileno(stdout)) != 0;
+      if (_isatty(_fileno(stdout)) == 0)
+        return false;
+      DWORD mode = 0;
+      const HANDLE handle = GetStdHandle(STD_OUTPUT_HANDLE);
+      return handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode) &&
+          (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
 #else
       return ::isatty(STDOUT_FILENO) != 0;
 #endif
@@ -62,10 +69,18 @@ namespace vix::cli::build
   } // namespace
 
   static std::string colorize(
+      std::ostream &out,
       const char *color,
       const std::string &value)
   {
+    if (!output_is_tty(out))
+      return value;
     return std::string(color) + value + style::RESET;
+  }
+
+  static const char *ansi(std::ostream &out, const char *value)
+  {
+    return output_is_tty(out) ? value : "";
   }
 
   namespace
@@ -212,22 +227,22 @@ namespace vix::cli::build
       const std::optional<std::string> &fastLinkerFlag,
       int jobs)
   {
-    out << style::ACCENT
-        << style::BOLD
+    out << ansi(out, style::ACCENT)
+        << ansi(out, style::BOLD)
         << "Compiling"
-        << style::RESET;
+        << ansi(out, style::RESET);
 
     if (!target.empty())
     {
       out << " "
-          << style::ACCENT
-          << style::BOLD
+          << ansi(out, style::ACCENT)
+          << ansi(out, style::BOLD)
           << target
-          << style::RESET;
+          << ansi(out, style::RESET);
     }
 
     if (!preset.empty())
-      out << " " << colorize(style::MUTED, "(" + preset + ")");
+      out << " " << colorize(out, style::MUTED, "(" + preset + ")");
 
     out << "\n";
 
@@ -236,7 +251,7 @@ namespace vix::cli::build
     if (launcher && !launcher->empty())
     {
       meta.push_back(
-          "launcher: " + colorize(style::CODE, *launcher));
+          "launcher: " + colorize(out, style::CODE, *launcher));
     }
 
     if (fastLinkerFlag && !fastLinkerFlag->empty())
@@ -247,23 +262,23 @@ namespace vix::cli::build
               : "lld";
 
       meta.push_back(
-          "linker: " + colorize(style::CODE, name));
+          "linker: " + colorize(out, style::CODE, name));
     }
 
     if (jobs > 0)
     {
       meta.push_back(
-          "jobs: " + colorize(style::CODE, std::to_string(jobs)));
+          "jobs: " + colorize(out, style::CODE, std::to_string(jobs)));
     }
 
     if (!meta.empty())
     {
-      out << style::MUTED << "  * " << style::RESET;
+      out << ansi(out, style::MUTED) << "  * " << ansi(out, style::RESET);
 
       for (std::size_t i = 0; i < meta.size(); ++i)
       {
         if (i > 0)
-          out << style::MUTED << " | " << style::RESET;
+          out << ansi(out, style::MUTED) << " | " << ansi(out, style::RESET);
 
         out << meta[i];
       }
@@ -278,7 +293,7 @@ namespace vix::cli::build
       long long milliseconds)
   {
     out << "  "
-        << colorize(style::SUCCESS, "ok")
+        << colorize(out, style::SUCCESS, "ok")
         << " "
         << message;
 
@@ -291,7 +306,7 @@ namespace vix::cli::build
       time.precision(seconds >= 10.0 ? 1 : 2);
       time << seconds << "s";
 
-      out << " " << colorize(style::SUCCESS, "| " + time.str());
+      out << " " << colorize(out, style::SUCCESS, "| " + time.str());
     }
 
     out << "\n";
@@ -344,20 +359,20 @@ namespace vix::cli::build
            total > 0;
   }
 
-  std::string build_message_prefix(BuildMessageKind kind)
+  std::string build_message_prefix(BuildMessageKind kind, std::ostream &out)
   {
     switch (kind)
     {
     case BuildMessageKind::Info:
-      return colorize(style::ACCENT, "•");
+      return colorize(out, style::ACCENT, "•");
     case BuildMessageKind::Step:
-      return colorize(style::ACCENT, "›");
+      return colorize(out, style::ACCENT, "›");
     case BuildMessageKind::Success:
-      return colorize(style::SUCCESS, "✔");
+      return colorize(out, style::SUCCESS, "✔");
     case BuildMessageKind::Warning:
-      return colorize(style::WARNING, "!");
+      return colorize(out, style::WARNING, "!");
     case BuildMessageKind::Error:
-      return colorize(style::ERROR_TEXT, "✖");
+      return colorize(out, style::ERROR_TEXT, "✖");
     default:
       return "•";
     }
@@ -377,7 +392,7 @@ namespace vix::cli::build
       return;
     }
     out << "  "
-        << build_message_prefix(kind)
+        << build_message_prefix(kind, out)
         << " "
         << message
         << "\n";
@@ -423,13 +438,13 @@ namespace vix::cli::build
       const std::string &target,
       const std::string &preset)
   {
-    out << colorize(style::BOLD, "Building");
+    out << colorize(out, style::BOLD, "Building");
 
     if (!target.empty())
-      out << " " << colorize(style::ACCENT, target);
+      out << " " << colorize(out, style::ACCENT, target);
 
     if (!preset.empty())
-      out << " " << colorize(style::MUTED, "[" + preset + "]");
+      out << " " << colorize(out, style::MUTED, "[" + preset + "]");
 
     out << "\n";
   }
@@ -441,7 +456,7 @@ namespace vix::cli::build
     if (!progress.valid())
       return;
 
-    out << "  " << colorize(style::ACCENT, "›") << " ";
+    out << "  " << colorize(out, style::ACCENT, "›") << " ";
 
     if (progress.total > 0)
     {
@@ -456,7 +471,7 @@ namespace vix::cli::build
       out << progress.action;
 
     if (!progress.target.empty())
-      out << " " << colorize(style::MUTED, progress.target);
+      out << " " << colorize(out, style::MUTED, progress.target);
 
     out << "\n";
   }
@@ -467,14 +482,14 @@ namespace vix::cli::build
       const std::string &duration)
   {
     out << "  "
-        << colorize(style::SUCCESS, "✔")
+        << colorize(out, style::SUCCESS, "✔")
         << " Finished";
 
     if (!profile.empty())
       out << " " << profile;
 
     if (!duration.empty())
-      out << " in " << colorize(style::SUCCESS, duration);
+      out << " in " << colorize(out, style::SUCCESS, duration);
 
     out << "\n";
   }
@@ -594,37 +609,37 @@ namespace vix::cli::build
       const std::string &preset,
       const std::vector<std::pair<std::string, std::string>> &meta)
   {
-    out << style::ACCENT
-        << style::BOLD
+    out << ansi(out, style::ACCENT)
+        << ansi(out, style::BOLD)
         << action
-        << style::RESET;
+        << ansi(out, style::RESET);
 
     if (!target.empty())
     {
       out << " "
-          << style::ACCENT
-          << style::BOLD
+          << ansi(out, style::ACCENT)
+          << ansi(out, style::BOLD)
           << target
-          << style::RESET;
+          << ansi(out, style::RESET);
     }
 
     if (!preset.empty())
-      out << " " << colorize(style::MUTED, "(" + preset + ")");
+      out << " " << colorize(out, style::MUTED, "(" + preset + ")");
 
     out << "\n";
 
     if (meta.empty())
       return;
 
-    out << style::MUTED << "  * " << style::RESET;
+    out << ansi(out, style::MUTED) << "  * " << ansi(out, style::RESET);
 
     for (std::size_t i = 0; i < meta.size(); ++i)
     {
       if (i > 0)
-        out << style::MUTED << " | " << style::RESET;
+        out << ansi(out, style::MUTED) << " | " << ansi(out, style::RESET);
 
       out << meta[i].first << ": "
-          << colorize(style::CODE, meta[i].second);
+          << colorize(out, style::CODE, meta[i].second);
     }
 
     out << "\n";
@@ -640,11 +655,11 @@ namespace vix::cli::build
         << (static_cast<double>(milliseconds) / 1000.0);
 
     out << "  "
-        << colorize(style::SUCCESS, "✔")
+        << colorize(out, style::SUCCESS, "✔")
         << " "
         << message
         << " in "
-        << colorize(style::SUCCESS, oss.str() + "s")
+        << colorize(out, style::SUCCESS, oss.str() + "s")
         << "\n";
   }
 
@@ -658,7 +673,7 @@ namespace vix::cli::build
         << (static_cast<double>(milliseconds) / 1000.0);
 
     out << "  "
-        << colorize(style::ERROR_TEXT, "✖")
+        << colorize(out, style::ERROR_TEXT, "✖")
         << " "
         << message
         << " after "

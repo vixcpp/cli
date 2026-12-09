@@ -31,7 +31,6 @@
 #include <vix/env/Legacy.hpp>
 
 #include <chrono>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -72,7 +71,6 @@ namespace
     Binary,
     Script,
     Project,
-    Container,
     Unknown
   };
 
@@ -445,43 +443,6 @@ namespace
 
     if (!opt.appName.empty())
     {
-      const std::string &name = opt.appName;
-
-      // =========================
-      // Container runtimes
-      // =========================
-      if (name.rfind("docker://", 0) == 0 ||
-          name.rfind("container://", 0) == 0)
-      {
-        t.kind = RunTargetKind::Container;
-        t.path = name;
-        return t;
-      }
-
-      // =========================
-      // SSH
-      // =========================
-      if (name.rfind("ssh://", 0) == 0)
-      {
-        t.kind = RunTargetKind::Container;
-        t.path = name;
-        return t;
-      }
-
-      // =========================
-      // HTTP
-      // =========================
-      if (name.rfind("http://", 0) == 0 ||
-          name.rfind("https://", 0) == 0)
-      {
-        t.kind = RunTargetKind::Container;
-        t.path = name;
-        return t;
-      }
-    }
-
-    if (!opt.appName.empty())
-    {
       fs::path p = opt.appName;
 
       std::error_code ec;
@@ -525,84 +486,6 @@ namespace
     return t;
   }
 
-  static int run_container_target(
-      [[maybe_unused]] const std::string &raw,
-      [[maybe_unused]] const Options &opt)
-  {
-#ifndef _WIN32
-
-    auto join_args = [&](const std::vector<std::string> &args)
-    {
-      std::string out;
-      for (const auto &a : args)
-      {
-        out += " ";
-        out += vix::commands::RunCommand::detail::quote(a);
-      }
-      return out;
-    };
-
-    // =========================
-    // docker:// / container://
-    // =========================
-    if (raw.rfind("docker://", 0) == 0 ||
-        raw.rfind("container://", 0) == 0)
-    {
-      std::string image = raw.substr(raw.find("://") + 3);
-
-      const auto space = image.find(' ');
-      if (space != std::string::npos)
-        image = image.substr(0, space);
-
-      if (image.empty())
-      {
-        error("Invalid container image.");
-        return 1;
-      }
-
-      std::string cmd =
-          "docker run -it --rm " +
-          join_args(opt.runArgs) + " " +
-          vix::commands::RunCommand::detail::quote(image);
-
-      return std::system(cmd.c_str());
-    }
-
-    // =========================
-    // ssh://
-    // =========================
-    if (raw.rfind("ssh://", 0) == 0)
-    {
-      std::string target = raw.substr(6);
-
-      std::string cmd =
-          "ssh " + vix::commands::RunCommand::detail::quote(target) +
-          join_args(opt.runArgs);
-
-      return std::system(cmd.c_str());
-    }
-
-    // =========================
-    // http://
-    // =========================
-    if (raw.rfind("http://", 0) == 0 ||
-        raw.rfind("https://", 0) == 0)
-    {
-      std::string cmd =
-          "curl -L " + vix::commands::RunCommand::detail::quote(raw) +
-          join_args(opt.runArgs);
-
-      return std::system(cmd.c_str());
-    }
-
-    error("Unknown runtime target: " + raw);
-    return 1;
-
-#else
-    error("Container runtime not supported on Windows yet.");
-    return 1;
-#endif
-  }
 } // namespace
 
 namespace vix::commands::RunCommand
@@ -870,6 +753,17 @@ namespace vix::commands::RunCommand
           error("Run accepts one target or source file; pass program arguments after --.", vix::cli::diagnostics::Category::arguments);
           return false;
         }
+        // Remote and container target forms were retired from the public CLI.
+        // Keep URL-like tokens after `--` in the program-argument path above.
+        if (arg.rfind("docker://", 0) == 0 ||
+            arg.rfind("container://", 0) == 0 ||
+            arg.rfind("ssh://", 0) == 0 ||
+            arg.rfind("http://", 0) == 0 ||
+            arg.rfind("https://", 0) == 0)
+        {
+          error("Remote and container run targets are not supported.", vix::cli::diagnostics::Category::arguments);
+          return false;
+        }
         const auto inputPath = fs::path{arg};
         if (inputPath.extension() == ".cc" || inputPath.extension() == ".cxx")
         {
@@ -962,9 +856,6 @@ namespace vix::commands::RunCommand
       opt.diagnosticMode = resolveDiagnosticMode(
           vix::cli::commands::DiagnosticProjectKind::StandaloneCpp);
       return run_script_mode(opt);
-
-    case RunTargetKind::Container:
-      return run_container_target(directTarget.path.string(), opt);
 
     case RunTargetKind::Unknown:
     case RunTargetKind::Project:

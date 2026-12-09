@@ -801,12 +801,14 @@ namespace vix::commands::RunCommand::detail
       append_line(s);
 
       append_line(s, "set(VIX_MAIN_TARGET \"\")");
-      append_line(s, "if (TARGET vix::vix)");
+      append_line(s, "if (TARGET vix::vix_standard)");
+      append_line(s, "  set(VIX_MAIN_TARGET vix::vix_standard)");
+      append_line(s, "elseif (TARGET vix::vix)");
       append_line(s, "  set(VIX_MAIN_TARGET vix::vix)");
       append_line(s, "elseif (TARGET Vix::vix)");
       append_line(s, "  set(VIX_MAIN_TARGET Vix::vix)");
       append_line(s, "else()");
-      append_line(s, "  message(FATAL_ERROR \"No umbrella Vix target found (vix::vix or Vix::vix). Runtime scripts require the full Vix package.\")");
+      append_line(s, "  message(FATAL_ERROR \"No supported Vix Standard target found in the selected SDK.\")");
       append_line(s, "endif()");
       append_line(s);
 

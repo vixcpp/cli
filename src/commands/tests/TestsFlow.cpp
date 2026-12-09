@@ -58,7 +58,7 @@ namespace vix::commands::TestsCommand::detail
         opt.diagnosticRequest = *diagnosticRequest;
         continue;
       }
-      if (arg == "--watch") opt.watch = true;
+      if (arg == "--watch" || arg == "-w") opt.watch = true;
       else if (arg == "--list") opt.list = true;
       else if (arg == "--fail-fast") opt.failFast = true;
       else if (arg == "--verbose") { opt.verbose = true; verboseSelected = true; }

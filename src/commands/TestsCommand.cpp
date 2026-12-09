@@ -583,7 +583,7 @@ namespace vix::commands::TestsCommand
     out << "Options:\n";
     out << "  -d, --dir <path>          Project root\n";
     out << "  --list                    List tests without running them\n";
-    out << "  --watch                   Run tests again when project files change\n";
+    out << "  -w, --watch               Run tests again when project files change\n";
     out << "  --fail-fast               Stop after the first failure\n";
     out << "  --verbose                 Show additional output\n";
     out << "  -q, --quiet               Reduce command output\n";

@@ -92,6 +92,7 @@ assert_parse_rejected() {
 assert_parse_rejected '--ctest cannot be combined' filter --ctest -N
 assert_parse_rejected '--ctest cannot be combined' --list --ctest -N
 assert_parse_rejected '--ctest cannot be combined' --watch --ctest -N
+assert_parse_rejected '--ctest cannot be combined' -w --ctest -N
 assert_parse_rejected '--ctest cannot be combined' --fail-fast --ctest -N
 assert_parse_rejected 'Diagnostic options cannot be combined' --san --ctest -N
 

@@ -1429,6 +1429,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_format_command
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/FormattingCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_format_command PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)
+  add_test(NAME vix_cli_cancellation_command
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CancellationCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_cancellation_command PROPERTIES TIMEOUT 90)
 endif()
 
 if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")

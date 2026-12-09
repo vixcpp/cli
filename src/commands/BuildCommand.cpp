@@ -3978,9 +3978,11 @@ namespace vix::commands::BuildCommand
       explicit BuildCommand(
           process::Options opt,
           bool forceBuildGraph = false,
-          fs::path *resolvedBackendDirectory = nullptr)
+          fs::path *resolvedBackendDirectory = nullptr,
+          const std::atomic<bool> *stopRequested = nullptr)
           : opt_(std::move(opt)), forceBuildGraph_(forceBuildGraph),
-            resolvedBackendDirectory_(resolvedBackendDirectory) {}
+            resolvedBackendDirectory_(resolvedBackendDirectory),
+            stopRequested_(stopRequested) {}
 
       int run()
       {
@@ -4494,6 +4496,13 @@ namespace vix::commands::BuildCommand
           {
             out.discard();
 
+            if (stopRequested_ && stopRequested_->load())
+            {
+              if (liveBuild)
+                liveBuild->finish(130);
+              return 130;
+            }
+
             const int exitCode =
                 (r.exitCode == 0)
                     ? 2
@@ -4964,6 +4973,13 @@ namespace vix::commands::BuildCommand
           {
             out.discard();
 
+            if (stopRequested_ && stopRequested_->load())
+            {
+              if (liveBuild)
+                liveBuild->finish(130);
+              return 130;
+            }
+
             const int exitCode =
                 (r.exitCode == 0)
                     ? 3
@@ -5142,6 +5158,7 @@ namespace vix::commands::BuildCommand
       process::Plan plan_{};
       bool forceBuildGraph_ = false;
       fs::path *resolvedBackendDirectory_{nullptr};
+      const std::atomic<bool> *stopRequested_{nullptr};
     };
 
   } // namespace
@@ -5291,7 +5308,8 @@ namespace vix::commands::BuildCommand
   static int run_impl(
       const std::vector<std::string> &args,
       bool publicInterface,
-      fs::path *resolvedBackendDirectory = nullptr)
+      fs::path *resolvedBackendDirectory = nullptr,
+      const std::atomic<bool> *stopRequested = nullptr)
   {
     std::vector<std::string> publicArgs;
     if (publicInterface && !normalize_public_build_arguments(args, publicArgs))
@@ -5522,7 +5540,7 @@ namespace vix::commands::BuildCommand
       }
       else
       {
-        BuildCommand cmd(std::move(opt), false, resolvedBackendDirectory);
+        BuildCommand cmd(std::move(opt), false, resolvedBackendDirectory, stopRequested);
         buildCode = cmd.run();
       }
     }
@@ -6285,9 +6303,10 @@ namespace vix::commands::BuildCommand
 
   int run_internal(
       const std::vector<std::string> &args,
-      std::filesystem::path *resolvedBackendDirectory)
+      std::filesystem::path *resolvedBackendDirectory,
+      const std::atomic<bool> *stopRequested)
   {
-    return run_impl(args, false, resolvedBackendDirectory);
+    return run_impl(args, false, resolvedBackendDirectory, stopRequested);
   }
 
   int help()

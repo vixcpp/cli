@@ -14,6 +14,7 @@
 #define VIX_BUILD_COMMAND_HPP
 
 #include <filesystem>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,8 @@ namespace vix::commands::BuildCommand
   int run(const std::vector<std::string> &args);
   int run_internal(
     const std::vector<std::string> &args,
-    std::filesystem::path *resolvedBackendDirectory = nullptr);
+    std::filesystem::path *resolvedBackendDirectory = nullptr,
+    const std::atomic<bool> *stopRequested = nullptr);
   int help();
 }
 

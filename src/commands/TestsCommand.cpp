@@ -253,6 +253,8 @@ namespace
         std::fflush(sink) == 0;
     };
     const auto result = process::observe(command, options);
+    if (result.interrupted || g_stop.load())
+      return 130;
     const bool captureFailed = !result.captureComplete || result.sinkClosed;
     if (!result.started || result.exitCode != 0 || captureFailed)
     {
@@ -289,7 +291,8 @@ namespace
         "--quiet",
         "--cmake=-DBUILD_TESTING=ON"};
     std::filesystem::path backendDirectory;
-    const int buildCode = vix::commands::BuildCommand::run_internal(buildArgs, &backendDirectory);
+    const int buildCode = vix::commands::BuildCommand::run_internal(
+        buildArgs, &backendDirectory, &g_stop);
     if (buildCode != 0)
       return buildCode;
 
@@ -444,6 +447,8 @@ namespace
     if (nativeTests)
     {
       const auto &result = *nativeTests;
+      if (g_stop.load())
+        return 130;
       if (!result.success() &&
           result.code == vix::cli::project::native::NativeDevelopmentErrorCode::build_failure)
       {

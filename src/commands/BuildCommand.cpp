@@ -4553,7 +4553,7 @@ namespace vix::commands::BuildCommand
           {
             out.discard();
 
-            if (stopRequested_ && stopRequested_->load())
+            if (r.interrupted || (stopRequested_ && stopRequested_->load()))
             {
               if (liveBuild)
                 liveBuild->finish(130);
@@ -5128,7 +5128,7 @@ namespace vix::commands::BuildCommand
           {
             out.discard();
 
-            if (stopRequested_ && stopRequested_->load())
+            if (r.interrupted || (stopRequested_ && stopRequested_->load()))
             {
               if (liveBuild)
                 liveBuild->finish(130);

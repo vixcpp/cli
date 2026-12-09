@@ -126,6 +126,7 @@ namespace vix::cli::process
      */
     std::string capturedFirstLine;
     bool captureComplete{true}; ///< False when backend evidence was limited or lost.
+    bool interrupted{false}; ///< Parent-owned interruption, not a backend failure.
   };
 
   using Preset = vix::engine::Preset;

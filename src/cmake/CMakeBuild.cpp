@@ -364,6 +364,89 @@ namespace vix::cli::build
       return (s == "1" || s == "true" || s == "yes" || s == "on");
     }();
 
+    // The ordinary non-interactive backend route only needs an owned process,
+    // a complete build log, and an optional observer. Engine owns its process
+    // group and interruption here. The legacy branch below still serves the
+    // interactive progress renderer until that renderer is retired.
+    if (quiet && !progressOnly && !cmakeVerbose)
+    {
+      std::ofstream log(logPath, std::ios::binary | std::ios::trunc);
+      if (!log)
+      {
+        r.exitCode = 127;
+        r.captureComplete = false;
+        return r;
+      }
+
+      struct Forwarder
+      {
+        std::ofstream &log;
+        BuildOutputObserver &observer;
+        std::string firstLine;
+        bool gotFirstLine{false};
+        bool failed{false};
+
+        static bool write(void *opaque,
+                          vix::engine::process::OutputStream,
+                          std::string_view bytes) noexcept
+        {
+          auto &self = *static_cast<Forwarder *>(opaque);
+          try
+          {
+            self.log.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+            if (!self.log)
+              self.failed = true;
+            if (self.observer)
+              self.observer(bytes);
+            if (!self.gotFirstLine)
+            {
+              const std::size_t end = bytes.find('\n');
+              const std::size_t remaining =
+                  self.firstLine.size() < 4096 ? 4096 - self.firstLine.size() : 0;
+              self.firstLine.append(bytes.substr(0, std::min(end, remaining)));
+              self.gotFirstLine = end != std::string_view::npos;
+            }
+          }
+          catch (...)
+          {
+            self.failed = true;
+          }
+          return !self.failed;
+        }
+      } forwarder{log, outputObserver, {}, false, false};
+
+      vix::engine::process::Command command;
+      command.argv = argv;
+      command.environment = extraEnv;
+      if (!interactiveOutput)
+      {
+        // The previous POSIX child cleared a caller's interactive Ninja
+        // status format. Engine's environment contract has set overrides;
+        // select Ninja's ordinary line-oriented status explicitly.
+        command.environment.emplace_back("NINJA_STATUS", "[%f/%t] ");
+      }
+      command.mergeStdErr = true;
+      vix::engine::process::ObservationOptions options;
+      options.retainedBytes = 1024 * 1024;
+      options.sink = {&forwarder, &Forwarder::write};
+      options.ownProcessGroup = true;
+      options.forwardInterrupts = true;
+      const auto observed = vix::engine::process::observe(command, options);
+      log.flush();
+      r.exitCode = observed.exitCode;
+      r.interrupted = observed.interrupted;
+      r.producedOutput = observed.stdoutBytes + observed.stderrBytes > 0;
+      // Retained in-memory evidence is bounded, but the sink has the complete
+      // backend log. Its bounded prefix is not the authoritative capture.
+      r.captureComplete = observed.captureComplete &&
+                          !observed.sinkClosed &&
+                          !forwarder.failed && log.good();
+      r.capturedFirstLine = util::trim(forwarder.firstLine);
+      if (!observed.errorMessage.empty())
+        r.capturedFirstLine = observed.errorMessage;
+      return r;
+    }
+
     int pipefd[2];
     if (::pipe(pipefd) != 0)
     {

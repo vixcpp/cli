@@ -144,7 +144,11 @@ namespace vix::cli::formatting
       }
       else
       {
-        // Reading existing replies only: formatting must never configure a project.
+        // Filesystem ownership includes new files that have not entered any
+        // configured target yet. Existing File API replies can identify generated
+        // sources, but formatting never configures a project to obtain them.
+        enumerate(root, files);
+        std::set<fs::path> generated;
         std::vector<fs::path> builds{root / "build"};
         const auto contexts = root / ".vix" / "build";
         if (fs::is_directory(contexts))
@@ -159,7 +163,6 @@ namespace vix::cli::formatting
               builds.push_back(entry.path() / "backend");
             }
           }
-        bool found = false;
         for (const auto &build : builds)
         {
           if (!fs::is_directory(build))
@@ -189,7 +192,6 @@ namespace vix::cli::formatting
           const auto model = project::cmake::load_cmake_file_api_codemodel(build);
           if (!model.success() || model.codemodel->sourceRoot.lexically_normal() != root)
             continue;
-          found = true;
           for (const auto &configuration : model.codemodel->configurations)
             for (const auto &target : configuration.targets)
             {
@@ -198,22 +200,15 @@ namespace vix::cli::formatting
               if (target.sourceDirectory.empty())
                 throw std::runtime_error(
                     "CMake reply lacks source ownership; select explicit inputs");
-              if (target.sourceDirectory != root)
-              {
-                if (!target.formattingSources.empty() &&
-                    owned(target.sourceDirectory / "owned.cpp", root))
-                  throw std::runtime_error(
-                      "Nested CMake target ownership requires an explicit formatting selection");
-                continue;
-              }
               for (const auto &path : target.formattingSources)
                 if (owned(path, root) && source(path))
                   add_file(files, path);
+              for (const auto &path : target.generatedSources)
+                generated.insert(path);
             }
         }
-        if (!found)
-          throw std::runtime_error("No usable configured CMake ownership metadata; select a file "
-                                   "or directory explicitly");
+        for (const auto &path : generated)
+          files.erase(path);
       }
     }
     if (files.size() > 10000)

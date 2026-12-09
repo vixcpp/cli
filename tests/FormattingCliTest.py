@@ -116,11 +116,29 @@ class Formatting(unittest.TestCase):
         )
         cmake.write_text(
             cmake.read_text()
-            + 'file(WRITE "${CMAKE_SOURCE_DIR}/machine.cpp" "int machine(){return 0;}\\n")\n'
+            + 'file(WRITE "${CMAKE_BINARY_DIR}/machine.cpp" "int machine(){return 0;}\\n")\n'
             "set_source_files_properties(machine.cpp PROPERTIES GENERATED TRUE)\n"
-            "target_sources(app PRIVATE machine.cpp)\n"
+            'target_sources(app PRIVATE "${CMAKE_BINARY_DIR}/machine.cpp")\n'
         )
-        self.run_fmt(status=2)
+        nested = self.root / "modules" / "core"
+        nested.mkdir(parents=True)
+        nested_file = nested / "new.cpp"
+        nested_file.write_text("int new_source(){return 1;}\n")
+        submodule = self.root / "modules" / "dependency"
+        submodule.mkdir()
+        (submodule / ".git").write_text("gitdir: elsewhere\n")
+        borrowed = submodule / "borrowed.cpp"
+        borrowed.write_text("int borrowed(){return 1;}\n")
+        build_dir = self.root / "build-debug"
+        build_dir.mkdir()
+        (build_dir / "CMakeCache.txt").write_text("generated build directory\n")
+        ignored = build_dir / "generated.cpp"
+        ignored.write_text("int generated(){return 1;}\n")
+        self.run_fmt()
+        self.assertNotIn(b"main(){", self.file.read_bytes())
+        self.assertNotIn("new_source(){", nested_file.read_text())
+        self.assertIn("borrowed(){", borrowed.read_text())
+        self.assertIn("generated(){", ignored.read_text())
         self.assertFalse((self.root / "build").exists())
         query = self.root / "build/.cmake/api/v1/query/client-vix"
         query.mkdir(parents=True)
@@ -135,11 +153,11 @@ class Formatting(unittest.TestCase):
         generated = self.root / "build/generated.hpp"
         generated.write_text("int y=2;\n")
         self.run_fmt()
-        self.assertEqual(other.read_text(), "int y=2;\n")
+        self.assertEqual(other.read_text(), "int y = 2;\n")
         self.assertEqual(generated.read_text(), "int y=2;\n")
         self.assertNotIn(b"main(){", self.file.read_bytes())
         self.assertEqual(
-            (self.root / "machine.cpp").read_text(), "int machine(){return 0;}\n"
+            (self.root / "build" / "machine.cpp").read_text(), "int machine(){return 0;}\n"
         )
 
     def test_partial_batch_and_malformed(self):

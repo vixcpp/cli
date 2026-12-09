@@ -33,6 +33,7 @@ namespace vix::cli::project::cmake
     // Formatting ownership only; absent metadata must not broaden discovery.
     Path sourceDirectory{};
     std::vector<Path> formattingSources{};
+    std::vector<Path> generatedSources{};
   };
 
   struct CMakeFileApiConfiguration

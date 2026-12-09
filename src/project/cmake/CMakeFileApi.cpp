@@ -164,16 +164,20 @@ namespace vix::cli::project::cmake
       if (const auto *sources = object_member(*target, "sources"); sources && sources->is_array())
         for (const auto &entry : *sources)
         {
-          const auto *generated = object_member(entry, "isGenerated");
-          if (generated && (!generated->is_boolean() || generated->get<bool>()))
-            continue;
           if (const auto path = json_path(entry, "path"))
           {
             if (std::find(path->begin(), path->end(), Path("..")) != path->end())
               parsed.sourceDirectory.clear();
             else
-              parsed.formattingSources.push_back(
-                  (path->is_absolute() ? *path : metadataSourceRoot / *path).lexically_normal());
+            {
+              const auto resolved =
+                  (path->is_absolute() ? *path : metadataSourceRoot / *path).lexically_normal();
+              const auto *generated = object_member(entry, "isGenerated");
+              if (generated && (!generated->is_boolean() || generated->get<bool>()))
+                parsed.generatedSources.push_back(resolved);
+              else
+                parsed.formattingSources.push_back(resolved);
+            }
           }
         }
 

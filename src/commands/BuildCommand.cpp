@@ -5161,10 +5161,13 @@ namespace vix::commands::BuildCommand
           normalized.push_back("--jobs"); normalized.push_back(args[++i]); continue;
         }
         if (arg.rfind("--jobs=", 0) == 0) { if (arg.size() == 7) { error("Missing value for --jobs", vix::cli::diagnostics::Category::arguments); return false; } normalized.push_back(arg); continue; }
-        if (take_option_value("--platform", "--target")) continue;
-        if (arg == "--platform" || arg.rfind("--platform=", 0) == 0) return false;
-        if (take_option_value("--out")) continue;
-        if (arg == "--out" || arg.rfind("--out=", 0) == 0) return false;
+        if (take_option_value("-p", "--target") ||
+            take_option_value("--platform", "--target")) continue;
+        if (arg == "-p" || arg.rfind("-p=", 0) == 0 ||
+            arg == "--platform" || arg.rfind("--platform=", 0) == 0) return false;
+        if (take_option_value("-o", "--out") || take_option_value("--out")) continue;
+        if (arg == "-o" || arg.rfind("-o=", 0) == 0 ||
+            arg == "--out" || arg.rfind("--out=", 0) == 0) return false;
         if (arg == "--release") { normalized.push_back("--preset"); normalized.push_back("release"); continue; }
         if (!arg.empty() && arg.front() == '-')
         {
@@ -6208,8 +6211,8 @@ namespace vix::commands::BuildCommand
     out << "  -d, --dir <path>          Project directory\n";
     out << "  -j, --jobs <n>            Number of parallel jobs\n";
     out << "  --clean                   Remove Vix build state, then rebuild\n";
-    out << "  --platform <triple>       Build for a target platform\n";
-    out << "  --out <path>              Output path for one source file\n";
+    out << "  -p, --platform <triple>   Build for a target platform\n";
+    out << "  -o, --out <path>          Output path for one source file\n";
     out << "  --release                 Build with release settings\n";
     out << "  --verbose                 Show additional build details\n";
     out << "  -q, --quiet               Reduce command output\n";

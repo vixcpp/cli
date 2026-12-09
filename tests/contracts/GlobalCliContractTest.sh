@@ -31,9 +31,9 @@ done
 expect_ok "$VIX_BIN" -h
 grep -q 'Usage' "$TEST_ROOT/out"
 expect_ok "$VIX_BIN" --version
-grep -q 'version' "$TEST_ROOT/out"
+grep -Eq '^vix [^[:space:]]+$' "$TEST_ROOT/out"
 expect_ok "$VIX_BIN" -v
-grep -q 'version' "$TEST_ROOT/out"
+grep -Eq '^vix [^[:space:]]+$' "$TEST_ROOT/out"
 
 expect_fail "$VIX_BIN" --log-level
 grep -q 'unrecognized subcommand' "$TEST_ROOT/err"

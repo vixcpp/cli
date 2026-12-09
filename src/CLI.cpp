@@ -523,25 +523,10 @@ namespace vix
 
   int CLI::version(const std::vector<std::string> &)
   {
-    using namespace vix::cli::style;
-
 #ifndef VIX_CLI_VERSION
 #define VIX_CLI_VERSION "dev"
 #endif
-
-    std::ostream &out = std::cout;
-
-    section_title(out, "Vix.cpp CLI");
-
-    out << "  version : "
-        << CYAN << VIX_CLI_VERSION << RESET << "\n";
-
-    out << "  author  : "
-        << "Gaspard Kirira\n";
-
-    out << "  source  : "
-        << link("https://github.com/vixcpp/vix") << "\n\n";
-
+    std::cout << "vix " << VIX_CLI_VERSION << '\n';
     return 0;
   }
 

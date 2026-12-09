@@ -41,7 +41,7 @@ test -f "$CONTEXT_ROOT/context.toml" || fail "context metadata was not written"
   cat "$ROOT/clean.log" >&2
   fail "native clean build failed"
 }
-grep -Eq 'Building CXX object|Building CXX' "$ROOT/clean.log" || {
+grep -Fq 'Compiling app' "$ROOT/clean.log" || {
   cat "$ROOT/clean.log" >&2
   fail "clean build did not compile sources again"
 }

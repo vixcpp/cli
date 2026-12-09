@@ -77,6 +77,7 @@ run ../SdkProfileCompositionTest.sh
 run ../BuildNativeCMakeDiscoveryTest.sh
 run ../CMakeVixDependencyManifestTest.sh
 run ../NativeBuildStateCleanCliTest.sh
+run ../NativeCompilerSelectionCliTest.sh
 run ../NativeRunFastPathCliTest.sh
 run ../ExternalCMakeBuildStateCliTest.sh
 run install/InstallReconciliationContractTest.sh

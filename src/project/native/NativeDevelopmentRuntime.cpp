@@ -181,7 +181,7 @@ namespace vix::cli::project::native
       std::error_code ec;
       NativeToolchainIdentity identity;
       if (candidate.has_parent_path() && fs::exists(candidate, ec) && !ec)
-        identity.compilerPath = fs::weakly_canonical(candidate, ec).string();
+        identity.compilerPath = fs::absolute(candidate, ec).lexically_normal().string();
       else if (const char *path = vix::env::legacy::getenv("PATH"))
       {
         std::string paths{path};
@@ -194,7 +194,9 @@ namespace vix::cli::project::native
           ec.clear();
           if (fs::is_regular_file(resolved, ec) && !ec)
           {
-            identity.compilerPath = fs::weakly_canonical(resolved, ec).string();
+            // Keep the invoked filename: clang and clang++ can be symlinks to
+            // one binary while selecting different driver behavior by argv[0].
+            identity.compilerPath = fs::absolute(resolved, ec).lexically_normal().string();
             break;
           }
           if (end == std::string::npos) break;

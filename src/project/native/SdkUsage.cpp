@@ -52,7 +52,8 @@ namespace vix::cli::project::native
   std::optional<NativeSdkUsage>
   load_native_sdk_usage(const fs::path &prefix,
                         const std::vector<std::string> &requiredComponents,
-                        std::string &diagnostic)
+                        std::string &diagnostic,
+                        bool selectAllAvailable)
   {
     try
     {
@@ -123,6 +124,9 @@ namespace vix::cli::project::native
       };
       for (const auto &name : requiredComponents)
         select(name);
+      if (selectAllAvailable)
+        for (auto it = components.begin(); it != components.end(); ++it)
+          select(it.key());
 
       std::string fingerprint = source;
       for (const auto &name : closure)

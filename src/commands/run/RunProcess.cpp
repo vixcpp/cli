@@ -1250,6 +1250,18 @@ namespace vix::commands::RunCommand::detail
 
       if (directLaunch)
       {
+        if (!directLaunch->runtimeLibraryDirs.empty())
+        {
+          const char *existing = ::getenv("LD_LIBRARY_PATH");
+          std::string libraryPath = existing && *existing ? existing : "";
+          for (const auto &directory : directLaunch->runtimeLibraryDirs)
+          {
+            if (!libraryPath.empty()) libraryPath.push_back(':');
+            libraryPath += directory;
+          }
+          if (::setenv("LD_LIBRARY_PATH", libraryPath.c_str(), 1) != 0)
+            setup.fail(SetupStage::environment, errno);
+        }
         if (directLaunch->lineBufferedVixOutput &&
             ::setenv("VIX_STDOUT_MODE", "line", 1) != 0)
         { setup.fail(SetupStage::environment, errno); }

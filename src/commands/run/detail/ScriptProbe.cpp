@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <fstream>
 #include <optional>
 #include <nlohmann/json.hpp>
@@ -721,6 +722,29 @@ namespace vix::commands::RunCommand::detail
     out.features = detect_script_features(opt.cppFile);
     out.usesVixRuntime = out.features.usesVix;
 
+#if defined(__linux__)
+    if (const char *prefix = std::getenv("VIX_SELECTED_SDK_PREFIX");
+        prefix && *prefix)
+    {
+      out.sdkUsage = ::vix::cli::project::native::load_native_sdk_usage(
+          prefix, {}, out.sdkDiagnostic, true);
+      if (out.sdkUsage)
+      {
+        const bool supportedKinds = std::all_of(
+            out.sdkUsage->components.begin(), out.sdkUsage->components.end(),
+            [](const auto &entry) {
+              return (entry.second.kind == "static" ||
+                      entry.second.kind == "interface") &&
+                     entry.second.definitions.empty() &&
+                     entry.second.compileOptions.empty() &&
+                     entry.second.linkOptions.empty();
+            });
+        if (!supportedKinds)
+          out.sdkUsage.reset();
+      }
+    }
+#endif
+
     out.compileFlags = parse_compile_flags(opt.scriptFlags);
     out.linkFlags = parse_link_flags(opt.scriptFlags);
 
@@ -734,6 +758,7 @@ namespace vix::commands::RunCommand::detail
     out.linkOpts = out.linkFlags.linkOpts;
 
     apply_matching_project_dependency_includes(opt.cppFile, out);
+    const bool projectRequiresTargets = out.requiresCMakeTargets;
 
     const bool unsupportedFlags =
         script_flags_require_cmake_fallback(opt.scriptFlags);
@@ -771,11 +796,16 @@ namespace vix::commands::RunCommand::detail
     if (out.usesCompiledDeps && !onlyVixIncludesAdded)
       out.compiledDepPaths.push_back(opt.cppFile.parent_path() / ".vix" / "deps");
 
-    const bool allowDirect =
+    const bool legacyDirect =
         !unsupportedFlags &&
         !out.features.usesVix &&
         (!out.usesCompiledDeps || onlyVixIncludesAdded) &&
         (!out.requiresCMakeTargets || vixInstalledLocally);
+    const bool sdkDirect =
+        out.sdkUsage.has_value() && !unsupportedFlags &&
+        !projectRequiresTargets && !dependencyManagedIncludes &&
+        out.libs.empty() && out.libDirs.empty() && out.linkOpts.empty();
+    const bool allowDirect = sdkDirect || legacyDirect;
 
     if (allowDirect)
     {

@@ -28,6 +28,7 @@
 
 #include <vix/cli/ErrorHandler.hpp>
 #include <vix/cli/commands/DiagnosticMode.hpp>
+#include <vix/cli/project/native/SdkUsage.hpp>
 
 #ifndef _WIN32
 #include <sys/wait.h>
@@ -230,6 +231,8 @@ namespace vix::commands::RunCommand::detail
     bool usesVixRuntime = false;
     bool usesCompiledDeps = false;
     bool requiresCMakeTargets = false;
+    std::optional<::vix::cli::project::native::NativeSdkUsage> sdkUsage;
+    std::string sdkDiagnostic;
 
     ScriptFeatures features;
     ScriptCompileFlags compileFlags;
@@ -386,6 +389,7 @@ namespace vix::commands::RunCommand::detail
     std::string cwd;
     bool verboseEvidence = false;
     bool lineBufferedVixOutput = false; // legacy script child environment only
+    std::vector<std::string> runtimeLibraryDirs;
   };
 
   struct LiveRunResult

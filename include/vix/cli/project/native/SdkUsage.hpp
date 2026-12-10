@@ -36,7 +36,8 @@ namespace vix::cli::project::native
   [[nodiscard]] std::optional<NativeSdkUsage>
   load_native_sdk_usage(const std::filesystem::path &prefix,
                         const std::vector<std::string> &requiredComponents,
-                        std::string &diagnostic);
+                        std::string &diagnostic,
+                        bool selectAllAvailable = false);
 } // namespace vix::cli::project::native
 
 #endif

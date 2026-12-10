@@ -677,7 +677,13 @@ namespace vix::commands::RunCommand::detail
       fp.explicitLinkerArgs = opt.linkerArgs;
 
       fp.depFingerprints = collect_dep_fingerprints(probe);
-      if (probe.usesVixRuntime)
+      if (probe.sdkUsage)
+      {
+        fp.depFingerprints.push_back("native-sdk:" +
+            probe.sdkUsage->prefix.string() + ":" +
+            probe.sdkUsage->fingerprint);
+      }
+      else if (probe.usesVixRuntime)
       {
         for (const auto &lib : find_vix_direct_module_libs(abs))
           fp.depFingerprints.push_back(path_fingerprint(lib));
@@ -1091,7 +1097,13 @@ namespace vix::commands::RunCommand::detail
       // If vix is installed (~/.vix/include + ~/.vix/lib/libvix.a), link directly
       // without going through CMake. If a PCH exists, use it to skip reparsing
       // all Vix headers on every compile.
-      if (plan.probe.usesVixRuntime)
+      if (plan.probe.sdkUsage)
+      {
+        // The selected SDK supplies the complete available archive set. The
+        // linker extracts only referenced members; no source include scan
+        // decides which component is available.
+      }
+      else if (plan.probe.usesVixRuntime)
       {
         if (const auto incDir = find_vix_include_dir())
           argv.push_back("-I" + incDir->string());
@@ -1137,6 +1149,10 @@ namespace vix::commands::RunCommand::detail
         argv.push_back(inc);
       }
 
+      if (plan.probe.sdkUsage)
+        argv.push_back("-I" +
+            (plan.probe.sdkUsage->prefix / "include").string());
+
       for (const auto &def : plan.probe.defines)
         argv.push_back("-D" + def);
 
@@ -1180,6 +1196,34 @@ namespace vix::commands::RunCommand::detail
 
       for (const auto &linkOpt : plan.probe.linkOpts)
         argv.push_back(linkOpt);
+
+      if (plan.probe.sdkUsage)
+      {
+        const auto &usage = *plan.probe.sdkUsage;
+        argv.push_back("-Wl,--start-group");
+        bool needsThreads = false;
+        std::vector<std::string> managed;
+        for (const auto &[name, component] : usage.components)
+        {
+          (void)name;
+          if (!component.library.empty())
+            argv.push_back(component.library.string());
+          needsThreads = needsThreads ||
+              !component.systemRequirements.empty();
+          for (const auto &required : component.managedRequirements)
+            if (std::find(managed.begin(), managed.end(), required) == managed.end())
+              managed.push_back(required);
+        }
+        argv.push_back("-Wl,--end-group");
+        if (needsThreads) argv.push_back("-pthread");
+        if (!managed.empty())
+        {
+          argv.push_back("-Wl,--push-state,--as-needed");
+          for (const auto &required : managed)
+            argv.push_back(usage.managedLibraries.at(required).string());
+          argv.push_back("-Wl,--pop-state");
+        }
+      }
 
       return argv;
     }
@@ -1632,6 +1676,17 @@ namespace vix::commands::RunCommand::detail
     launch.arguments.insert(launch.arguments.end(), opt.runArgs.begin(), opt.runArgs.end());
     launch.cwd = normalize_cwd_if_needed(opt.cwd);
     launch.verboseEvidence = opt.verbose;
+    if (plan.probe.sdkUsage)
+      for (const auto &[name, library] :
+           plan.probe.sdkUsage->managedLibraries)
+      {
+        (void)name;
+        const auto directory = library.parent_path().string();
+        if (std::find(launch.runtimeLibraryDirs.begin(),
+                      launch.runtimeLibraryDirs.end(), directory) ==
+            launch.runtimeLibraryDirs.end())
+          launch.runtimeLibraryDirs.push_back(directory);
+      }
     const LiveRunResult run = run_cmd_live_filtered_capture(
         plan.runCmd,
         "Running script...",

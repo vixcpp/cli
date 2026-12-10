@@ -1571,6 +1571,12 @@ namespace vix::commands::RunCommand::detail
         return prepCode;
 
       const ScriptProbeResult probe = probe_single_cpp_script(o);
+      if (!probe.sdkDiagnostic.empty())
+      {
+        error("Selected native SDK metadata is unavailable: " + probe.sdkDiagnostic,
+              vix::cli::diagnostics::Category::toolchain);
+        return 1;
+      }
 
       if (script_can_use_direct_compile(probe))
       {
@@ -1756,6 +1762,12 @@ namespace vix::commands::RunCommand::detail
       return prepCode;
 
     const ScriptProbeResult probe = probe_single_cpp_script(o);
+    if (!probe.sdkDiagnostic.empty())
+    {
+      error("Selected native SDK metadata is unavailable: " + probe.sdkDiagnostic,
+            vix::cli::diagnostics::Category::toolchain);
+      return 1;
+    }
 
     if (script_can_use_direct_compile(probe))
     {

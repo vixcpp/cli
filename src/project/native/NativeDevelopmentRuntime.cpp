@@ -1525,13 +1525,19 @@ namespace vix::cli::project::native
                          NativeDevelopmentErrorCode::artifact_unavailable);
         const auto execution = execute({built.artifactPath->string()}, root, hooks, diagnosticMode);
         if (!execution.success())
-          return failure(execution.errorMessage.empty() ? execution.output : execution.errorMessage,
-                         execution.exitCode == 0 ? 1 : execution.exitCode,
-                         NativeDevelopmentErrorCode::process_execution_failure,
-                         std::nullopt, std::move(output) + execution.output);
+        {
+          auto failed = failure(execution.errorMessage.empty() ? execution.output : execution.errorMessage,
+                                execution.exitCode == 0 ? 1 : execution.exitCode,
+                                NativeDevelopmentErrorCode::process_execution_failure,
+                                std::nullopt, std::move(output) + execution.output);
+          failed.testRunner = NativeTestRunner::executable;
+          return failed;
+        }
         output += execution.output;
       }
-      return success(std::move(output));
+      auto completed = success(std::move(output));
+      completed.testRunner = NativeTestRunner::executable;
+      return completed;
     }
     std::string diagnostic;
     NativeDevelopmentErrorCode errorCode{NativeDevelopmentErrorCode::project_error};
@@ -1608,10 +1614,12 @@ namespace vix::cli::project::native
     const auto argv = project::cmake::ctest_execution_argv(prepared->buildRoot, std::nullopt,
                                                            testName, ctestArguments);
     const auto result = execute(argv, root, hooks, diagnosticMode);
-    return result.success() ? success(result.output)
-                            : failure(result.errorMessage.empty() ? result.output : result.errorMessage,
-                                      result.exitCode == 0 ? 1 : result.exitCode,
-                                      NativeDevelopmentErrorCode::process_execution_failure,
-                                      std::nullopt, result.output);
+    auto completed = result.success() ? success(result.output)
+                                      : failure(result.errorMessage.empty() ? result.output : result.errorMessage,
+                                                result.exitCode == 0 ? 1 : result.exitCode,
+                                                NativeDevelopmentErrorCode::process_execution_failure,
+                                                std::nullopt, result.output);
+    completed.testRunner = NativeTestRunner::ctest;
+    return completed;
   }
 } // namespace vix::cli::project::native

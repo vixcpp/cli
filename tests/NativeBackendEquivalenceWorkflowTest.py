@@ -53,7 +53,8 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def run(records, backend, label, argv, cwd, environment, expected=None):
+def run(records, backend, label, argv, cwd, environment, expected=None,
+        success=True):
     started = time.perf_counter()
     observed = subprocess.run(argv, cwd=cwd, env=environment, text=True,
                               capture_output=True, timeout=120)
@@ -62,8 +63,8 @@ def run(records, backend, label, argv, cwd, environment, expected=None):
                 wall_seconds=round(time.perf_counter() - started, 4),
                 stdout=observed.stdout, stderr=observed.stderr)
     records.append(item)
-    require(observed.returncode == 0,
-            f"{backend} {label} exited {observed.returncode}: "
+    require((observed.returncode == 0) == success,
+            f"{backend} {label} returned unexpected status {observed.returncode}: "
             f"{observed.stdout}{observed.stderr}")
     if expected is not None:
         require(expected in observed.stdout + observed.stderr,
@@ -142,9 +143,9 @@ def qualify(cli, root):
         if backend == 'private':
             environment['VIX_NATIVE_ENGINE_PLANNER'] = '1'
 
-        def command(label, arguments, expected=None):
+        def command(label, arguments, expected=None, success=True):
             return run(records, backend, label, [str(cli), *arguments],
-                       project, environment, expected)
+                       project, environment, expected, success)
 
         command('cold_build', ['build', 'app'], 'Finished debug build')
         command('warm_build', ['build', 'app'], 'Up to date app')
@@ -163,6 +164,26 @@ def qualify(cli, root):
         command('source_run', ['run', 'app', '--diagnostics=off'], 'EQUIV=46')
         command('release_build', ['build', 'app', '-r'], 'Finished release build')
         command('release_run', ['run', 'app', '-r', '--diagnostics=off'], 'EQUIV=46')
+        with (project / 'vix.toml').open('a') as manifest:
+            manifest.write('[[targets]]\nname="failing"\nkind="executable"\n'
+                           'sources=["failing.cpp"]\n[[tests]]\n'
+                           'name="known-failure"\ntarget="failing"\n')
+        (project / 'failing.cpp').write_text(
+            '#include <cstdio>\nint main() { std::puts("EXPECTED_STDOUT"); '
+            'std::fputs("EXPECTED_STDERR\\n", stderr); return 7; }\n')
+        failed = command('failed_test',
+                         ['test', 'known-failure', '--diagnostics=off'],
+                         'EXPECTED_STDOUT', success=False)
+        require('EXPECTED_STDERR' in failed['stdout'] + failed['stderr'],
+                f"{backend}: failed test lost application stderr")
+        if backend == 'private':
+            require(failed['exit'] == 7,
+                    'private planner lost the failing application exit status')
+            require('native test execution failed with status 7' in failed['stderr'],
+                    'private failure was given the wrong runner identity')
+        else:
+            require('CTest failed with status' in failed['stderr'],
+                    'generated-CMake failure was given the wrong runner identity')
         binaries[backend] = inspect_artifacts(project, backend, records, environment)
 
     (root / 'observations.json').write_text(json.dumps(

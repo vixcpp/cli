@@ -478,9 +478,24 @@ namespace
         {
           vix::cli::diagnostics::Diagnostic finding;
           finding.identity = "runtime.unrecognized";
-          finding.origin = "ctest";
+          std::string_view operation = "native test operation";
+          switch (result.testRunner)
+          {
+          case vix::cli::project::native::NativeTestRunner::ctest:
+            finding.origin = "CTest";
+            operation = "CTest";
+            break;
+          case vix::cli::project::native::NativeTestRunner::executable:
+            finding.origin = "native test executable";
+            operation = "native test execution";
+            break;
+          case vix::cli::project::native::NativeTestRunner::none:
+            finding.origin = "native project orchestration";
+            break;
+          }
           finding.basis = vix::cli::diagnostics::ClaimBasis::observed;
-          finding.title = "native tests exited with status " + std::to_string(result.exitCode);
+          finding.title = std::string{operation} + " failed with status " +
+              std::to_string(result.exitCode);
           if (!result.diagnostic.empty())
             finding.notes.push_back(result.diagnostic);
           vix::cli::diagnostics::present_diagnostic(

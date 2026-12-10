@@ -42,6 +42,13 @@ namespace vix::cli::project::native
     process_execution_failure
   };
 
+  enum class NativeTestRunner
+  {
+    none,
+    executable,
+    ctest
+  };
+
   struct NativeDevelopmentResult
   {
     int exitCode{1};
@@ -52,6 +59,7 @@ namespace vix::cli::project::native
     std::optional<std::filesystem::path> artifactPath{};
     // Set only when the private native plan verified that no build tasks ran.
     std::optional<std::string> upToDateTarget{};
+    NativeTestRunner testRunner{NativeTestRunner::none};
     // Native CMake builds retain stdout and stderr independently. The complete
     // backend streams are stored in the generated build directory.
     std::string stderrOutput{};

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <vix/cli/project/native/Models.hpp>
+#include <vix/cli/project/native/PackageBuildGraph.hpp>
 #include <vix/engine/BuildTask.hpp>
 #include <vix/engine/ExecutionResult.hpp>
 #include <vix/engine/SanitizerMode.hpp>
@@ -49,11 +50,18 @@ namespace vix::cli::project::native
     [[nodiscard]] bool valid() const noexcept { return issues.empty(); }
   };
 
-  // Plans package-free native manifest targets into structured Engine tasks.
-  // Package targets and CMake-config integrations are rejected until their
-  // authoritative resolved usage requirements are represented here.
+  // Plans validated package-free native manifest targets into Engine tasks.
   [[nodiscard]] NativeBuildPlan plan_native_project(
       const NativeProject &project, const std::filesystem::path &projectRoot,
+      const std::filesystem::path &buildRoot, std::string compiler,
+      std::string compilerIdentity, std::string_view profile,
+      vix::engine::SanitizerMode diagnostics,
+      const std::optional<std::string> &target = std::nullopt,
+      const std::filesystem::path &sdkPrefix = {});
+
+  [[nodiscard]] NativeBuildPlan plan_resolved_native_graph(
+      const NativeProject &rootProject, const PackageBuildGraphResult &graph,
+      const std::filesystem::path &projectRoot,
       const std::filesystem::path &buildRoot, std::string compiler,
       std::string compilerIdentity, std::string_view profile,
       vix::engine::SanitizerMode diagnostics,

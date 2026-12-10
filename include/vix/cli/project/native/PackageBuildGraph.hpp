@@ -1,5 +1,5 @@
 /** @file PackageBuildGraph.hpp
- *  Deterministic CMake target graph for a locked native Vix project.
+ *  Verified locked target graph and deterministic CMake projection.
  */
 #ifndef VIX_CLI_PROJECT_NATIVE_PACKAGE_BUILD_GRAPH_HPP
 #define VIX_CLI_PROJECT_NATIVE_PACKAGE_BUILD_GRAPH_HPP
@@ -46,6 +46,18 @@ namespace vix::cli::project::native
 
   struct PackageBuildGraphResult
   {
+    struct ResolvedTarget
+    {
+      std::string packageNodeId; // Empty only for the root project.
+      std::string localName;
+      std::string buildName;
+      std::filesystem::path sourceRoot;
+      std::optional<CxxStandard> projectStandard;
+      NativeTarget target;
+      // Every edge names a buildName, including locked package exports.
+      std::vector<InternalTargetUse> resolvedUses;
+    };
+    std::vector<ResolvedTarget> resolvedTargets;
     std::optional<std::string> cmakeLists;
     std::vector<PackageBuildGraphIssue> issues;
     [[nodiscard]] bool valid() const noexcept { return cmakeLists.has_value() && issues.empty(); }

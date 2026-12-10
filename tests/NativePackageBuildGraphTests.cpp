@@ -4,6 +4,7 @@
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/project/native/Validation.hpp>
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <cstdlib>
@@ -121,6 +122,19 @@ namespace
     const auto scoped = [](const std::string &id, const std::string &name)
     { return "vix_pkg_" + sha256_hex("VIX-PACKAGE-TARGET-v1\n" + id + "\n" + name); };
     const auto aTarget = scoped(a.id, "a_core"), bTarget = scoped(b.id, "b_core");
+    const auto resolved = [&](const std::string &buildName)
+    {
+      return std::find_if(graph.resolvedTargets.begin(), graph.resolvedTargets.end(),
+          [&](const auto &target) { return target.buildName == buildName; });
+    };
+    const auto app = resolved("app"), aCore = resolved(aTarget), bCore = resolved(bTarget);
+    assert(app != graph.resolvedTargets.end() && aCore != graph.resolvedTargets.end() &&
+           bCore != graph.resolvedTargets.end());
+    assert(aCore->packageNodeId == a.id && bCore->packageNodeId == b.id);
+    assert(std::any_of(app->resolvedUses.begin(), app->resolvedUses.end(),
+        [&](const auto &use) { return use.target == aTarget; }));
+    assert(std::any_of(aCore->resolvedUses.begin(), aCore->resolvedUses.end(),
+        [&](const auto &use) { return use.target == bTarget; }));
     assert(graph.cmakeLists->find("add_library(" + aTarget + " STATIC") != std::string::npos);
     assert(graph.cmakeLists->find("target_include_directories(" + bTarget) != std::string::npos);
     assert(graph.cmakeLists->find("target_link_libraries(app PRIVATE " + aTarget + ")") !=

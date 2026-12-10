@@ -160,6 +160,41 @@ def main():
         )
         run("install-cold", "install")
         run("build-diamond", "build")
+        compiler_tools = root / "compiler-tools"
+        compiler_tools.mkdir()
+        for name in ("as", "ld"):
+            source = shutil.which(name)
+            assert source, name
+            (compiler_tools / name).symlink_to(source)
+        native_engine = dict(
+            env,
+            VIX_NATIVE_ENGINE_PLANNER="1",
+            CXX=shutil.which("g++"),
+            AR=shutil.which("ar"),
+            PATH=str(compiler_tools),
+        )
+        run("engine-build-diamond", "build", environment=native_engine)
+        assert b"32" in run(
+            "engine-run-diamond", "run", "--diagnostics=off", environment=native_engine
+        ).stdout.splitlines()
+        engine_artifacts = [
+            path for path in (project / ".vix/build").rglob("consumer")
+            if path.is_file() and path.parent.name == "backend"
+            and not (path.parent / "CMakeCache.txt").exists()
+        ]
+        assert len(engine_artifacts) == 1, engine_artifacts
+        engine_artifact = engine_artifacts[0]
+        unchanged_identity = (
+            engine_artifact.stat().st_ino,
+            engine_artifact.stat().st_size,
+            engine_artifact.stat().st_mtime_ns,
+        )
+        run("engine-warm-diamond", "build", environment=native_engine)
+        assert unchanged_identity == (
+            engine_artifact.stat().st_ino,
+            engine_artifact.stat().st_size,
+            engine_artifact.stat().st_mtime_ns,
+        )
         assert (
             b"32" in run("run-diamond", "run", "--diagnostics=off").stdout.splitlines()
         )
@@ -189,6 +224,7 @@ def main():
         offline = dict(env, PATH=str(sentinel) + os.pathsep + env["PATH"])
         for i in range(3):
             run(f"offline-{i}", "install", "--offline", environment=offline)
+        run("engine-cached-offline", "build", environment=native_engine)
         if args.trace:
             trace = root / "offline.strace"
             result = subprocess.run(
@@ -228,6 +264,10 @@ def main():
         assert advanced in lock.read_text() and initial not in lock.read_text()
         run("install-advanced", "install")
         run("build-advanced", "build")
+        run("engine-build-advanced", "build", environment=native_engine)
+        assert b"36" in run(
+            "engine-run-advanced", "run", "--diagnostics=off", environment=native_engine
+        ).stdout.splitlines()
         assert (
             b"36" in run("run-advanced", "run", "--diagnostics=off").stdout.splitlines()
         )

@@ -172,13 +172,13 @@ namespace vix::cli::project::native
     }
   } // namespace
 
-  NativeBuildPlan
-  plan_native_project(const NativeProject &project, const fs::path &projectRoot,
+  static NativeBuildPlan
+  plan_native_project_impl(const NativeProject &project, const fs::path &projectRoot,
                       const fs::path &buildRoot, std::string compiler,
                       std::string compilerIdentity, std::string_view profile,
                       vix::engine::SanitizerMode diagnostics,
                       const std::optional<std::string> &requestedTarget,
-                      const fs::path &sdkPrefix)
+                      const fs::path &sdkPrefix, bool verifiedGraph)
   {
     NativeBuildPlan plan;
     plan.projectRoot = fs::absolute(projectRoot).lexically_normal();
@@ -193,7 +193,7 @@ namespace vix::cli::project::native
     return plan;
 #endif
 
-    if (!project.packages.empty())
+    if (!verifiedGraph && !project.packages.empty())
       plan.issues.emplace_back(
           "native Engine planner currently requires package-free vix.toml");
     for (const auto &target : project.targets)
@@ -212,7 +212,7 @@ namespace vix::cli::project::native
     if (!plan.issues.empty())
       return plan;
 
-    const auto rootValidation = validate_native_project(project);
+    const auto rootValidation = verifiedGraph ? ValidationResult{} : validate_native_project(project);
     if (!rootValidation.valid())
     {
       plan.issues.emplace_back(rootValidation.issues.empty()
@@ -604,6 +604,63 @@ namespace vix::cli::project::native
       }
     }
     return plan;
+  }
+
+  NativeBuildPlan plan_native_project(
+      const NativeProject &project, const fs::path &projectRoot,
+      const fs::path &buildRoot, std::string compiler,
+      std::string compilerIdentity, std::string_view profile,
+      vix::engine::SanitizerMode diagnostics,
+      const std::optional<std::string> &requestedTarget,
+      const fs::path &sdkPrefix)
+  {
+    return plan_native_project_impl(project, projectRoot, buildRoot,
+        std::move(compiler), std::move(compilerIdentity), profile,
+        diagnostics, requestedTarget, sdkPrefix, false);
+  }
+
+  NativeBuildPlan plan_resolved_native_graph(
+      const NativeProject &rootProject, const PackageBuildGraphResult &graph,
+      const fs::path &projectRoot, const fs::path &buildRoot,
+      std::string compiler, std::string compilerIdentity,
+      std::string_view profile, vix::engine::SanitizerMode diagnostics,
+      const std::optional<std::string> &requestedTarget,
+      const fs::path &sdkPrefix)
+  {
+    NativeBuildPlan invalid;
+    if (!graph.valid())
+    {
+      invalid.issues.emplace_back("verified native package graph is unavailable");
+      return invalid;
+    }
+    NativeProject merged;
+    merged.name = rootProject.name;
+    merged.cxxStandard = rootProject.cxxStandard;
+    merged.tests = rootProject.tests;
+    std::set<std::string> identities;
+    for (const auto &entry : graph.resolvedTargets)
+      identities.insert(entry.buildName);
+    for (const auto &entry : graph.resolvedTargets)
+    {
+      NativeTarget target = entry.target;
+      target.name = entry.buildName;
+      if (!target.cxxStandard) target.cxxStandard = entry.projectStandard;
+      for (auto &source : target.sources)
+        source = (entry.sourceRoot / source).lexically_normal().string();
+      for (auto &group : target.includes)
+        for (auto &include : group.paths)
+          include = (entry.sourceRoot / include).lexically_normal().string();
+      target.uses = entry.resolvedUses;
+      target.packageUses.clear();
+      for (const auto &use : target.uses)
+        if (!identities.contains(use.target))
+          invalid.issues.emplace_back("native Engine planner cannot consume external CMake target: " + use.target);
+      merged.targets.push_back(std::move(target));
+    }
+    if (!invalid.valid()) return invalid;
+    return plan_native_project_impl(merged, projectRoot, buildRoot,
+        std::move(compiler), std::move(compilerIdentity), profile,
+        diagnostics, requestedTarget, sdkPrefix, true);
   }
 
   bool publish_native_plan_outputs(const NativeBuildPlan &plan,

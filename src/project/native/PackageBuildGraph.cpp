@@ -493,13 +493,20 @@ namespace vix::cli::project::native
     auto append_uses = [&](const NativeProject &nativeProject, const std::string &nodeId,
       bool rootProject, const std::filesystem::path &packageRoot)
     {
-      (void)packageRoot;
       for (const auto &target : nativeProject.targets)
       {
         const auto from = rootProject ? target.name : scoped_target(nodeId, target.name);
+        PackageBuildGraphResult::ResolvedTarget resolved;
+        resolved.packageNodeId = nodeId;
+        resolved.localName = target.name;
+        resolved.buildName = from;
+        resolved.sourceRoot = packageRoot;
+        resolved.projectStandard = nativeProject.cxxStandard;
+        resolved.target = target;
         for (const auto &use : target.uses)
         {
           const auto to = rootProject ? use.target : scoped_target(nodeId, use.target);
+          resolved.resolvedUses.push_back({use.visibility, to});
           out << "target_link_libraries(" << from << " " << visibility_name(use.visibility) << " " << to << ")\n";
         }
         for (const auto &use : target.packageUses)
@@ -522,8 +529,13 @@ namespace vix::cli::project::native
           if (!to) issue(result, PackageBuildGraphIssueCode::missing_declared_target,
             from + ":" + use.requirementAlias + ":" + use.exportName,
             "locked package export referenced by target use is unavailable");
-          else out << "target_link_libraries(" << from << " " << visibility_name(use.visibility) << " " << *to << ")\n";
+          else
+          {
+            resolved.resolvedUses.push_back({use.visibility, *to});
+            out << "target_link_libraries(" << from << " " << visibility_name(use.visibility) << " " << *to << ")\n";
+          }
         }
+        result.resolvedTargets.push_back(std::move(resolved));
       }
     };
     for (const auto &[id, package] : info)

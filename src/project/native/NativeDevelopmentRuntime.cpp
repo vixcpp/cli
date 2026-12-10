@@ -293,9 +293,14 @@ namespace vix::cli::project::native
       if (identity.compilerPath.empty())
         identity.compilerPath = "unresolved-sha256:" + sha256_hex(command);
 
+      bool scriptCompiler = false;
       if (!identity.compilerPath.starts_with("unresolved-sha256:"))
       {
         const fs::path executable{identity.compilerPath};
+        std::ifstream compilerInput(executable, std::ios::binary);
+        char magic[2]{};
+        if (compilerInput.read(magic, sizeof(magic)))
+          scriptCompiler = magic[0] == '#' && magic[1] == '!';
         ec.clear();
         const auto size = fs::file_size(executable, ec);
         if (!ec)
@@ -311,7 +316,9 @@ namespace vix::cli::project::native
       }
 
       const fs::path identityCache = native_toolchain_identity_cache_path(projectRoot);
-      if (identity.executableStatAvailable)
+      // A script may select its real compiler or flags from the environment
+      // without changing its own file. Reprobe it before using SDK ABI data.
+      if (identity.executableStatAvailable && !scriptCompiler)
       {
         std::error_code cacheError;
         if (fs::is_regular_file(identityCache, cacheError) && !cacheError)

@@ -198,6 +198,44 @@ target="files"
                            "files", cwd=wrapped_project, env=wrapped_env)
         if b"FILES_OK" not in wrapped_good.stdout:
             raise RuntimeError("corrected compiler wrapper did not execute Files")
+        dynamic_project = workspace / "environment controlled compiler consumer"
+        dynamic_project.mkdir()
+        shutil.copy2(fixture / "files.cpp", dynamic_project / "files.cpp")
+        (dynamic_project / "vix.toml").write_text(
+            'format=1\n[project]\nname="dynamic-abi"\n'
+            '[[targets]]\nname="files"\nkind="executable"\nsources=["files.cpp"]\n'
+            '[targets.sdk]\nprivate=["Files"]\n')
+        dynamic_wrapper = workspace / "dynamic-g++"
+        dynamic_wrapper.write_text(
+            '#!/bin/sh\nexec /usr/bin/g++ -D_GLIBCXX_USE_CXX11_ABI="${VIX_TEST_ABI_MODE}" "$@"\n')
+        dynamic_wrapper.chmod(0o755)
+        dynamic_env = dict(environment, CXX=str(dynamic_wrapper),
+                           VIX_TEST_ABI_MODE=sdk_metadata["libstdcxx_abi"])
+        dynamic_good = run("dynamic-wrapper-matching", "run", "--diagnostics=off",
+                           "files", cwd=dynamic_project, env=dynamic_env)
+        if b"FILES_OK" not in dynamic_good.stdout:
+            raise RuntimeError("environment-controlled wrapper did not execute Files")
+        dynamic_artifacts = list((dynamic_project / ".vix/build").rglob("backend/files"))
+        if len(dynamic_artifacts) != 1:
+            raise RuntimeError("environment-controlled wrapper has no unique prior artifact")
+        prior_digest = hashlib.sha256(dynamic_artifacts[0].read_bytes()).hexdigest()
+        (dynamic_project / "files.cpp").write_text(
+            (dynamic_project / "files.cpp").read_text() + "\n// force ABI-sensitive rebuild\n")
+        dynamic_bad_env = dict(dynamic_env, VIX_TEST_ABI_MODE=mismatched_abi)
+        dynamic_bad = subprocess.run([str(cli), "build", "files"],
+                                     cwd=dynamic_project, env=dynamic_bad_env,
+                                     capture_output=True, timeout=30)
+        observations.append({"case": "dynamic-libstdcxx-abi-mismatch-rejected",
+                             "status": dynamic_bad.returncode,
+                             "stdout": dynamic_bad.stdout.decode(errors="replace"),
+                             "stderr": dynamic_bad.stderr.decode(errors="replace")})
+        preserved = subprocess.run([str(dynamic_artifacts[0])], cwd=dynamic_project,
+                                   capture_output=True, timeout=20)
+        if dynamic_bad.returncode == 0 or b"uses compiler libstdc++ ABI" not in dynamic_bad.stderr or \
+                len(list((dynamic_project / ".vix/build").rglob("backend/files"))) != 1 or \
+                hashlib.sha256(dynamic_artifacts[0].read_bytes()).hexdigest() != prior_digest or \
+                preserved.returncode != 0 or b"FILES_OK" not in preserved.stdout:
+            raise RuntimeError("environment-controlled ABI change replaced the prior executable")
         clang = shutil.which("clang++")
         if clang:
             clang_project = workspace / "clang SDK consumer"

@@ -19,6 +19,8 @@ namespace vix::cli::project::native
     std::uintmax_t executableSize{0};
     std::int64_t executableMtimeTicks{0};
     bool executableStatAvailable{false};
+    std::string cxxStandardLibrary;
+    std::string libstdcxxAbi;
   };
 
   struct NativeBuildStateContext

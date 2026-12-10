@@ -170,6 +170,34 @@ target="files"
         if abi_rejected.returncode == 0 or b"selects libstdc++ ABI" not in abi_rejected.stderr or \
                 list((abi_project / ".vix/build").rglob("backend/files")):
             raise RuntimeError("incompatible libstdc++ ABI was linked or published")
+        wrapped_project = workspace / "wrapped compiler consumer"
+        wrapped_project.mkdir()
+        shutil.copy2(fixture / "files.cpp", wrapped_project / "files.cpp")
+        (wrapped_project / "vix.toml").write_text(
+            'format=1\n[project]\nname="wrapped-abi"\n'
+            '[[targets]]\nname="files"\nkind="executable"\nsources=["files.cpp"]\n'
+            '[targets.sdk]\nprivate=["Files"]\n')
+        wrapper = workspace / "wrapped-g++"
+        wrapper.write_text('#!/bin/sh\nexec /usr/bin/g++ -D_GLIBCXX_USE_CXX11_ABI=' +
+                           mismatched_abi + ' "$@"\n')
+        wrapper.chmod(0o755)
+        wrapped_env = dict(environment, CXX=str(wrapper))
+        wrapped_rejected = subprocess.run([str(cli), "build", "files"],
+                                          cwd=wrapped_project, env=wrapped_env,
+                                          capture_output=True, timeout=30)
+        observations.append({"case": "wrapped-libstdcxx-abi-mismatch-rejected",
+                             "status": wrapped_rejected.returncode,
+                             "stdout": wrapped_rejected.stdout.decode(errors="replace"),
+                             "stderr": wrapped_rejected.stderr.decode(errors="replace")})
+        if wrapped_rejected.returncode == 0 or b"uses compiler libstdc++ ABI" not in wrapped_rejected.stderr or \
+                list((wrapped_project / ".vix/build").rglob("backend/files")):
+            raise RuntimeError("compiler wrapper's incompatible ABI was accepted")
+        wrapper.write_text('#!/bin/sh\n# ABI corrected\nexec /usr/bin/g++ -D_GLIBCXX_USE_CXX11_ABI=' +
+                           sdk_metadata["libstdcxx_abi"] + ' "$@"\n')
+        wrapped_good = run("wrapped-libstdcxx-abi-matching", "run", "--diagnostics=off",
+                           "files", cwd=wrapped_project, env=wrapped_env)
+        if b"FILES_OK" not in wrapped_good.stdout:
+            raise RuntimeError("corrected compiler wrapper did not execute Files")
         clang = shutil.which("clang++")
         if clang:
             clang_project = workspace / "clang SDK consumer"

@@ -61,7 +61,8 @@ namespace vix::cli::project::native
       std::string compilerIdentity, std::string_view profile,
       vix::engine::SanitizerMode diagnostics,
       const std::optional<std::string> &target = std::nullopt,
-      const std::filesystem::path &sdkPrefix = {});
+      const std::filesystem::path &sdkPrefix = {},
+      std::string compilerLibstdcxxAbi = {});
 
   [[nodiscard]] NativeBuildPlan plan_resolved_native_graph(
       const NativeProject &rootProject, const PackageBuildGraphResult &graph,
@@ -70,7 +71,8 @@ namespace vix::cli::project::native
       std::string compilerIdentity, std::string_view profile,
       vix::engine::SanitizerMode diagnostics,
       const std::optional<std::string> &target = std::nullopt,
-      const std::filesystem::path &sdkPrefix = {});
+      const std::filesystem::path &sdkPrefix = {},
+      std::string compilerLibstdcxxAbi = {});
 
   [[nodiscard]] bool
   publish_native_plan_outputs(const NativeBuildPlan &plan,

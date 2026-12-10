@@ -11,7 +11,7 @@ namespace vix::cli::project::native
   namespace fs = std::filesystem;
   namespace
   {
-    constexpr std::string_view schema = "native-build-state-v2";
+    constexpr std::string_view schema = "native-build-state-v3";
 
     void append_field(std::string &out, std::string_view field)
     {
@@ -34,6 +34,8 @@ namespace vix::cli::project::native
       append_field(canonical, toolchain.compilerFamily);
       append_field(canonical, toolchain.compilerVersion);
       append_field(canonical, toolchain.compilerTarget);
+      append_field(canonical, toolchain.cxxStandardLibrary);
+      append_field(canonical, toolchain.libstdcxxAbi);
       append_field(canonical, toolchain.executableStatAvailable ? "stat" : "no-stat");
       if (toolchain.executableStatAvailable)
       {
@@ -196,6 +198,8 @@ namespace vix::cli::project::native
         << "compiler_family = " << toml_string(context.toolchain.compilerFamily) << "\n"
         << "compiler_version = " << toml_string(context.toolchain.compilerVersion) << "\n"
         << "compiler_target = " << toml_string(context.toolchain.compilerTarget) << "\n"
+        << "cxx_standard_library = " << toml_string(context.toolchain.cxxStandardLibrary) << "\n"
+        << "libstdcxx_abi = " << toml_string(context.toolchain.libstdcxxAbi) << "\n"
         << "compiler_executable_stat_available = " << (context.toolchain.executableStatAvailable ? "true" : "false") << "\n"
         << "compiler_executable_size = " << context.toolchain.executableSize << "\n"
         << "compiler_executable_mtime_ticks = " << context.toolchain.executableMtimeTicks << "\n"

@@ -216,7 +216,8 @@ namespace vix::cli::project::native
                       std::string compilerIdentity, std::string_view profile,
                       vix::engine::SanitizerMode diagnostics,
                       const std::optional<std::string> &requestedTarget,
-                      const fs::path &sdkPrefix, bool verifiedGraph)
+                      const fs::path &sdkPrefix, bool verifiedGraph,
+                      std::string compilerLibstdcxxAbi)
   {
     NativeBuildPlan plan;
     plan.projectRoot = fs::absolute(projectRoot).lexically_normal();
@@ -451,6 +452,16 @@ namespace vix::cli::project::native
                         return sdkUsage->components.at(component).kind != "interface";
                       }))
       {
+        if (compilerLibstdcxxAbi != sdkUsage->libstdcxxAbi)
+        {
+          plan.issues.emplace_back(
+              compilerLibstdcxxAbi == "unknown" || compilerLibstdcxxAbi.empty()
+                  ? "cannot establish the compiler's libstdc++ ABI for native target " + name
+                  : "native target " + name + " uses compiler libstdc++ ABI " +
+                        compilerLibstdcxxAbi + " but the selected Vix SDK uses ABI " +
+                        sdkUsage->libstdcxxAbi);
+          return false;
+        }
         constexpr std::string_view abiMacro = "_GLIBCXX_USE_CXX11_ABI";
         for (const auto &definition : definitions)
         {
@@ -837,11 +848,12 @@ namespace vix::cli::project::native
       std::string compilerIdentity, std::string_view profile,
       vix::engine::SanitizerMode diagnostics,
       const std::optional<std::string> &requestedTarget,
-      const fs::path &sdkPrefix)
+      const fs::path &sdkPrefix, std::string compilerLibstdcxxAbi)
   {
     return plan_native_project_impl(project, projectRoot, buildRoot,
         std::move(compiler), std::move(compilerIdentity), profile,
-        diagnostics, requestedTarget, sdkPrefix, false);
+        diagnostics, requestedTarget, sdkPrefix, false,
+        std::move(compilerLibstdcxxAbi));
   }
 
   NativeBuildPlan plan_resolved_native_graph(
@@ -850,7 +862,7 @@ namespace vix::cli::project::native
       std::string compiler, std::string compilerIdentity,
       std::string_view profile, vix::engine::SanitizerMode diagnostics,
       const std::optional<std::string> &requestedTarget,
-      const fs::path &sdkPrefix)
+      const fs::path &sdkPrefix, std::string compilerLibstdcxxAbi)
   {
     NativeBuildPlan invalid;
     if (!graph.valid())
@@ -885,7 +897,8 @@ namespace vix::cli::project::native
     if (!invalid.valid()) return invalid;
     return plan_native_project_impl(merged, projectRoot, buildRoot,
         std::move(compiler), std::move(compilerIdentity), profile,
-        diagnostics, requestedTarget, sdkPrefix, true);
+        diagnostics, requestedTarget, sdkPrefix, true,
+        std::move(compilerLibstdcxxAbi));
   }
 
   bool publish_native_plan_outputs(const NativeBuildPlan &plan,

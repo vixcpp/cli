@@ -321,17 +321,21 @@ namespace vix::cli::project::native
           {
             const auto cached = nlohmann::json::parse(input, nullptr, false, true);
             if (cached.is_object() && !cached.is_discarded() &&
-                cached.value("schema", std::string{}) == "native-toolchain-identity-v1" &&
+                cached.value("schema", std::string{}) == "native-toolchain-identity-v2" &&
                 cached.value("compiler_path", std::string{}) == identity.compilerPath &&
                 cached.value("executable_size", std::uintmax_t{}) == identity.executableSize &&
                 cached.value("executable_mtime_ticks", std::int64_t{}) == identity.executableMtimeTicks &&
                 cached.contains("compiler_family") && cached.at("compiler_family").is_string() &&
                 cached.contains("compiler_version") && cached.at("compiler_version").is_string() &&
-                cached.contains("compiler_target") && cached.at("compiler_target").is_string())
+                cached.contains("compiler_target") && cached.at("compiler_target").is_string() &&
+                cached.contains("cxx_standard_library") && cached.at("cxx_standard_library").is_string() &&
+                cached.contains("libstdcxx_abi") && cached.at("libstdcxx_abi").is_string())
             {
               identity.compilerFamily = cached.at("compiler_family").get<std::string>();
               identity.compilerVersion = cached.at("compiler_version").get<std::string>();
               identity.compilerTarget = cached.at("compiler_target").get<std::string>();
+              identity.cxxStandardLibrary = cached.at("cxx_standard_library").get<std::string>();
+              identity.libstdcxxAbi = cached.at("libstdcxx_abi").get<std::string>();
             }
           }
           catch (const nlohmann::json::exception &) {}
@@ -342,10 +346,11 @@ namespace vix::cli::project::native
       if (identity.compilerFamily.empty() &&
           !identity.compilerPath.starts_with("unresolved-sha256:"))
       {
-        // One deterministic GCC/Clang verbose preprocessing probe supplies
-        // family, version, and target in a single compiler process.
+        // One verbose preprocessing probe supplies compiler and standard-library
+        // identity, including flags inserted by a fixed compiler wrapper.
         vix::engine::process::Command probe;
-        probe.argv = {identity.compilerPath, "-v", "-E", "-x", "c++", "/dev/null"};
+        probe.argv = {identity.compilerPath, "-v", "-dM", "-include", "string",
+                      "-E", "-x", "c++", "/dev/null"};
         probe.environment.emplace_back("LC_ALL", "C");
         const auto result = vix::engine::process::execute(probe);
         if (result.success())
@@ -368,24 +373,37 @@ namespace vix::cli::project::native
           const auto targetMarker = output.find("Target: ");
           if (targetMarker != std::string_view::npos)
             identity.compilerTarget = first_token_after(output, "Target: ");
+          if (output.find("#define __GLIBCXX__ ") != std::string_view::npos)
+          {
+            identity.cxxStandardLibrary = "libstdc++";
+            identity.libstdcxxAbi =
+                first_token_after(output, "#define _GLIBCXX_USE_CXX11_ABI ");
+          }
+          else if (output.find("#define _LIBCPP_VERSION ") != std::string_view::npos)
+            identity.cxxStandardLibrary = "libc++";
         }
       }
 #endif
       if (identity.compilerFamily.empty()) identity.compilerFamily = "unknown";
       if (identity.compilerVersion.empty()) identity.compilerVersion = "unknown";
       if (identity.compilerTarget.empty()) identity.compilerTarget = "unknown";
+      if (identity.cxxStandardLibrary.empty()) identity.cxxStandardLibrary = "unknown";
+      if (identity.libstdcxxAbi != "0" && identity.libstdcxxAbi != "1")
+        identity.libstdcxxAbi = "unknown";
       if (identity.executableStatAvailable)
       {
         try
         {
           nlohmann::json cached{
-            {"schema", "native-toolchain-identity-v1"},
+            {"schema", "native-toolchain-identity-v2"},
             {"compiler_path", identity.compilerPath},
             {"executable_size", identity.executableSize},
             {"executable_mtime_ticks", identity.executableMtimeTicks},
             {"compiler_family", identity.compilerFamily},
             {"compiler_version", identity.compilerVersion},
-            {"compiler_target", identity.compilerTarget}};
+            {"compiler_target", identity.compilerTarget},
+            {"cxx_standard_library", identity.cxxStandardLibrary},
+            {"libstdcxx_abi", identity.libstdcxxAbi}};
           bool changed = false;
           (void)write_text_if_changed(
               native_toolchain_identity_cache_path(projectRoot), cached.dump(2) + "\n", changed);
@@ -1171,6 +1189,7 @@ namespace vix::cli::project::native
       const std::string compiler = configured && *configured ? configured : toolchain.compilerPath;
       const std::string identity = toolchain.compilerPath + "\n" + toolchain.compilerFamily + "\n" +
           toolchain.compilerVersion + "\n" + toolchain.compilerTarget + "\n" +
+          toolchain.cxxStandardLibrary + "\n" + toolchain.libstdcxxAbi + "\n" +
           std::to_string(toolchain.executableSize) + ":" +
           std::to_string(toolchain.executableMtimeTicks);
       const std::string profile = preset->buildType == "Release" ? "release" : "debug";
@@ -1181,7 +1200,7 @@ namespace vix::cli::project::native
       const char *sdk = vix::env::legacy::getenv("VIX_SELECTED_SDK_PREFIX");
       auto plan = plan_resolved_native_graph(*parsed.value, graph, root, context.backendDir,
           compiler, identity, profile, diagnosticMode, target,
-          sdk && *sdk ? fs::path{sdk} : fs::path{});
+          sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi);
       if (!plan.valid())
         return failure(plan.issues.empty() ? "native Engine planning failed" : plan.issues.front(),
                        2, NativeDevelopmentErrorCode::build_failure);

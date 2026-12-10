@@ -23,6 +23,9 @@ def main():
     args = parser.parse_args()
     cli = args.cli.resolve(strict=True)
     sdk = args.sdk.resolve(strict=True)
+    adjacent_sdk = cli.parent.parent / "share/vix/native-sdk-usage.json"
+    if adjacent_sdk.is_file() and cli.parent.parent != sdk:
+        raise ValueError("an installed CLI must be qualified with its adjacent SDK")
     root = Path(__file__).resolve().parents[3]
     fixture = Path(__file__).with_name("fixtures") / "native_sdk"
     temporary = None
@@ -114,8 +117,8 @@ target="files"
 
     observations = []
 
-    def run(label, *argv, cwd=project, env=environment):
-        command = [str(cli), *argv]
+    def run(label, *argv, cwd=project, env=environment, executable=cli):
+        command = [str(executable), *argv]
         if label == "cold-build" and args.trace:
             trace = workspace / "build.execve"
             command = ["/usr/bin/strace", "-f", "-s", "4096", "-e",
@@ -160,15 +163,18 @@ target="files"
         relocated = workspace / "relocated SDK with spaces"
         shutil.copytree(sdk, relocated, symlinks=True)
         relocated_env = dict(environment, VIX_SELECTED_SDK_PREFIX=str(relocated))
+        relocated_cli = relocated / "bin/vix"
+        if not relocated_cli.is_file():
+            relocated_cli = cli
         for name in ("files", "tls", "https"):
             run(f"relocated-{name}", "run", "--diagnostics=off", name,
-                env=relocated_env)
+                env=relocated_env, executable=relocated_cli)
         metadata_path = relocated / "share/vix/native-sdk-usage.json"
         metadata = json.loads(metadata_path.read_text())
         files_library = relocated / metadata["components"]["Files"]["library"]
         with files_library.open("ab") as output:
             output.write(b"invalidated")
-        rejected = subprocess.run([str(cli), "build", "files"], cwd=project,
+        rejected = subprocess.run([str(relocated_cli), "build", "files"], cwd=project,
                                   env=relocated_env, capture_output=True,
                                   timeout=30)
         if rejected.returncode == 0 or b"SDK component library changed" not in rejected.stderr:
@@ -177,7 +183,7 @@ target="files"
                      files_library)
         metadata["format"] = 999
         metadata_path.write_text(json.dumps(metadata))
-        rejected = subprocess.run([str(cli), "build", "files"], cwd=project,
+        rejected = subprocess.run([str(relocated_cli), "build", "files"], cwd=project,
                                   env=relocated_env, capture_output=True,
                                   timeout=30)
         if rejected.returncode == 0 or b"unsupported native SDK metadata format" not in rejected.stderr:

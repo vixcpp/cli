@@ -202,6 +202,28 @@ def main():
             engine_artifact.stat().st_size,
             engine_artifact.stat().st_mtime_ns,
         )
+        shared_libraries = list(engine_artifact.parent.glob("*.so"))
+        assert len(shared_libraries) == 1, shared_libraries
+        dynamic = subprocess.check_output(["readelf", "-d", str(engine_artifact)],
+                                          env=env)
+        assert shared_libraries[0].name.encode() in dynamic and b"$ORIGIN" in dynamic
+        shared_deployment = root / "shared package deployment with spaces"
+        shared_deployment.mkdir()
+        deployed_engine = shared_deployment / "consumer"
+        shutil.copy2(engine_artifact, deployed_engine)
+        shutil.copy2(shared_libraries[0], shared_deployment / shared_libraries[0].name)
+        started = time.perf_counter()
+        shared_direct = subprocess.run(
+            [str(deployed_engine)], cwd=shared_deployment,
+            env={"HOME": str(root / "home"), "PATH": "/nonexistent"},
+            capture_output=True, timeout=20,
+        )
+        samples.append(dict(case="engine-shared-package-deployed",
+                            seconds=time.perf_counter() - started,
+                            status=shared_direct.returncode))
+        (root / f"{len(samples):02d}-engine-shared-package-deployed.stdout").write_bytes(shared_direct.stdout)
+        (root / f"{len(samples):02d}-engine-shared-package-deployed.stderr").write_bytes(shared_direct.stderr)
+        assert shared_direct.returncode == 0 and shared_direct.stdout.strip() == b"32", shared_direct.stderr
         assert (
             b"32" in run("run-diamond", "run", "--diagnostics=off").stdout.splitlines()
         )

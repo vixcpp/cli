@@ -149,6 +149,45 @@ target="files"
 
     try:
         run("cold-build", "build", "-j", "1")
+        sdk_metadata = json.loads((sdk / "share/vix/native-sdk-usage.json").read_text())
+        if sdk_metadata["format"] != 2 or sdk_metadata["cxx_standard_library"] != "libstdc++":
+            raise RuntimeError("installed SDK lacks the qualified libstdc++ ABI identity")
+        mismatched_abi = "0" if sdk_metadata["libstdcxx_abi"] == "1" else "1"
+        abi_project = workspace / "mismatched ABI consumer"
+        abi_project.mkdir()
+        shutil.copy2(fixture / "files.cpp", abi_project / "files.cpp")
+        (abi_project / "vix.toml").write_text(
+            'format=1\n[project]\nname="abi-mismatch"\n'
+            '[[targets]]\nname="files"\nkind="executable"\nsources=["files.cpp"]\n'
+            '[targets.sdk]\nprivate=["Files"]\n'
+            '[targets.definitions]\nprivate=["_GLIBCXX_USE_CXX11_ABI=' + mismatched_abi + '"]\n')
+        abi_rejected = subprocess.run([str(cli), "build", "files"], cwd=abi_project,
+                                      env=environment, capture_output=True, timeout=30)
+        observations.append({"case": "native-libstdcxx-abi-mismatch-rejected",
+                             "status": abi_rejected.returncode,
+                             "stdout": abi_rejected.stdout.decode(errors="replace"),
+                             "stderr": abi_rejected.stderr.decode(errors="replace")})
+        if abi_rejected.returncode == 0 or b"selects libstdc++ ABI" not in abi_rejected.stderr or \
+                list((abi_project / ".vix/build").rglob("backend/files")):
+            raise RuntimeError("incompatible libstdc++ ABI was linked or published")
+        clang = shutil.which("clang++")
+        if clang:
+            clang_project = workspace / "clang SDK consumer"
+            clang_project.mkdir()
+            for name in ("files", "network"):
+                shutil.copy2(fixture / f"{name}.cpp", clang_project / f"{name}.cpp")
+            (clang_project / "vix.toml").write_text(
+                'format=1\n[project]\nname="clang-consumer"\n'
+                '[[targets]]\nname="files"\nkind="executable"\nsources=["files.cpp"]\n'
+                '[targets.sdk]\nprivate=["Files"]\n'
+                '[[targets]]\nname="network"\nkind="executable"\nsources=["network.cpp"]\n'
+                '[targets.sdk]\nprivate=["Network"]\n')
+            clang_env = dict(environment, CXX=clang)
+            for name in ("files", "network"):
+                executed = run(f"clang-{name}", "run", "--diagnostics=off", name,
+                               cwd=clang_project, env=clang_env)
+                if f"{name.upper()}_OK".encode() not in executed.stdout:
+                    raise RuntimeError(f"Clang {name} SDK operation did not execute")
         if args.trace:
             trace = (workspace / "build.execve").read_text()
             if re.search(r'execve\("[^"]*/(?:cmake|ninja)"', trace, re.IGNORECASE):

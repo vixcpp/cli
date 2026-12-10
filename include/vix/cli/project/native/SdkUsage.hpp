@@ -29,6 +29,7 @@ namespace vix::cli::project::native
     std::filesystem::path prefix;
     std::string distribution;
     std::string fingerprint;
+    std::string libstdcxxAbi;
     std::map<std::string, NativeSdkComponent> components;
     std::map<std::string, std::filesystem::path> managedLibraries;
   };

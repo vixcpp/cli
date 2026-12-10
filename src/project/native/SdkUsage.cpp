@@ -61,7 +61,7 @@ namespace vix::cli::project::native
       const auto metadataPath = absolutePrefix / "share/vix/native-sdk-usage.json";
       const auto source = read_file(metadataPath);
       const auto document = nlohmann::json::parse(source);
-      if (document.at("format").get<int>() != 1)
+      if (document.at("format").get<int>() != 2)
         throw std::runtime_error("unsupported native SDK metadata format");
       if (document.at("platform").get<std::string>() != "Linux")
         throw std::runtime_error("native SDK metadata targets a different platform");
@@ -81,6 +81,11 @@ namespace vix::cli::project::native
       NativeSdkUsage usage;
       usage.prefix = absolutePrefix;
       usage.distribution = document.at("distribution").get<std::string>();
+      if (document.at("cxx_standard_library").get<std::string>() != "libstdc++")
+        throw std::runtime_error("native SDK C++ standard library is unsupported");
+      usage.libstdcxxAbi = document.at("libstdcxx_abi").get<std::string>();
+      if (usage.libstdcxxAbi != "0" && usage.libstdcxxAbi != "1")
+        throw std::runtime_error("native SDK libstdc++ ABI is unsupported");
       if (usage.distribution.size() != 40 ||
           !std::all_of(usage.distribution.begin(), usage.distribution.end(),
                        [](char c) { return (c >= '0' && c <= '9') ||

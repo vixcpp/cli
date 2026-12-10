@@ -445,6 +445,32 @@ namespace vix::cli::project::native
                                visitedSdkComponents, includes, definitions,
                                sdkCompileOptions);
 
+      if (sdkUsage &&
+          std::any_of(visitedSdkComponents.begin(), visitedSdkComponents.end(),
+                      [&](const auto &component) {
+                        return sdkUsage->components.at(component).kind != "interface";
+                      }))
+      {
+        constexpr std::string_view abiMacro = "_GLIBCXX_USE_CXX11_ABI";
+        for (const auto &definition : definitions)
+        {
+          if (definition == abiMacro ||
+              definition.starts_with(std::string{abiMacro} + "="))
+          {
+            const auto value = definition == abiMacro
+                                   ? std::string{"1"}
+                                   : definition.substr(abiMacro.size() + 1);
+            if (value != sdkUsage->libstdcxxAbi)
+            {
+              plan.issues.emplace_back(
+                  "native target " + name + " selects libstdc++ ABI " + value +
+                  " but the selected Vix SDK uses ABI " + sdkUsage->libstdcxxAbi);
+              return false;
+            }
+          }
+        }
+      }
+
       for (std::size_t index = 0; index < target.sources.size(); ++index)
       {
         const fs::path source =

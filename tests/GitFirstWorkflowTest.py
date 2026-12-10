@@ -106,11 +106,11 @@ def main():
     def run(label, *command, ok=True, cwd=None, environment=None):
         start = time.perf_counter()
         argv = [str(cli), *command]
-        if label == "sdk-package-build" and args.trace:
+        if label in ("sdk-package-build", "tls-shared-package-build") and args.trace:
             tracer = shutil.which("strace")
             assert tracer, "installed trace requires strace"
             argv = [tracer, "-f", "-s", "4096", "-e", "trace=execve",
-                    "-o", str(root / "sdk-package-build.execve"), *argv]
+                    "-o", str(root / f"{label}.execve"), *argv]
         result = subprocess.run(
             argv,
             cwd=cwd or project,
@@ -301,6 +301,79 @@ def main():
             (root / f"{len(samples):02d}-sdk-package-deployed.stdout").write_bytes(direct.stdout)
             (root / f"{len(samples):02d}-sdk-package-deployed.stderr").write_bytes(direct.stderr)
             assert direct.returncode == 0 and direct.stdout.strip() == b"33", direct.stderr
+            tls_repo = root / "repos/tlsshared"
+            create(tls_repo, "tlsshared", shared=True)
+            (tls_repo / "vix.toml").write_text(
+                (tls_repo / "vix.toml").read_text()
+                + '[targets.sdk]\nprivate=["TLS"]\n'
+            )
+            (tls_repo / "src/core.cpp").write_text(
+                '#include <tlsshared.hpp>\n#include <vix/tls/TlsConfig.hpp>\n'
+                '#include <utility>\nint tlsshared_helper();\n'
+                'int tlsshared() {\n'
+                '  vix::tls::TlsClientOptions options;\n'
+                '  options.expected_peer = {vix::tls::PeerIdentityKind::dns_name, "localhost"};\n'
+                '  auto config = vix::tls::TlsClientConfig::create(std::move(options));\n'
+                '  return config ? tlsshared_helper() + 76 : 0;\n}\n'
+            )
+            commit(tls_repo)
+            tls_project = root / "tlspkgconsumer"
+            run("tls-shared-package-new", "new", str(tls_project), cwd=root)
+            run("tls-shared-package-add", "add", tls_repo.as_uri(), cwd=tls_project)
+            tls_manifest = tls_project / "vix.toml"
+            tls_manifest.write_text(
+                tls_manifest.read_text()
+                + '\n[[targets.package-uses]]\npackage="git-tlsshared"\n'
+                  'target="api"\nvisibility="private"\n'
+            )
+            (tls_project / "src/main.cpp").write_text(
+                '#include <tlsshared.hpp>\n#include <cstdio>\n'
+                'int main() { if (tlsshared() != 77) return 2; '
+                'std::puts("TLS_PACKAGE_OK"); }\n'
+            )
+            run("tls-shared-package-install", "install", cwd=tls_project)
+            run("tls-shared-package-build", "build", cwd=tls_project,
+                environment=sdk_native)
+            if args.trace:
+                execution = (root / "tls-shared-package-build.execve").read_text()
+                assert re.search(r'execve\("[^"]*/(?:cmake|ninja)"', execution) is None
+            tls_output = run("tls-shared-package-run", "run", "--diagnostics=off",
+                             cwd=tls_project, environment=sdk_native)
+            assert tls_output.stdout.strip() == b"TLS_PACKAGE_OK", tls_output.stdout
+            tls_artifacts = [
+                path for path in (tls_project / ".vix/build").rglob("tlspkgconsumer")
+                if path.is_file() and path.parent.name == "backend"
+            ]
+            assert len(tls_artifacts) == 1, tls_artifacts
+            tls_backend = tls_artifacts[0].parent
+            tls_libraries = list(tls_backend.glob("*.so"))
+            assert len(tls_libraries) == 1, tls_libraries
+            dynamic = subprocess.check_output(["readelf", "-d", str(tls_libraries[0])], env=env)
+            assert b"libssl.so.3" in dynamic and b"libcrypto.so.3" in dynamic
+            assert b"$ORIGIN/.vix-runtime/" in dynamic
+            tls_deployment = root / "TLS shared package deployment with spaces"
+            tls_deployment.mkdir()
+            deployed_tls = tls_deployment / "tlspkgconsumer"
+            shutil.copy2(tls_artifacts[0], deployed_tls)
+            deployed_library = tls_deployment / tls_libraries[0].name
+            shutil.copy2(tls_libraries[0], deployed_library)
+            shutil.copytree(tls_backend / ".vix-runtime", tls_deployment / ".vix-runtime")
+            started = time.perf_counter()
+            deployed_result = subprocess.run(
+                [str(deployed_tls)], cwd=tls_deployment,
+                env={"HOME": str(root / "home"), "PATH": "/nonexistent"},
+                capture_output=True, timeout=20,
+            )
+            samples.append(dict(case="tls-shared-package-deployed",
+                                seconds=time.perf_counter() - started,
+                                status=deployed_result.returncode))
+            (root / f"{len(samples):02d}-tls-shared-package-deployed.stdout").write_bytes(deployed_result.stdout)
+            (root / f"{len(samples):02d}-tls-shared-package-deployed.stderr").write_bytes(deployed_result.stderr)
+            assert deployed_result.returncode == 0 and deployed_result.stdout.strip() == b"TLS_PACKAGE_OK", deployed_result.stderr
+            loaded = subprocess.check_output(["ldd", str(deployed_library)], env=env)
+            for library in (b"libssl.so.3", b"libcrypto.so.3"):
+                matches = [line for line in loaded.splitlines() if library in line]
+                assert len(matches) == 1 and str(tls_deployment).encode() in matches[0], matches
         for i in range(3):
             run(f"warm-{i}", "install")
         # Prove reproduction from manifest/lock in a separate consumer, not a Vix checkout.

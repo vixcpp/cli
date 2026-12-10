@@ -5836,7 +5836,7 @@ namespace vix::commands::BuildCommand
       destination += ".exe";
 #endif
     }
-    std::optional<build::StandaloneRuntimeBundle> runtimeBundle;
+    std::optional<build::SdkRuntimeBundle> runtimeBundle;
 #if defined(__linux__)
     if (observation.sdkUsage && !observation.sdkUsage->managedLibraries.empty())
     {
@@ -5851,23 +5851,14 @@ namespace vix::commands::BuildCommand
       for (const auto &[name, library] : observation.sdkUsage->managedLibraries)
       {
         (void)name;
-        if (std::find(dynamic->needed.begin(), dynamic->needed.end(),
-                      library.filename().string()) != dynamic->needed.end())
+        if (dynamic->needs_library(library.filename().string()))
           needsManagedRuntime = true;
       }
       if (needsManagedRuntime)
       {
         const auto required = "$ORIGIN/.vix-runtime/" +
                               observation.sdkUsage->fingerprint;
-        bool found = false;
-        for (const auto &path : dynamic->searchPaths)
-        {
-          std::istringstream entries(path);
-          std::string entry;
-          while (std::getline(entries, entry, ':'))
-            found = found || entry == required;
-        }
-        if (!found)
+        if (!dynamic->has_search_path(required))
         {
           error("built executable lacks its relative SDK runtime search path",
                 vix::cli::diagnostics::Category::build);

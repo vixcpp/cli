@@ -6,9 +6,11 @@ This is an installed-product test, so it is not part of checkout-only CTest.
 """
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -56,7 +58,7 @@ def main():
     (project / "tests/sdk_tls_consumer").mkdir()
     (project / "src/http/tests").mkdir(parents=True)
     for name in ("standard", "files", "process", "network", "concurrency",
-                 "transport", "transport_main"):
+                 "transport", "transport_main", "shared_tls", "shared_tls_main"):
         shutil.copy2(fixture / f"{name}.cpp", project / f"{name}.cpp")
     shutil.copy2(root / "tests/sdk_http_consumer/main.cpp", project / "http.cpp")
     shutil.copy2(root / "tests/sdk_tls_consumer/main.cpp",
@@ -109,6 +111,18 @@ kind="executable"
 sources=["transport_main.cpp"]
 [targets.uses]
 private=["transport"]
+[[targets]]
+name="tls_shared"
+kind="shared"
+sources=["shared_tls.cpp"]
+[targets.sdk]
+private=["TLS"]
+[[targets]]
+name="tls_shared_app"
+kind="executable"
+sources=["shared_tls_main.cpp"]
+[targets.uses]
+private=["tls_shared"]
 [[tests]]
 name="files-test"
 target="files"
@@ -137,15 +151,16 @@ target="files"
         run("cold-build", "build", "-j", "1")
         if args.trace:
             trace = (workspace / "build.execve").read_text()
-            if "cmake" in trace.lower() or "ninja" in trace.lower():
+            if re.search(r'execve\("[^"]*/(?:cmake|ninja)"', trace, re.IGNORECASE):
                 raise RuntimeError("private native consumer executed CMake or Ninja")
         run("warm-build", "build", "-j", "1")
         for name in ("standard", "files", "process", "network", "concurrency", "http",
-                     "tls", "https", "transport_app"):
+                     "tls", "https", "transport_app", "tls_shared_app"):
             result = run(f"run-{name}", "run", "--diagnostics=off", name)
             expected = {"standard": b"STANDARD_OK", "files": b"FILES_OK", "process": b"PROCESS_OK",
                         "network": b"NETWORK_OK", "concurrency": b"CONCURRENCY_OK",
-                        "transport_app": b"TRANSPORT_OK"}.get(name)
+                        "transport_app": b"TRANSPORT_OK",
+                        "tls_shared_app": b"TLS_SHARED_OK"}.get(name)
             if expected and expected not in result.stdout:
                 raise RuntimeError(f"{name} did not perform the expected operation")
         if run("candidate-before", "run", "--diagnostics=off",
@@ -160,6 +175,61 @@ target="files"
         dependencies = subprocess.check_output(["/usr/bin/ldd", str(http)])
         if b"libssl" in dependencies or b"libcrypto" in dependencies:
             raise RuntimeError("HTTP-only consumer acquired OpenSSL")
+        backend = http.parent
+        deployment = workspace / "deployed native artifacts with spaces"
+        deployment.mkdir()
+        shutil.copytree(backend / ".vix-runtime", deployment / ".vix-runtime",
+                        symlinks=True)
+        runtime_environment = {"HOME": str(workspace / "home"),
+                               "PATH": str(tools)}
+        for name in ("tls", "https"):
+            artifact = backend / name
+            dynamic = subprocess.check_output(["/usr/bin/readelf", "-d", str(artifact)],
+                                              text=True)
+            runpaths = re.findall(r"\((?:RUNPATH|RPATH)\).*?\[(.*?)\]", dynamic)
+            if not any("$ORIGIN/.vix-runtime/" in path for path in runpaths) or \
+                    any(str(sdk) in path for path in runpaths):
+                raise RuntimeError(f"native {name} lacks a relocatable managed runtime path")
+            shutil.copy2(artifact, deployment / name)
+            direct = subprocess.run([str(deployment / name)], cwd=deployment,
+                                    env=runtime_environment, capture_output=True,
+                                    timeout=30)
+            observations.append({"case": f"deployed-native-{name}",
+                                 "status": direct.returncode,
+                                 "stdout": direct.stdout.decode(errors="replace"),
+                                 "stderr": direct.stderr.decode(errors="replace")})
+            if direct.returncode:
+                raise RuntimeError(f"relocated native {name} did not execute")
+            loaded = subprocess.check_output(["/usr/bin/ldd", str(deployment / name)],
+                                             env=runtime_environment, text=True)
+            if str(deployment / ".vix-runtime") not in loaded:
+                raise RuntimeError(f"relocated native {name} did not load managed runtime libraries")
+        shared = backend / "libtls_shared.so"
+        shared_app = backend / "tls_shared_app"
+        app_dynamic = subprocess.check_output(["/usr/bin/readelf", "-d", str(shared_app)],
+                                              text=True)
+        library_dynamic = subprocess.check_output(["/usr/bin/readelf", "-d", str(shared)],
+                                                  text=True)
+        if "libssl.so" in app_dynamic or "libcrypto.so" in app_dynamic or \
+                "libssl.so" not in library_dynamic or \
+                "$ORIGIN/.vix-runtime/" not in library_dynamic:
+            raise RuntimeError("private TLS shared-library usage leaked or lacks runtime metadata")
+        shutil.copy2(shared, deployment / shared.name)
+        shutil.copy2(shared_app, deployment / shared_app.name)
+        shared_direct = subprocess.run([str(deployment / shared_app.name)],
+                                       cwd=deployment, env=runtime_environment,
+                                       capture_output=True, timeout=30)
+        observations.append({"case": "deployed-native-tls-shared",
+                             "status": shared_direct.returncode,
+                             "stdout": shared_direct.stdout.decode(errors="replace"),
+                             "stderr": shared_direct.stderr.decode(errors="replace")})
+        if shared_direct.returncode or b"TLS_SHARED_OK" not in shared_direct.stdout:
+            raise RuntimeError("relocated native private TLS shared library did not execute")
+        shared_loaded = subprocess.check_output(
+            ["/usr/bin/ldd", str(deployment / shared.name)],
+            env=runtime_environment, text=True)
+        if str(deployment / ".vix-runtime") not in shared_loaded:
+            raise RuntimeError("relocated private TLS shared library loaded unmanaged SSL/Crypto")
         relocated = workspace / "relocated SDK with spaces"
         shutil.copytree(sdk, relocated, symlinks=True)
         relocated_env = dict(environment, VIX_SELECTED_SDK_PREFIX=str(relocated))
@@ -188,6 +258,20 @@ target="files"
                                   timeout=30)
         if rejected.returncode == 0 or b"unsupported native SDK metadata format" not in rejected.stderr:
             raise RuntimeError("unsupported SDK metadata format was accepted")
+        prior_tls = hashlib.sha256((backend / "tls").read_bytes()).hexdigest()
+        managed_ssl = next((backend / ".vix-runtime").rglob("libssl.so.3"))
+        with managed_ssl.open("ab") as output:
+            output.write(b"tampered by native runtime regression")
+        rejected = subprocess.run([str(cli), "build", "tls"], cwd=project,
+                                  env=environment, capture_output=True,
+                                  timeout=30)
+        observations.append({"case": "native-runtime-tamper-rejected",
+                             "status": rejected.returncode,
+                             "stdout": rejected.stdout.decode(errors="replace"),
+                             "stderr": rejected.stderr.decode(errors="replace")})
+        if rejected.returncode == 0 or b"changed outside Vix" not in rejected.stderr or \
+                hashlib.sha256((backend / "tls").read_bytes()).hexdigest() != prior_tls:
+            raise RuntimeError("tampered native runtime library replaced a valid artifact")
         print(json.dumps({"cases": len(observations), "result": "PASS",
                           "sdk": str(sdk)}, sort_keys=True))
     finally:

@@ -686,6 +686,10 @@ add_executable(vix_cli_native_development_runtime_tests
   ../src/project/cmake/CTestExecution.cpp
   ../src/project/native/NativeDevelopmentRuntime.cpp
   ../src/project/native/NativeBuildPlanner.cpp
+  ../src/build/ElfDynamicInfo.cpp
+  ../src/build/StandaloneArtifactPublication.cpp
+  ../src/util/Hash.cpp
+  ../src/util/Fs.cpp
   ../src/project/native/SdkUsage.cpp
   ../src/project/native/NativeBuildState.cpp
   ../src/util/ProjectMutation.cpp

@@ -9,6 +9,7 @@
 
 #include <vix/cli/project/native/Models.hpp>
 #include <vix/cli/project/native/PackageBuildGraph.hpp>
+#include <vix/cli/project/native/SdkUsage.hpp>
 #include <vix/engine/BuildTask.hpp>
 #include <vix/engine/ExecutionResult.hpp>
 #include <vix/engine/SanitizerMode.hpp>
@@ -42,6 +43,7 @@ namespace vix::cli::project::native
     std::string compilerIdentity;
     std::string configurationIdentity;
     std::string requestedTarget;
+    std::optional<NativeSdkUsage> sdkUsage;
     std::vector<vix::engine::BuildTask> tasks;
     std::vector<NativePlannedArtifact> artifacts;
     std::vector<Publication> publications;

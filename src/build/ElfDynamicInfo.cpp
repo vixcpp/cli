@@ -13,6 +13,28 @@
 
 namespace vix::cli::build
 {
+  bool ElfDynamicInfo::needs_library(std::string_view name) const
+  {
+    return std::find(needed.begin(), needed.end(), name) != needed.end();
+  }
+
+  bool ElfDynamicInfo::has_search_path(std::string_view path) const
+  {
+    for (const auto &listed : searchPaths)
+    {
+      std::size_t start = 0;
+      while (start <= listed.size())
+      {
+        const auto end = listed.find(':', start);
+        if (std::string_view{listed}.substr(start, end - start) == path)
+          return true;
+        if (end == std::string::npos) break;
+        start = end + 1;
+      }
+    }
+    return false;
+  }
+
   namespace
   {
 #if defined(__linux__)

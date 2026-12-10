@@ -15,7 +15,7 @@ namespace vix::cli::build
     std::string diagnostic;
   };
 
-  struct StandaloneRuntimeBundle
+  struct SdkRuntimeBundle
   {
     std::string sdkFingerprint;
     std::map<std::string, std::filesystem::path> libraries;
@@ -27,7 +27,12 @@ namespace vix::cli::build
       const std::filesystem::path &cachedBinary,
       const std::filesystem::path &source,
       const std::filesystem::path &destination,
-      const StandaloneRuntimeBundle *runtime = nullptr);
+      const SdkRuntimeBundle *runtime = nullptr);
+
+  // Reuse the same receipt and directory lock for private native build roots.
+  bool publish_sdk_runtime_bundle(const std::filesystem::path &artifactDirectory,
+                                  const SdkRuntimeBundle &runtime,
+                                  std::string &diagnostic);
 }
 
 #endif

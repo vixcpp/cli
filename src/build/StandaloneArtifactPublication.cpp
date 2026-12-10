@@ -251,7 +251,7 @@ namespace vix::cli::build
     }
 
     bool publish_runtime_bundle(const fs::path &parent,
-                                const StandaloneRuntimeBundle &bundle,
+                                const SdkRuntimeBundle &bundle,
                                 std::string &diagnostic)
     {
       if (bundle.sdkFingerprint.size() != 64 ||
@@ -439,7 +439,7 @@ namespace vix::cli::build
   StandalonePublication publish_standalone_artifact(
       const fs::path &cachedBinary, const fs::path &source,
       const fs::path &destination,
-      const StandaloneRuntimeBundle *runtime)
+      const SdkRuntimeBundle *runtime)
   {
     StandalonePublication result;
     std::error_code ec;
@@ -602,5 +602,25 @@ namespace vix::cli::build
                         temporary, ignored);
     result.succeeded = true;
     return result;
+  }
+
+  bool publish_sdk_runtime_bundle(const fs::path &artifactDirectory,
+                                  const SdkRuntimeBundle &runtime,
+                                  std::string &diagnostic)
+  {
+    std::error_code ec;
+    const fs::path directory = fs::canonical(artifactDirectory, ec);
+    if (ec || !fs::is_directory(directory, ec) || ec)
+    {
+      diagnostic = "native artifact directory is unavailable for SDK runtime publication";
+      return false;
+    }
+    DirectoryLock lock(directory);
+    if (!lock.valid())
+    {
+      diagnostic = "cannot lock native artifact directory for SDK runtime publication";
+      return false;
+    }
+    return publish_runtime_bundle(directory, runtime, diagnostic);
   }
 }

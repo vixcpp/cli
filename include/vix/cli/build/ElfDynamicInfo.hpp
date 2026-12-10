@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vix::cli::build
@@ -12,6 +13,8 @@ namespace vix::cli::build
   {
     std::vector<std::string> needed;
     std::vector<std::string> searchPaths;
+    bool needs_library(std::string_view name) const;
+    bool has_search_path(std::string_view path) const;
   };
 
   // Inspect the linker's actual dynamic dependencies. This reader currently

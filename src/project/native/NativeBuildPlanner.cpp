@@ -3,6 +3,8 @@
 #include <vix/cli/project/native/CanonicalHash.hpp>
 #include <vix/cli/project/native/Validation.hpp>
 #include <vix/cli/project/native/SdkUsage.hpp>
+#include <vix/cli/build/ElfDynamicInfo.hpp>
+#include <vix/cli/build/StandaloneArtifactPublication.hpp>
 #include <vix/engine/DependencyFile.hpp>
 #include <vix/engine/ObjectCache.hpp>
 
@@ -311,6 +313,7 @@ namespace vix::cli::project::native
       if (!plan.issues.empty())
         return plan;
     }
+    plan.sdkUsage = sdkUsage;
 
     std::error_code ec;
     fs::create_directories(plan.buildRoot, ec);
@@ -579,6 +582,8 @@ namespace vix::cli::project::native
       std::vector<fs::path> linkInputs = objects;
       std::vector<std::string> targetDeps = compileTaskIds[name];
       std::vector<std::string> linkLibraries;
+      bool managedRuntimeNeeded = false;
+      std::set<std::string> managedRuntimeDirectories;
       std::set<std::string> dependencyTasks(targetDeps.begin(),
                                             targetDeps.end());
       std::set<std::string> sdkLinkStack;
@@ -606,7 +611,8 @@ namespace vix::cli::project::native
           const auto &library = sdkUsage->managedLibraries.at(managed);
           linkLibraries.push_back(library.string());
           linkInputs.push_back(library);
-          linkLibraries.push_back("-Wl,-rpath," + library.parent_path().string());
+          managedRuntimeNeeded = true;
+          managedRuntimeDirectories.insert(library.parent_path().string());
         }
         linkLibraries.insert(linkLibraries.end(), component.linkOptions.begin(),
                              component.linkOptions.end());
@@ -650,6 +656,16 @@ namespace vix::cli::project::native
         appendSdkLink(requirement.component);
       if (!plan.issues.empty())
         return false;
+      if (managedRuntimeNeeded && target.kind != TargetKind::static_library)
+      {
+#if defined(__linux__)
+        linkLibraries.push_back("-Wl,-rpath,$ORIGIN/.vix-runtime/" +
+                                sdkUsage->fingerprint);
+#else
+        for (const auto &directory : managedRuntimeDirectories)
+          linkLibraries.push_back("-Wl,-rpath," + directory);
+#endif
+      }
 
       std::vector<std::string> linkArgv;
       if (target.kind == TargetKind::static_library)
@@ -878,6 +894,66 @@ namespace vix::cli::project::native
         }
       }
     }
+#if defined(__linux__)
+    if (plan.sdkUsage && !plan.sdkUsage->managedLibraries.empty())
+    {
+      bool needsManagedRuntime = false;
+      const std::string requiredPath = "$ORIGIN/.vix-runtime/" +
+                                       plan.sdkUsage->fingerprint;
+      for (const auto &artifact : plan.artifacts)
+      {
+        if (artifact.kind != TargetKind::executable &&
+            artifact.kind != TargetKind::shared_library)
+          continue;
+        fs::path candidate = artifact.path;
+        for (const auto &publication : plan.publications)
+          if (publication.finalPath == artifact.path)
+          {
+            candidate = publication.temporaryPath;
+            break;
+          }
+        std::string inspectionError;
+        const auto dynamic = build::inspect_elf_dynamic(candidate, inspectionError);
+        if (!dynamic)
+        {
+          diagnostic = "native artifact runtime inspection failed for " +
+                       artifact.target + ": " + inspectionError;
+          discard_unpublished();
+          return false;
+        }
+        bool needsArtifactRuntime = false;
+        for (const auto &[name, library] : plan.sdkUsage->managedLibraries)
+        {
+          (void)name;
+          if (dynamic->needs_library(library.filename().string()))
+            needsArtifactRuntime = true;
+        }
+        if (needsArtifactRuntime && !dynamic->has_search_path(requiredPath))
+        {
+          diagnostic = "native artifact lacks its relative SDK runtime search path: " +
+                       artifact.target;
+          discard_unpublished();
+          return false;
+        }
+        needsManagedRuntime = needsManagedRuntime || needsArtifactRuntime;
+      }
+      if (needsManagedRuntime)
+      {
+        build::SdkRuntimeBundle bundle;
+        bundle.sdkFingerprint = plan.sdkUsage->fingerprint;
+        for (const auto &[name, library] : plan.sdkUsage->managedLibraries)
+        {
+          (void)name;
+          bundle.libraries.emplace(library.filename().string(), library);
+        }
+        if (!build::publish_sdk_runtime_bundle(plan.buildRoot, bundle, diagnostic))
+        {
+          discard_unpublished();
+          return false;
+        }
+      }
+    }
+#endif
     for (const auto &publication : plan.publications)
     {
       std::error_code ec;

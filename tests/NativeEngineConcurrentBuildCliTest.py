@@ -168,6 +168,202 @@ class ConcurrentNativeBuild(unittest.TestCase):
             self.assertEqual((executed.returncode, executed.stdout),
                              (0, b"SOURCE_FINAL\n"), executed.stderr)
 
+    def test_header_change_during_compile_preserves_previous_artifact(self):
+        with tempfile.TemporaryDirectory(prefix="vix-native-header-edit-") as temporary:
+            root = Path(temporary)
+            project = root / "project"
+            project.mkdir()
+            (root / "home").mkdir()
+            (project / "vix.toml").write_text(
+                'format = 1\n[project]\nname = "header-edit"\n'
+                '[[targets]]\nname = "app"\nkind = "executable"\n'
+                'sources = ["main.cpp"]\n'
+            )
+            source = project / "main.cpp"
+            source.write_text(
+                '#include "value.hpp"\n#include <cstdio>\n'
+                'int main() { std::puts(VALUE); }\n'
+            )
+            header = project / "value.hpp"
+            header.write_text('#define VALUE "HEADER_OLD"\n')
+            marker = root / "compiler-finished"
+            trigger = root / "delay-compiler-exit"
+            wrapper = root / "pause-after-compile"
+            wrapper.write_text(
+                '#!/bin/sh\n'
+                'for argument do\n'
+                '  if [ "$argument" = -c ]; then\n'
+                '    /usr/bin/g++ "$@" || exit $?\n'
+                f'    if [ -f "{trigger}" ]; then\n'
+                f'      touch "{marker}"\n'
+                '      sleep 2\n'
+                '    fi\n'
+                '    exit 0\n'
+                '  fi\n'
+                'done\n'
+                'exec /usr/bin/g++ "$@"\n'
+            )
+            wrapper.chmod(0o755)
+            environment = dict(os.environ, HOME=str(root / "home"),
+                               VIX_NATIVE_ENGINE_PLANNER="1", CXX=str(wrapper),
+                               NO_COLOR="1", CCACHE_DISABLE="1")
+            argv = [VIX, "build", "app"]
+            primed = subprocess.run(argv, cwd=project, env=environment,
+                                    capture_output=True, timeout=30, check=False)
+            self.assertEqual(primed.returncode, 0, (primed.stdout, primed.stderr))
+            artifacts = list((project / ".vix" / "build").glob("*/backend/app"))
+            self.assertEqual(len(artifacts), 1, artifacts)
+            artifact = artifacts[0]
+            prior = hashlib.sha256(artifact.read_bytes()).hexdigest()
+
+            source.write_text(source.read_text() + "\n// force recompilation\n")
+            original_mtime = header.stat().st_mtime_ns
+            trigger.touch()
+            rebuilding = subprocess.Popen(argv, cwd=project, env=environment,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 20
+                while not marker.exists() and rebuilding.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(marker.exists(), "compiler did not finish before header edit")
+                header.write_text('#define VALUE "HEADER_FINAL"\n')
+                os.utime(header, ns=(original_mtime, original_mtime))
+                stdout, stderr = rebuilding.communicate(timeout=30)
+                self.assertNotEqual(rebuilding.returncode, 0, (stdout, stderr))
+                self.assertIn(b"dependency changed during compilation", stderr)
+                self.assertEqual(hashlib.sha256(artifact.read_bytes()).hexdigest(), prior,
+                                 "a concurrent header edit replaced the prior executable")
+                self.assertFalse(list((project / ".vix" / "build").rglob("*.vix-tmp-*")))
+            finally:
+                if rebuilding.poll() is None:
+                    rebuilding.kill()
+                    rebuilding.communicate(timeout=5)
+
+            trigger.unlink()
+            rebuilt = subprocess.run(argv, cwd=project, env=environment,
+                                     capture_output=True, timeout=30, check=False)
+            self.assertEqual(rebuilt.returncode, 0, (rebuilt.stdout, rebuilt.stderr))
+            executed = subprocess.run([artifact], cwd=project, capture_output=True,
+                                      timeout=10, check=False)
+            self.assertEqual((executed.returncode, executed.stdout),
+                             (0, b"HEADER_FINAL\n"), executed.stderr)
+
+            fresh = root / "first-build"
+            fresh.mkdir()
+            (fresh / "vix.toml").write_text((project / "vix.toml").read_text())
+            (fresh / "main.cpp").write_text(source.read_text())
+            fresh_header = fresh / "value.hpp"
+            fresh_header.write_text('#define VALUE "FIRST_OLD"\n')
+            marker.unlink()
+            trigger.touch()
+            first_build = subprocess.Popen(argv, cwd=fresh, env=environment,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 20
+                while not marker.exists() and first_build.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(marker.exists(), "first compiler did not finish before header edit")
+                fresh_header.write_text('#define VALUE "FIRST_FINAL"\n')
+                stdout, stderr = first_build.communicate(timeout=30)
+                self.assertNotEqual(first_build.returncode, 0, (stdout, stderr))
+                self.assertIn(b"dependency changed during compilation", stderr)
+                self.assertFalse(list((fresh / ".vix" / "build").glob("*/backend/app")))
+            finally:
+                if first_build.poll() is None:
+                    first_build.kill()
+                    first_build.communicate(timeout=5)
+            trigger.unlink()
+            retried = subprocess.run(argv, cwd=fresh, env=environment,
+                                     capture_output=True, timeout=30, check=False)
+            self.assertEqual(retried.returncode, 0, (retried.stdout, retried.stderr))
+            fresh_artifact = next((fresh / ".vix" / "build").glob("*/backend/app"))
+            fresh_run = subprocess.run([fresh_artifact], cwd=fresh, capture_output=True,
+                                       timeout=10, check=False)
+            self.assertEqual((fresh_run.returncode, fresh_run.stdout),
+                             (0, b"FIRST_FINAL\n"), fresh_run.stderr)
+
+    def test_new_include_candidate_during_compile_preserves_previous_artifact(self):
+        with tempfile.TemporaryDirectory(prefix="vix-native-include-edit-") as temporary:
+            root = Path(temporary)
+            project = root / "project"
+            project.mkdir()
+            (root / "home").mkdir()
+            high = project / "inc_high"
+            low = project / "inc_low"
+            high.mkdir()
+            low.mkdir()
+            (project / "vix.toml").write_text(
+                'format = 1\n[project]\nname = "include-edit"\n'
+                '[[targets]]\nname = "app"\nkind = "executable"\n'
+                'sources = ["main.cpp"]\n'
+                '[targets.includes]\nprivate = ["inc_high", "inc_low"]\n'
+            )
+            source = project / "main.cpp"
+            source.write_text(
+                '#include <choice.hpp>\n#include <cstdio>\n'
+                'int main() { std::puts(CHOICE); }\n'
+            )
+            (low / "choice.hpp").write_text('#define CHOICE "LOW"\n')
+            marker = root / "compiler-finished"
+            trigger = root / "delay-compiler-exit"
+            wrapper = root / "pause-after-compile"
+            wrapper.write_text(
+                '#!/bin/sh\n'
+                'for argument do\n'
+                '  if [ "$argument" = -c ]; then\n'
+                '    /usr/bin/g++ "$@" || exit $?\n'
+                f'    if [ -f "{trigger}" ]; then\n'
+                f'      touch "{marker}"\n'
+                '      sleep 2\n'
+                '    fi\n'
+                '    exit 0\n'
+                '  fi\n'
+                'done\n'
+                'exec /usr/bin/g++ "$@"\n'
+            )
+            wrapper.chmod(0o755)
+            environment = dict(os.environ, HOME=str(root / "home"),
+                               VIX_NATIVE_ENGINE_PLANNER="1", CXX=str(wrapper),
+                               NO_COLOR="1", CCACHE_DISABLE="1")
+            argv = [VIX, "build", "app"]
+            primed = subprocess.run(argv, cwd=project, env=environment,
+                                    capture_output=True, timeout=30, check=False)
+            self.assertEqual(primed.returncode, 0, (primed.stdout, primed.stderr))
+            artifacts = list((project / ".vix" / "build").glob("*/backend/app"))
+            self.assertEqual(len(artifacts), 1, artifacts)
+            artifact = artifacts[0]
+            prior = hashlib.sha256(artifact.read_bytes()).hexdigest()
+
+            source.write_text(source.read_text() + "\n// force recompilation\n")
+            trigger.touch()
+            rebuilding = subprocess.Popen(argv, cwd=project, env=environment,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 20
+                while not marker.exists() and rebuilding.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(marker.exists(), "compiler did not finish before new candidate")
+                (high / "choice.hpp").write_text('#define CHOICE "HIGH"\n')
+                stdout, stderr = rebuilding.communicate(timeout=30)
+                self.assertNotEqual(rebuilding.returncode, 0, (stdout, stderr))
+                self.assertIn(b"include search path changed during compilation", stderr)
+                self.assertEqual(hashlib.sha256(artifact.read_bytes()).hexdigest(), prior,
+                                 "a new include candidate replaced the prior executable")
+                self.assertFalse(list((project / ".vix" / "build").rglob("*.vix-tmp-*")))
+            finally:
+                if rebuilding.poll() is None:
+                    rebuilding.kill()
+                    rebuilding.communicate(timeout=5)
+
+            trigger.unlink()
+            rebuilt = subprocess.run(argv, cwd=project, env=environment,
+                                     capture_output=True, timeout=30, check=False)
+            self.assertEqual(rebuilt.returncode, 0, (rebuilt.stdout, rebuilt.stderr))
+            executed = subprocess.run([artifact], cwd=project, capture_output=True,
+                                      timeout=10, check=False)
+            self.assertEqual((executed.returncode, executed.stdout),
+                             (0, b"HIGH\n"), executed.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

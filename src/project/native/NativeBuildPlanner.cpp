@@ -546,8 +546,9 @@ namespace vix::cli::project::native
         argv.insert(argv.end(), {"-MD", "-MP", "-MF", depfile.string(), "-MQ",
                                  object.string(), "-c", source.string(), "-o",
                                  object.string()});
-        const std::string cmdHash = sha256_hex(
-            command_hash(argv) + include_directory_identity(includeDirectories));
+        const std::string includeIdentity =
+            include_directory_identity(includeDirectories);
+        const std::string cmdHash = sha256_hex(command_hash(argv) + includeIdentity);
 
         vix::engine::BuildTask cacheTask;
         cacheTask.id = "compile:" + name + ":" + std::to_string(index);
@@ -594,6 +595,30 @@ namespace vix::cli::project::native
                                    source.string());
           return false;
         }
+        const auto dependencyObservationTime = fs::file_time_type::clock::now();
+        std::vector<NativeBuildPlan::Publication::DependencySnapshot>
+            dependencySnapshots;
+        for (const auto &dependency : dependencies)
+        {
+          const auto modifiedBefore = fs::last_write_time(dependency, ec);
+          if (ec)
+          {
+            plan.issues.emplace_back("cannot snapshot native dependency before compilation: " +
+                                     dependency.string());
+            return false;
+          }
+          const auto contentHash =
+              vix::engine::ObjectCache::compute_input_hash(dependency, {});
+          const auto modifiedAfter = fs::last_write_time(dependency, ec);
+          if (ec || modifiedBefore != modifiedAfter)
+          {
+            plan.issues.emplace_back("native dependency changed while creating the build plan: " +
+                                     dependency.string());
+            return false;
+          }
+          dependencySnapshots.push_back(
+              {dependency, contentHash, modifiedAfter});
+        }
         const fs::path temporaryObject =
             object.string() + ".vix-tmp-" + operation;
         const fs::path temporaryDepfile =
@@ -626,6 +651,10 @@ namespace vix::cli::project::native
         publication.source = source;
         publication.sourceInputHashAtPlan = sourceInputHash;
         publication.sourceModifiedAtPlan = sourceModifiedAfter;
+        publication.dependencyObservationTime = dependencyObservationTime;
+        publication.dependenciesAtPlan = std::move(dependencySnapshots);
+        publication.includeDirectoriesAtPlan = includeDirectories;
+        publication.includeDirectoryIdentityAtPlan = includeIdentity;
         publication.commandHash = cmdHash;
         publication.buildFingerprint = buildFingerprint;
         publication.compileObject = true;
@@ -958,6 +987,33 @@ namespace vix::cli::project::native
                        publication.taskId;
           discard_unpublished();
           return false;
+        }
+        if (include_directory_identity(publication.includeDirectoriesAtPlan) !=
+            publication.includeDirectoryIdentityAtPlan)
+        {
+          diagnostic = "native include search path changed during compilation: " +
+                       publication.source.string();
+          discard_unpublished();
+          return false;
+        }
+        for (const auto &dependency : dependencies)
+        {
+          const auto known = std::find_if(
+              publication.dependenciesAtPlan.begin(),
+              publication.dependenciesAtPlan.end(),
+              [&](const auto &snapshot) { return snapshot.path == dependency; });
+          const auto modified = fs::last_write_time(dependency, ec);
+          if (ec || (known == publication.dependenciesAtPlan.end()
+                         ? modified > publication.dependencyObservationTime
+                         : modified != known->modified ||
+                               vix::engine::ObjectCache::compute_input_hash(
+                                   dependency, {}) != known->contentHash))
+          {
+            diagnostic = "native dependency changed during compilation: " +
+                         dependency.string();
+            discard_unpublished();
+            return false;
+          }
         }
       }
     }

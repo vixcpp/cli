@@ -27,6 +27,12 @@ namespace vix::cli::project::native
   {
     struct Publication
     {
+      struct DependencySnapshot
+      {
+        std::filesystem::path path;
+        std::string contentHash;
+        std::filesystem::file_time_type modified{};
+      };
       std::string taskId;
       std::filesystem::path temporaryPath;
       std::filesystem::path finalPath;
@@ -35,6 +41,10 @@ namespace vix::cli::project::native
       std::filesystem::path source;
       std::string sourceInputHashAtPlan;
       std::filesystem::file_time_type sourceModifiedAtPlan{};
+      std::filesystem::file_time_type dependencyObservationTime{};
+      std::vector<DependencySnapshot> dependenciesAtPlan;
+      std::vector<std::filesystem::path> includeDirectoriesAtPlan;
+      std::string includeDirectoryIdentityAtPlan;
       std::string commandHash;
       std::string buildFingerprint;
       bool compileObject{false};

@@ -259,7 +259,14 @@ target="files"
         if rejected.returncode == 0 or b"unsupported native SDK metadata format" not in rejected.stderr:
             raise RuntimeError("unsupported SDK metadata format was accepted")
         prior_tls = hashlib.sha256((backend / "tls").read_bytes()).hexdigest()
-        managed_ssl = next((backend / ".vix-runtime").rglob("libssl.so.3"))
+        tls_dynamic = subprocess.check_output(["/usr/bin/readelf", "-d", str(backend / "tls")],
+                                              text=True)
+        runtime_path = re.search(r"\$ORIGIN/(\.vix-runtime/[^:\]]+)", tls_dynamic)
+        if runtime_path is None:
+            raise RuntimeError("native TLS artifact has no managed runtime search path")
+        managed_ssl = backend / runtime_path.group(1) / "libssl.so.3"
+        if not managed_ssl.is_file():
+            raise RuntimeError("native TLS artifact's managed SSL library is missing")
         with managed_ssl.open("ab") as output:
             output.write(b"tampered by native runtime regression")
         rejected = subprocess.run([str(cli), "build", "tls"], cwd=project,

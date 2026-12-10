@@ -20,10 +20,12 @@
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/engine/Process.hpp>
 #include <vix/engine/Engine.hpp>
+#include <vix/engine/InterruptionScope.hpp>
 #include <vix/engine/Preset.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -32,6 +34,7 @@
 #include <map>
 #include <regex>
 #include <set>
+#include <thread>
 #include <utility>
 
 #if defined(__linux__)
@@ -61,10 +64,49 @@ namespace vix::cli::project::native
         if (ec) return;
         descriptor_ = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY |
                              O_CLOEXEC | O_NOFOLLOW);
-        if (descriptor_ >= 0 && ::flock(descriptor_, LOCK_EX) != 0)
+        if (descriptor_ < 0) return;
+        if (::flock(descriptor_, LOCK_EX | LOCK_NB) == 0) return;
+        if (errno != EWOULDBLOCK && errno != EAGAIN && errno != EINTR)
         {
           ::close(descriptor_);
           descriptor_ = -1;
+          return;
+        }
+
+        vix::engine::InterruptionScope signals(true);
+        if (!signals.valid())
+        {
+          ::close(descriptor_);
+          descriptor_ = -1;
+          return;
+        }
+        for (;;)
+        {
+          if (signals.signal() != 0)
+          {
+            cancelled_ = true;
+            ::close(descriptor_);
+            descriptor_ = -1;
+            return;
+          }
+          if (::flock(descriptor_, LOCK_EX | LOCK_NB) == 0)
+          {
+            if (signals.signal() != 0)
+            {
+              cancelled_ = true;
+              (void)::flock(descriptor_, LOCK_UN);
+              ::close(descriptor_);
+              descriptor_ = -1;
+            }
+            return;
+          }
+          if (errno != EWOULDBLOCK && errno != EAGAIN && errno != EINTR)
+          {
+            ::close(descriptor_);
+            descriptor_ = -1;
+            return;
+          }
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
       }
       NativeEngineBuildLock(const NativeEngineBuildLock &) = delete;
@@ -78,9 +120,11 @@ namespace vix::cli::project::native
         }
       }
       bool valid() const { return descriptor_ >= 0; }
+      bool cancelled() const { return cancelled_; }
 
     private:
       int descriptor_{-1};
+      bool cancelled_{false};
     };
 #endif
 
@@ -1101,8 +1145,17 @@ namespace vix::cli::project::native
 #if defined(__linux__)
       NativeEngineBuildLock buildLock(root);
       if (!buildLock.valid())
+      {
+        if (buildLock.cancelled())
+        {
+          auto cancelled = failure("native Engine build cancelled while waiting for the build lock",
+                                   130, NativeDevelopmentErrorCode::process_execution_failure);
+          cancelled.cancelled = true;
+          return cancelled;
+        }
         return failure("cannot lock native Engine build-state root", 1,
                        NativeDevelopmentErrorCode::build_failure);
+      }
 #endif
       const auto toolchain = native_toolchain_identity(root);
       if (toolchain.compilerFamily != "gcc" && toolchain.compilerFamily != "clang")

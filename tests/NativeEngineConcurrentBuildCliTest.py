@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,7 @@ class ConcurrentNativeBuild(unittest.TestCase):
             first = subprocess.Popen(argv, cwd=project, env=environment,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             second = None
+            waiting = None
             try:
                 deadline = time.monotonic() + 20
                 while not marker.exists() and first.poll() is None and time.monotonic() < deadline:
@@ -60,6 +62,16 @@ class ConcurrentNativeBuild(unittest.TestCase):
                 time.sleep(0.1)
                 self.assertIsNone(first.poll(), "first build ended before overlap")
                 self.assertIsNone(second.poll(), "second build did not wait for publication")
+                waiting = subprocess.Popen(argv, cwd=project, env=environment,
+                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                           start_new_session=True)
+                time.sleep(0.1)
+                self.assertIsNone(waiting.poll(), "third build did not reach the lock wait")
+                os.killpg(waiting.pid, signal.SIGINT)
+                waiting_out, waiting_err = waiting.communicate(timeout=5)
+                self.assertEqual(waiting.returncode, 130, (waiting_out, waiting_err))
+                self.assertIn(b"Cancelled", waiting_err)
+                self.assertNotIn(b"error[B0000]", waiting_err)
                 first_out, first_err = first.communicate(timeout=30)
                 second_out, second_err = second.communicate(timeout=30)
                 self.assertEqual(first.returncode, 0, (first_out, first_err))
@@ -75,7 +87,7 @@ class ConcurrentNativeBuild(unittest.TestCase):
                 self.assertEqual((executed.returncode, executed.stdout),
                                  (0, b"NATIVE_CONCURRENT_OK\n"), executed.stderr)
             finally:
-                for child in (second, first):
+                for child in (waiting, second, first):
                     if child is not None and child.poll() is None:
                         child.kill()
                         child.communicate(timeout=5)

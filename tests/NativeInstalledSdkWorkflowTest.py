@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -269,6 +270,31 @@ target="files"
                 if direct.returncode or (name == "tls_shared_app" and
                                          b"TLS_SHARED_OK" not in direct.stdout):
                     raise RuntimeError(f"Clang {name} executable did not run independently")
+            cross_project = workspace / "unsupported cross target"
+            cross_project.mkdir()
+            (cross_project / "vix.toml").write_text(
+                'format=1\n[project]\nname="cross-target"\n'
+                '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n'
+            )
+            (cross_project / "main.cpp").write_text('int main() { return 0; }\n')
+            cross_compiler = workspace / "clang-aarch64"
+            cross_compiler.write_text(
+                '#!/bin/sh\nexec ' + shlex.quote(clang) +
+                ' --target=aarch64-linux-gnu "$@"\n'
+            )
+            cross_compiler.chmod(0o755)
+            cross_env = dict(environment, CXX=str(cross_compiler))
+            cross_result = subprocess.run([str(cli), "build", "app"],
+                                          cwd=cross_project, env=cross_env,
+                                          capture_output=True, timeout=30)
+            observations.append({"case": "clang-cross-target-rejected",
+                                 "status": cross_result.returncode,
+                                 "stdout": cross_result.stdout.decode(errors="replace"),
+                                 "stderr": cross_result.stderr.decode(errors="replace")})
+            if cross_result.returncode == 0 or \
+                    b"requires a Linux compiler targeting the host architecture" not in cross_result.stderr or \
+                    list((cross_project / ".vix/build").rglob("backend/app")):
+                raise RuntimeError("private native planner accepted an unqualified cross target")
         if args.trace:
             trace = (workspace / "build.execve").read_text()
             if re.search(r'execve\("[^"]*/(?:cmake|ninja)"', trace, re.IGNORECASE):

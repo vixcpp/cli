@@ -130,6 +130,7 @@ def inspect_artifacts(project, backend, records, environment):
 def qualify(cli, root):
     records = []
     binaries = {}
+    test_working_directories = {}
     for backend in ('production', 'private'):
         project = root / backend / 'project with spaces'
         write_project(project)
@@ -184,18 +185,125 @@ def qualify(cli, root):
         else:
             require('CTest failed with status' in failed['stderr'],
                     'generated-CMake failure was given the wrong runner identity')
+        with (project / 'vix.toml').open('a') as manifest:
+            manifest.write('[[targets]]\nname="cwd_probe"\nkind="executable"\n'
+                           'sources=["cwd_probe.cpp"]\n[[tests]]\n'
+                           'name="cwd-test"\ntarget="cwd_probe"\n')
+        (project / 'cwd_probe.cpp').write_text(
+            '#include <fstream>\nint main() { std::ofstream("cwd-marker.txt") << "CWD_OK"; }\n')
+        command('test_working_directory',
+                ['test', 'cwd-test', '--diagnostics=off'])
+        markers = list(project.rglob('cwd-marker.txt'))
+        require(len(markers) == 1, f"{backend}: test marker location is ambiguous")
+        test_working_directories[backend] = str(markers[0].relative_to(project))
         binaries[backend] = inspect_artifacts(project, backend, records, environment)
 
     (root / 'observations.json').write_text(json.dumps(
-        dict(cli=str(cli), commands=records, artifacts=binaries), indent=2))
+        dict(cli=str(cli), commands=records, artifacts=binaries,
+             test_working_directories=test_working_directories), indent=2))
     print(json.dumps(dict(result='PASS', commands=len(records),
                           backends=list(binaries), evidence=str(root / 'observations.json'))))
+
+
+def qualify_sdk(cli, sdk, root):
+    require(cli.parent.parent == sdk, 'installed CLI and adjacent SDK must match')
+    require((sdk / 'share/vix/native-sdk-usage.json').is_file(),
+            'installed native SDK metadata is missing')
+    fixture = Path(__file__).with_name('fixtures') / 'native_sdk'
+    http_source = Path(__file__).resolve().parents[3] / 'tests/sdk_http_consumer/main.cpp'
+    manifest = '''format = 1
+[project]
+name = "sdk-equivalence"
+[[targets]]
+name="files"
+kind="executable"
+sources=["files.cpp"]
+[targets.sdk]
+private=["Files"]
+[[targets]]
+name="network"
+kind="executable"
+sources=["network.cpp"]
+[targets.sdk]
+private=["Network"]
+[[targets]]
+name="http"
+kind="executable"
+sources=["http.cpp"]
+[targets.sdk]
+private=["HTTP"]
+[[targets]]
+name="tls_shared"
+kind="shared"
+sources=["shared_tls.cpp"]
+[targets.sdk]
+private=["TLS"]
+[[targets]]
+name="tls_shared_app"
+kind="executable"
+sources=["shared_tls_main.cpp"]
+[targets.uses]
+private=["tls_shared"]
+'''
+    records = []
+    dependencies = {}
+    for backend in ('production', 'private'):
+        project = root / ('sdk-' + backend) / 'project with spaces'
+        project.mkdir(parents=True)
+        (project / 'vix.toml').write_text(manifest)
+        for name in ('files', 'network', 'shared_tls', 'shared_tls_main'):
+            shutil.copy2(fixture / (name + '.cpp'), project / (name + '.cpp'))
+        shutil.copy2(http_source, project / 'http.cpp')
+        home = root / ('sdk-' + backend) / 'home'
+        home.mkdir()
+        environment = dict(os.environ, HOME=str(home), NO_COLOR='1')
+        for name in ('VIX_NATIVE_ENGINE_PLANNER', 'VIX_SELECTED_SDK_PREFIX',
+                     'CMAKE_PREFIX_PATH'):
+            environment.pop(name, None)
+        if backend == 'private':
+            environment['VIX_NATIVE_ENGINE_PLANNER'] = '1'
+        for target, marker in (('files', 'FILES_OK'),
+                               ('network', 'NETWORK_OK'),
+                               ('http', None),
+                               ('tls_shared_app', 'TLS_SHARED_OK')):
+            run(records, backend, 'build_' + target, [str(cli), 'build', target],
+                project, environment, 'Finished debug build')
+            run(records, backend, 'run_' + target,
+                [str(cli), 'run', target, '--diagnostics=off'],
+                project, environment, marker)
+
+        observed = {}
+        for target in ('files', 'network', 'http', 'libtls_shared.so'):
+            paths = [path for path in (project / '.vix/build').rglob(target)
+                     if path.is_file()]
+            require(len(paths) == 1, f'{backend}: expected one {target} artifact')
+            dynamic = subprocess.run(['readelf', '-d', str(paths[0])],
+                                     text=True, capture_output=True, check=True).stdout
+            needed = [line.strip() for line in dynamic.splitlines() if 'NEEDED' in line]
+            if target != 'libtls_shared.so':
+                require(not any('libssl.so' in line or 'libcrypto.so' in line
+                                for line in needed),
+                        f'{backend}: {target} acquired unrelated OpenSSL dependencies')
+            else:
+                require(any('libssl.so.3' in line for line in needed) and
+                        any('libcrypto.so.3' in line for line in needed),
+                        f'{backend}: TLS shared library lost managed OpenSSL dependencies')
+            observed[target] = dict(path=str(paths[0]), needed=needed,
+                                    runpath=next((line.strip() for line in dynamic.splitlines()
+                                                  if 'RUNPATH' in line or 'RPATH' in line), ''))
+        dependencies[backend] = observed
+    output = root / 'sdk_observations.json'
+    output.write_text(json.dumps(dict(commands=records, artifacts=dependencies), indent=2))
+    print(json.dumps(dict(result='PASS', sdk_commands=len(records),
+                          evidence=str(output))))
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--artifacts', type=Path)
+    parser.add_argument('--sdk', type=Path,
+                        help='compare target-scoped SDK consumers using the adjacent installed SDK')
     args = parser.parse_args()
     cli = args.cli.resolve(strict=True)
     require(shutil.which('readelf') is not None, 'readelf is required')
@@ -203,9 +311,14 @@ def main():
         root = args.artifacts.resolve()
         root.mkdir(parents=True, exist_ok=False)
         qualify(cli, root)
+        if args.sdk:
+            qualify_sdk(cli, args.sdk.resolve(strict=True), root)
     else:
         with tempfile.TemporaryDirectory(prefix='vix-native-equivalence-') as path:
-            qualify(cli, Path(path))
+            root = Path(path)
+            qualify(cli, root)
+            if args.sdk:
+                qualify_sdk(cli, args.sdk.resolve(strict=True), root)
 
 
 if __name__ == '__main__':

@@ -63,16 +63,28 @@ namespace vix::cli::project::native
     {
       std::vector<fs::path> candidates;
       std::set<fs::path> seen(includeDirectories.begin(), includeDirectories.end());
+      std::vector<std::string> prefixes;
+      prefixes.reserve(includeDirectories.size());
+      for (const auto &directory : includeDirectories)
+      {
+        auto prefix = directory.lexically_normal().generic_string();
+        if (!prefix.ends_with('/'))
+          prefix.push_back('/');
+        prefixes.push_back(std::move(prefix));
+      }
       for (const auto &dependency : dependencies)
+      {
+        const auto dep = dependency.lexically_normal().generic_string();
         for (std::size_t found = 1; found < includeDirectories.size(); ++found)
         {
-          const auto relative = dependency.lexically_relative(includeDirectories[found]);
-          if (relative.empty() || relative == "." ||
-              relative.begin()->string() == "..")
+          if (!dep.starts_with(prefixes[found]))
             continue;
-          const auto parent = relative.parent_path();
-          if (parent.empty())
+          const auto separator = dep.find_last_of('/');
+          if (separator == std::string::npos ||
+              separator < prefixes[found].size())
             continue;
+          const fs::path parent{dep.substr(prefixes[found].size(),
+                                           separator - prefixes[found].size())};
           for (std::size_t earlier = 0; earlier < found; ++earlier)
           {
             const auto candidate =
@@ -81,6 +93,7 @@ namespace vix::cli::project::native
               candidates.push_back(candidate);
           }
         }
+      }
       return candidates;
     }
 

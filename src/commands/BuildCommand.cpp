@@ -3186,38 +3186,18 @@ namespace vix::commands::BuildCommand
     static void present_native_build_output(std::string_view output,
                                             const std::optional<std::string> &requested,
                                             std::string_view profile,
-                                            std::chrono::steady_clock::duration elapsed)
+                                            std::chrono::steady_clock::duration elapsed,
+                                            const std::optional<std::string> &upToDateTarget)
     {
       build::BuildOutputParser parser;
       std::set<std::string> compiled;
       std::set<std::string> linked;
-      bool noWork = false;
-      std::string noWorkTarget;
+      bool noWork = upToDateTarget.has_value();
+      std::string noWorkTarget = upToDateTarget.value_or("");
       std::istringstream lines{std::string(output)};
       std::string line;
       while (std::getline(lines, line))
       {
-        constexpr std::string_view nativeEventPrefix{"VIX_NATIVE_EVENT|"};
-        if (line.starts_with(nativeEventPrefix))
-        {
-          const auto kindEnd = line.find('|', nativeEventPrefix.size());
-          if (kindEnd != std::string::npos)
-          {
-            const std::string kind = line.substr(nativeEventPrefix.size(),
-                                                 kindEnd - nativeEventPrefix.size());
-            const std::string subject = line.substr(kindEnd + 1);
-            if (kind == "compile" && !subject.empty() && compiled.insert(subject).second)
-              info("Compiling " + subject);
-            else if (kind == "link" && !subject.empty() && linked.insert(subject).second)
-              info("Linking " + subject);
-            else if (kind == "uptodate")
-            {
-              noWork = true;
-              noWorkTarget = subject;
-            }
-          }
-          continue;
-        }
         if (line == "ninja: no work to do.")
         {
           noWork = true;
@@ -5735,7 +5715,8 @@ namespace vix::commands::BuildCommand
           present_native_build_output(
               without_presented_compiler_findings(built.output, true),
               requestedBuildTarget, profile,
-              std::chrono::steady_clock::now() - nativeBuildStarted);
+              std::chrono::steady_clock::now() - nativeBuildStarted,
+              built.upToDateTarget);
           std::cerr << without_presented_compiler_findings(built.stderrOutput, true);
           std::string compilerOutput = built.output;
           compilerOutput += built.stderrOutput;

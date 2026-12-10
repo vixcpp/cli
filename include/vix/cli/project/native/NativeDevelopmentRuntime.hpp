@@ -50,6 +50,8 @@ namespace vix::cli::project::native
     NativeDevelopmentErrorCode code{NativeDevelopmentErrorCode::project_error};
     std::optional<project::ProjectError> projectError{};
     std::optional<std::filesystem::path> artifactPath{};
+    // Set only when the private native plan verified that no build tasks ran.
+    std::optional<std::string> upToDateTarget{};
     // Native CMake builds retain stdout and stderr independently. The complete
     // backend streams are stored in the generated build directory.
     std::string stderrOutput{};

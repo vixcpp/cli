@@ -135,6 +135,7 @@ BEFORE="$(stat -c '%i:%s:%Y' "$APP_ARTIFACT")"
 
 run_trace warm build app
 grep -Fq 'Up to date app' "$ROOT/warm.out" || fail "warm build did not report verified no-work"
+! grep -Fq 'VIX_NATIVE_EVENT|' "$ROOT/warm.out" "$ROOT/warm.err" || fail "planner status leaked into build output"
 AFTER="$(stat -c '%i:%s:%Y' "$APP_ARTIFACT")"
 [[ "$BEFORE" == "$AFTER" ]] || fail "warm build replaced the artifact"
 

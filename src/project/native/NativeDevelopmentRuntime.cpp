@@ -1259,15 +1259,14 @@ namespace vix::cli::project::native
       }
 
       std::ostringstream output;
-      if (plan.tasks.empty())
-        output << "VIX_NATIVE_EVENT|uptodate|" <<
-            (target ? *target : parsed.value->name) << "\n";
       for (const auto &taskResult : executed.taskResults)
       {
         if (!taskResult.stdoutEvidence.empty()) output << taskResult.stdoutEvidence;
         if (!taskResult.stderrEvidence.empty()) output << taskResult.stderrEvidence;
       }
       auto result = success(output.str());
+      if (plan.tasks.empty())
+        result.upToDateTarget = target ? *target : parsed.value->name;
       result.buildConfiguration = plan.configurationIdentity;
       if (target)
       {
@@ -1425,15 +1424,6 @@ namespace vix::cli::project::native
           ? failure("selected runnable target has no configured TargetArtifact", 1,
                     NativeDevelopmentErrorCode::artifact_unavailable)
           : prepared;
-    if (native_engine_planner_enabled())
-    {
-      std::istringstream lines{prepared.output};
-      std::ostringstream retained;
-      std::string line;
-      while (std::getline(lines, line))
-        if (!line.starts_with("VIX_NATIVE_EVENT|")) retained << line << '\n';
-      prepared.output = retained.str();
-    }
     std::vector<std::string> argv{prepared.artifactPath->string()};
     argv.insert(argv.end(), arguments.begin(), arguments.end());
     if (hooks && hooks->launch)

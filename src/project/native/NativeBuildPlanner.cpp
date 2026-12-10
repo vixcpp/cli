@@ -57,6 +57,33 @@ namespace vix::cli::project::native
       return material;
     }
 
+    std::vector<fs::path> include_candidate_directories(
+        const std::vector<fs::path> &includeDirectories,
+        const std::vector<fs::path> &dependencies)
+    {
+      std::vector<fs::path> candidates;
+      std::set<fs::path> seen(includeDirectories.begin(), includeDirectories.end());
+      for (const auto &dependency : dependencies)
+        for (std::size_t found = 1; found < includeDirectories.size(); ++found)
+        {
+          const auto relative = dependency.lexically_relative(includeDirectories[found]);
+          if (relative.empty() || relative == "." ||
+              relative.begin()->string() == "..")
+            continue;
+          const auto parent = relative.parent_path();
+          if (parent.empty())
+            continue;
+          for (std::size_t earlier = 0; earlier < found; ++earlier)
+          {
+            const auto candidate =
+                (includeDirectories[earlier] / parent).lexically_normal();
+            if (seen.insert(candidate).second)
+              candidates.push_back(candidate);
+          }
+        }
+      return candidates;
+    }
+
     std::string compiler_environment_identity()
     {
       std::string material;
@@ -559,11 +586,29 @@ namespace vix::cli::project::native
         std::vector<fs::path> dependencies;
         const bool haveDepfile =
             dependency_file_matches(depfile, source, object, dependencies);
+        const auto candidateDirectories =
+            include_candidate_directories(includeDirectories, dependencies);
+        std::error_code objectTimeError;
+        const auto objectModifiedBeforeCache =
+            fs::last_write_time(object, objectTimeError);
+        bool candidateDirectoryChanged = false;
+        if (!objectTimeError)
+          for (const auto &candidate : candidateDirectories)
+          {
+            std::error_code candidateError;
+            const auto candidateModified =
+                fs::last_write_time(candidate, candidateError);
+            if (!candidateError && candidateModified > objectModifiedBeforeCache)
+            {
+              candidateDirectoryChanged = true;
+              break;
+            }
+          }
         const auto cached = haveDepfile ? objectCache.resolve_compile_task(
                                               cacheTask, source, dependencies,
                                               object, depfile, buildFingerprint)
                                         : vix::engine::ObjectCacheResult{};
-        bool compileDirty = !cached.hit;
+        bool compileDirty = !cached.hit || candidateDirectoryChanged;
         if (!compileDirty)
           for (const auto &dependency : dependencies)
             if (older_than(object, dependency))
@@ -653,8 +698,13 @@ namespace vix::cli::project::native
         publication.sourceModifiedAtPlan = sourceModifiedAfter;
         publication.dependencyObservationTime = dependencyObservationTime;
         publication.dependenciesAtPlan = std::move(dependencySnapshots);
+        publication.includeSearchRootsAtPlan = includeDirectories;
         publication.includeDirectoriesAtPlan = includeDirectories;
-        publication.includeDirectoryIdentityAtPlan = includeIdentity;
+        publication.includeDirectoriesAtPlan.insert(
+            publication.includeDirectoriesAtPlan.end(),
+            candidateDirectories.begin(), candidateDirectories.end());
+        publication.includeDirectoryIdentityAtPlan =
+            include_directory_identity(publication.includeDirectoriesAtPlan);
         publication.commandHash = cmdHash;
         publication.buildFingerprint = buildFingerprint;
         publication.compileObject = true;
@@ -995,6 +1045,22 @@ namespace vix::cli::project::native
                        publication.source.string();
           discard_unpublished();
           return false;
+        }
+        for (const auto &candidate : include_candidate_directories(
+                 publication.includeSearchRootsAtPlan, dependencies))
+        {
+          if (std::find(publication.includeDirectoriesAtPlan.begin(),
+                        publication.includeDirectoriesAtPlan.end(), candidate) !=
+              publication.includeDirectoriesAtPlan.end())
+            continue;
+          const auto modified = fs::last_write_time(candidate, ec);
+          if (!ec && modified > publication.dependencyObservationTime)
+          {
+            diagnostic = "native include search path changed during compilation: " +
+                         publication.source.string();
+            discard_unpublished();
+            return false;
+          }
         }
         for (const auto &dependency : dependencies)
         {

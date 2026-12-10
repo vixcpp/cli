@@ -43,6 +43,7 @@ namespace vix::cli::project::native
       std::filesystem::file_time_type sourceModifiedAtPlan{};
       std::filesystem::file_time_type dependencyObservationTime{};
       std::vector<DependencySnapshot> dependenciesAtPlan;
+      std::vector<std::filesystem::path> includeSearchRootsAtPlan;
       std::vector<std::filesystem::path> includeDirectoriesAtPlan;
       std::string includeDirectoryIdentityAtPlan;
       std::string commandHash;

@@ -364,6 +364,136 @@ class ConcurrentNativeBuild(unittest.TestCase):
             self.assertEqual((executed.returncode, executed.stdout),
                              (0, b"HIGH\n"), executed.stderr)
 
+    def test_nested_include_candidate_invalidates_warm_and_dirty_build(self):
+        with tempfile.TemporaryDirectory(prefix="vix-native-nested-include-") as temporary:
+            root = Path(temporary)
+            project = root / "project"
+            project.mkdir()
+            (root / "home").mkdir()
+            high = project / "inc_high"
+            low = project / "inc_low"
+            (high / "sub").mkdir(parents=True)
+            (low / "sub").mkdir(parents=True)
+            (project / "vix.toml").write_text(
+                'format=1\n[project]\nname="nested-include"\n'
+                '[[targets]]\nname="app"\nkind="executable"\n'
+                'sources=["main.cpp"]\n[targets.includes]\n'
+                'private=["inc_high", "inc_low"]\n'
+            )
+            source = project / "main.cpp"
+            source.write_text(
+                '#include <sub/choice.hpp>\n#include <cstdio>\n'
+                'int main() { std::puts(CHOICE); }\n'
+            )
+            (low / "sub/choice.hpp").write_text('#define CHOICE "LOW"\n')
+            candidate = high / "sub/choice.hpp"
+            marker = root / "compiler-finished"
+            trigger = root / "delay-compiler-exit"
+            wrapper = root / "pause-after-compile"
+            wrapper.write_text(
+                '#!/bin/sh\nfor argument do\n'
+                '  if [ "$argument" = -c ]; then\n'
+                '    /usr/bin/g++ "$@" || exit $?\n'
+                f'    if [ -f "{trigger}" ]; then\n'
+                f'      touch "{marker}"\n'
+                '      sleep 2\n'
+                '    fi\n'
+                '    exit 0\n'
+                '  fi\n'
+                'done\nexec /usr/bin/g++ "$@"\n'
+            )
+            wrapper.chmod(0o755)
+            environment = dict(os.environ, HOME=str(root / "home"),
+                               VIX_NATIVE_ENGINE_PLANNER="1", CXX=str(wrapper),
+                               NO_COLOR="1", CCACHE_DISABLE="1")
+            argv = [VIX, "build", "app"]
+
+            def build():
+                return subprocess.run(argv, cwd=project, env=environment,
+                                      capture_output=True, timeout=30)
+
+            def output(artifact):
+                result = subprocess.run([artifact], cwd=project,
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout
+
+            initial = build()
+            self.assertEqual(initial.returncode, 0, (initial.stdout, initial.stderr))
+            artifact = next((project / ".vix/build").glob("*/backend/app"))
+            self.assertEqual(output(artifact), b"LOW\n")
+            root_mtime = high.stat().st_mtime_ns
+            candidate.write_text('#define CHOICE "HIGH"\n')
+            self.assertEqual(high.stat().st_mtime_ns, root_mtime)
+            changed = build()
+            self.assertEqual(changed.returncode, 0, (changed.stdout, changed.stderr))
+            self.assertIn(b"Compiling app", changed.stdout)
+            self.assertEqual(output(artifact), b"HIGH\n")
+
+            candidate.unlink()
+            reverted = build()
+            self.assertEqual(reverted.returncode, 0, (reverted.stdout, reverted.stderr))
+            self.assertEqual(output(artifact), b"LOW\n")
+            prior = hashlib.sha256(artifact.read_bytes()).hexdigest()
+            source.write_text(source.read_text() + "\n// force recompilation\n")
+            marker.unlink(missing_ok=True)
+            trigger.touch()
+            rebuilding = subprocess.Popen(argv, cwd=project, env=environment,
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 20
+                while not marker.exists() and rebuilding.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(marker.exists(), "compiler did not finish before nested candidate")
+                candidate.write_text('#define CHOICE "HIGH"\n')
+                self.assertEqual(high.stat().st_mtime_ns, root_mtime)
+                stdout, stderr = rebuilding.communicate(timeout=30)
+                self.assertNotEqual(rebuilding.returncode, 0, (stdout, stderr))
+                self.assertIn(b"include search path changed during compilation", stderr)
+                self.assertEqual(hashlib.sha256(artifact.read_bytes()).hexdigest(), prior)
+                self.assertFalse(list((project / ".vix/build").rglob("*.vix-tmp-*")))
+            finally:
+                if rebuilding.poll() is None:
+                    rebuilding.kill()
+                    rebuilding.communicate(timeout=5)
+            trigger.unlink()
+            final = build()
+            self.assertEqual(final.returncode, 0, (final.stdout, final.stderr))
+            self.assertEqual(output(artifact), b"HIGH\n")
+
+            fresh = root / "first-build"
+            fresh.mkdir()
+            (fresh / "vix.toml").write_text((project / "vix.toml").read_text())
+            (fresh / "main.cpp").write_text(source.read_text())
+            (fresh / "inc_high/sub").mkdir(parents=True)
+            (fresh / "inc_low/sub").mkdir(parents=True)
+            (fresh / "inc_low/sub/choice.hpp").write_text('#define CHOICE "LOW"\n')
+            fresh_candidate = fresh / "inc_high/sub/choice.hpp"
+            marker.unlink(missing_ok=True)
+            trigger.touch()
+            first = subprocess.Popen(argv, cwd=fresh, env=environment,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                deadline = time.monotonic() + 20
+                while not marker.exists() and first.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(marker.exists(), "first compiler did not finish before nested candidate")
+                fresh_candidate.write_text('#define CHOICE "HIGH"\n')
+                stdout, stderr = first.communicate(timeout=30)
+                self.assertNotEqual(first.returncode, 0, (stdout, stderr))
+                self.assertIn(b"include search path changed during compilation", stderr)
+                self.assertFalse(list((fresh / ".vix/build").rglob("backend/app")))
+            finally:
+                if first.poll() is None:
+                    first.kill()
+                    first.communicate(timeout=5)
+            trigger.unlink()
+            retried = subprocess.run(argv, cwd=fresh, env=environment,
+                                     capture_output=True, timeout=30)
+            self.assertEqual(retried.returncode, 0, (retried.stdout, retried.stderr))
+            fresh_artifact = next((fresh / ".vix/build").glob("*/backend/app"))
+            self.assertEqual(output(fresh_artifact), b"HIGH\n")
+
 
 if __name__ == "__main__":
     unittest.main()

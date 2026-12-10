@@ -114,8 +114,12 @@ namespace
     const std::vector<MaterializedLockedPackage> materialized{
       {a.id, *PackageContentId::parse(a.contentDigest), packageA},
       {b.id, *PackageContentId::parse(b.contentDigest), packageB}};
+    const auto neutral = resolve_package_build_graph(*appManifest.value,
+        projectRoot, lock, materialized);
+    assert(neutral.valid() && !neutral.cmakeLists);
     const auto graph = generate_package_build_graph(*appManifest.value, projectRoot, lock, materialized);
     assert(graph.valid() && graph.cmakeLists);
+    assert(neutral.resolvedTargets.size() == graph.resolvedTargets.size());
     assert(graph.cmakeLists->find((projectRoot / "main.cpp").generic_string()) != std::string::npos);
     assert(graph.cmakeLists->find((packageB / "include").generic_string()) != std::string::npos);
     assert(graph.cmakeLists->find("set(CMAKE_EXPORT_COMPILE_COMMANDS ON)") != std::string::npos);

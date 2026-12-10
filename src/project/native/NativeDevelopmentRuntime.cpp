@@ -1048,8 +1048,8 @@ namespace vix::cli::project::native
           mode, hooks, diagnostic, errorCode);
       if (!packages)
         return failure(std::move(diagnostic), 1, errorCode);
-      const auto graph = generate_package_build_graph(
-          *parsed.value, root, *lock, *packages, diagnosticMode);
+      const auto graph = resolve_package_build_graph(
+          *parsed.value, root, *lock, *packages);
       if (!graph.valid())
         return failure(graph.issues.empty() ? "verified native package graph is invalid" :
                        graph.issues.front().message, 2,

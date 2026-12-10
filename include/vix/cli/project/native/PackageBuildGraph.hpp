@@ -46,6 +46,13 @@ namespace vix::cli::project::native
 
   struct PackageBuildGraphResult
   {
+    struct CMakePackage
+    {
+      std::string nodeId;
+      std::filesystem::path sourceRoot;
+      std::string configName;
+      std::vector<std::string> exportedTargets;
+    };
     struct ResolvedTarget
     {
       std::string packageNodeId; // Empty only for the root project.
@@ -58,10 +65,19 @@ namespace vix::cli::project::native
       std::vector<InternalTargetUse> resolvedUses;
     };
     std::vector<ResolvedTarget> resolvedTargets;
+    std::vector<CMakePackage> cmakePackages;
     std::optional<std::string> cmakeLists;
     std::vector<PackageBuildGraphIssue> issues;
-    [[nodiscard]] bool valid() const noexcept { return cmakeLists.has_value() && issues.empty(); }
+    [[nodiscard]] bool valid() const noexcept { return issues.empty(); }
   };
+
+  // Validates the exact locked, materialized graph and resolves package-scoped
+  // target edges without emitting backend configuration or running a build.
+  [[nodiscard]] PackageBuildGraphResult resolve_package_build_graph(
+    const NativeProject &project,
+    const std::filesystem::path &projectRoot,
+    const Lockfile &lockfile,
+    const std::vector<MaterializedLockedPackage> &packages);
 
   // Emits CMake source for an already-locked, already-materialized graph. It
   // performs no acquisition, resolution, writes, or build execution. The

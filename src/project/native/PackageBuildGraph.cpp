@@ -208,10 +208,9 @@ namespace vix::cli::project::native
     }
   }
 
-  PackageBuildGraphResult generate_package_build_graph(const NativeProject &project,
+  PackageBuildGraphResult resolve_package_build_graph(const NativeProject &project,
     const std::filesystem::path &projectRoot, const Lockfile &lockfile,
-    const std::vector<MaterializedLockedPackage> &packages,
-    vix::engine::SanitizerMode diagnosticMode)
+    const std::vector<MaterializedLockedPackage> &packages)
   {
     PackageBuildGraphResult result;
     try
@@ -401,79 +400,20 @@ namespace vix::cli::project::native
         "declared CMake package target collides with a generated Vix target");
     if (!result.issues.empty()) return result;
 
-    std::ostringstream out;
-    out << "cmake_minimum_required(VERSION 3.20)\nproject(" << bracket(project.name)
-        << " LANGUAGES CXX)\nset(CMAKE_EXPORT_COMPILE_COMMANDS ON)\n";
-    if (diagnosticMode != vix::engine::SanitizerMode::None)
-      out << "if(NOT CMAKE_CXX_COMPILER_ID MATCHES \"GNU|Clang|AppleClang\")\n"
-          << "  message(FATAL_ERROR \"Vix diagnostic modes require GCC or Clang\")\n"
-          << "endif()\n";
-
     for (const auto &[id, package] : info)
-    {
-      (void)id;
-      if (std::holds_alternative<CMakeConfigIntegration>(package.contract.integration))
-        out << "list(PREPEND CMAKE_PREFIX_PATH " << bracket(package.root.generic_string()) << ")\n";
-    }
-
-    // Import CMake-config targets before any generated target links to them.
-    std::set<std::string> configs;
-    for (const auto &[id, package] : info)
-    {
-      (void)id;
-      if (const auto *integration = std::get_if<CMakeConfigIntegration>(&package.contract.integration))
-        configs.insert(integration->configName);
-    }
-    for (const auto &config : configs)
-      out << "unset(" << config << "_DIR CACHE)\nunset(" << config << "_DIR)\n"
-          << "find_package(" << config << " CONFIG REQUIRED PATHS "
-          << bracket(info.at(cmakeConfigOwners.at(config)).root.generic_string())
-          << " NO_DEFAULT_PATH)\n";
-    for (const auto &[id, package] : info)
-    {
       if (const auto *integration = std::get_if<CMakeConfigIntegration>(&package.contract.integration))
       {
-        for (const auto &[exportName, target] : package.exports)
+        PackageBuildGraphResult::CMakePackage resolved;
+        resolved.nodeId = id;
+        resolved.sourceRoot = package.root;
+        resolved.configName = integration->configName;
+        for (const auto &[name, target] : package.exports)
         {
-          (void)exportName;
-          out << "if(NOT TARGET " << target << ")\n  message(FATAL_ERROR " << bracket(
-            "package config " + integration->configName + " did not declare required target " + target)
-            << ")\nendif()\n";
+          (void)name;
+          resolved.exportedTargets.push_back(target);
         }
+        result.cmakePackages.push_back(std::move(resolved));
       }
-      (void)id;
-    }
-
-    // Standard is supplied by an installed SDK, never downloaded or embedded in the project.
-    // Plain C++ native projects remain usable when no SDK is installed.
-    out << "set(_vix_selected_sdk_prefix \"$ENV{VIX_SELECTED_SDK_PREFIX}\")\n"
-           "if(NOT _vix_selected_sdk_prefix STREQUAL \"\")\n"
-           "  get_filename_component(_vix_selected_vix_dir "
-           "\"${_vix_selected_sdk_prefix}/lib/cmake/Vix\" ABSOLUTE)\n"
-           "  if(NOT DEFINED Vix_DIR OR Vix_DIR STREQUAL \"\" OR Vix_DIR MATCHES \"-NOTFOUND$\" "
-           "OR\n"
-           "     (DEFINED VIX_SELECTED_SDK_PREFIX AND\n"
-           "      Vix_DIR STREQUAL \"${VIX_SELECTED_SDK_PREFIX}/lib/cmake/Vix\"))\n"
-           "    set(Vix_DIR \"${_vix_selected_vix_dir}\" CACHE PATH "
-           "\"Vix SDK selected by the running installation\" FORCE)\n"
-           "    set(VIX_SELECTED_SDK_PREFIX \"${_vix_selected_sdk_prefix}\" CACHE PATH "
-           "\"Vix SDK prefix selected by Vix\" FORCE)\n"
-           "  else()\n"
-           "    message(STATUS \"Preserving explicitly configured Vix_DIR: ${Vix_DIR}\")\n"
-           "  endif()\n"
-           "endif()\n";
-    out << "find_package(Vix CONFIG QUIET COMPONENTS Standard)\n";
-    for (const auto &[id, package] : info)
-      if (package.project)
-        for (const auto &target : package.project->targets)
-          append_target(out, target, package.root, scoped_target(id, target.name),
-                        package.project->cxxStandard, result, diagnosticMode);
-    for (const auto &target : project.targets) append_target(out, target, root, target.name, project.cxxStandard, result, diagnosticMode);
-    if (!result.issues.empty()) return result;
-    for (const auto &target : project.targets)
-      out << "if(TARGET vix::vix_standard)\n  target_link_libraries(" << target.name << " "
-          << (target.kind == TargetKind::interface_library ? "INTERFACE" : "PRIVATE")
-          << " vix::vix_standard)\nendif()\n";
 
     auto package_target = [&](const std::string &nodeId, const std::string &alias, const std::string &exportName)
       -> std::optional<std::string>
@@ -507,7 +447,6 @@ namespace vix::cli::project::native
         {
           const auto to = rootProject ? use.target : scoped_target(nodeId, use.target);
           resolved.resolvedUses.push_back({use.visibility, to});
-          out << "target_link_libraries(" << from << " " << visibility_name(use.visibility) << " " << to << ")\n";
         }
         for (const auto &use : target.packageUses)
         {
@@ -532,7 +471,6 @@ namespace vix::cli::project::native
           else
           {
             resolved.resolvedUses.push_back({use.visibility, *to});
-            out << "target_link_libraries(" << from << " " << visibility_name(use.visibility) << " " << *to << ")\n";
           }
         }
         result.resolvedTargets.push_back(std::move(resolved));
@@ -544,7 +482,6 @@ namespace vix::cli::project::native
 
     if (!project.tests.empty())
     {
-      out << "enable_testing()\n";
       std::set<std::string> testNames;
       std::set<std::string> rootTargetNames;
       for (const auto &target : project.targets) rootTargetNames.insert(target.name);
@@ -557,13 +494,9 @@ namespace vix::cli::project::native
             "test registration is duplicate or references an unavailable root target");
           continue;
         }
-        out << "add_test(NAME " << bracket(test.name) << " COMMAND $<TARGET_FILE:"
-            << test.target << ">)\n";
       }
     }
 
-    if (!result.issues.empty()) return result;
-    result.cmakeLists = out.str();
     return result;
     }
     catch (const std::exception &error)
@@ -572,5 +505,81 @@ namespace vix::cli::project::native
         std::string{"filesystem or metadata inspection failed: "} + error.what());
       return result;
     }
+  }
+
+  PackageBuildGraphResult generate_package_build_graph(const NativeProject &project,
+    const std::filesystem::path &projectRoot, const Lockfile &lockfile,
+    const std::vector<MaterializedLockedPackage> &packages,
+    vix::engine::SanitizerMode diagnosticMode)
+  {
+    auto result = resolve_package_build_graph(project, projectRoot, lockfile, packages);
+    if (!result.valid()) return result;
+
+    std::ostringstream out;
+    out << "cmake_minimum_required(VERSION 3.20)\nproject(" << bracket(project.name)
+        << " LANGUAGES CXX)\nset(CMAKE_EXPORT_COMPILE_COMMANDS ON)\n";
+    if (diagnosticMode != vix::engine::SanitizerMode::None)
+      out << "if(NOT CMAKE_CXX_COMPILER_ID MATCHES \"GNU|Clang|AppleClang\")\n"
+          << "  message(FATAL_ERROR \"Vix diagnostic modes require GCC or Clang\")\n"
+          << "endif()\n";
+
+    std::map<std::string, std::filesystem::path> configs;
+    for (const auto &package : result.cmakePackages)
+    {
+      out << "list(PREPEND CMAKE_PREFIX_PATH "
+          << bracket(package.sourceRoot.generic_string()) << ")\n";
+      configs.emplace(package.configName, package.sourceRoot);
+    }
+    for (const auto &[name, root] : configs)
+      out << "unset(" << name << "_DIR CACHE)\nunset(" << name << "_DIR)\n"
+          << "find_package(" << name << " CONFIG REQUIRED PATHS "
+          << bracket(root.generic_string()) << " NO_DEFAULT_PATH)\n";
+    for (const auto &package : result.cmakePackages)
+      for (const auto &target : package.exportedTargets)
+        out << "if(NOT TARGET " << target << ")\n  message(FATAL_ERROR " << bracket(
+          "package config " + package.configName + " did not declare required target " + target)
+          << ")\nendif()\n";
+
+    // Standard remains an optional installed SDK interface target for plain C++.
+    out << "set(_vix_selected_sdk_prefix \"$ENV{VIX_SELECTED_SDK_PREFIX}\")\n"
+           "if(NOT _vix_selected_sdk_prefix STREQUAL \"\")\n"
+           "  get_filename_component(_vix_selected_vix_dir "
+           "\"${_vix_selected_sdk_prefix}/lib/cmake/Vix\" ABSOLUTE)\n"
+           "  if(NOT DEFINED Vix_DIR OR Vix_DIR STREQUAL \"\" OR Vix_DIR MATCHES \"-NOTFOUND$\" "
+           "OR\n"
+           "     (DEFINED VIX_SELECTED_SDK_PREFIX AND\n"
+           "      Vix_DIR STREQUAL \"${VIX_SELECTED_SDK_PREFIX}/lib/cmake/Vix\"))\n"
+           "    set(Vix_DIR \"${_vix_selected_vix_dir}\" CACHE PATH "
+           "\"Vix SDK selected by the running installation\" FORCE)\n"
+           "    set(VIX_SELECTED_SDK_PREFIX \"${_vix_selected_sdk_prefix}\" CACHE PATH "
+           "\"Vix SDK prefix selected by Vix\" FORCE)\n"
+           "  else()\n"
+           "    message(STATUS \"Preserving explicitly configured Vix_DIR: ${Vix_DIR}\")\n"
+           "  endif()\n"
+           "endif()\n";
+    out << "find_package(Vix CONFIG QUIET COMPONENTS Standard)\n";
+
+    for (const auto &entry : result.resolvedTargets)
+      append_target(out, entry.target, entry.sourceRoot, entry.buildName,
+                    entry.projectStandard, result, diagnosticMode);
+    if (!result.valid()) return result;
+    for (const auto &target : project.targets)
+      out << "if(TARGET vix::vix_standard)\n  target_link_libraries(" << target.name << " "
+          << (target.kind == TargetKind::interface_library ? "INTERFACE" : "PRIVATE")
+          << " vix::vix_standard)\nendif()\n";
+    for (const auto &entry : result.resolvedTargets)
+      for (const auto &use : entry.resolvedUses)
+        out << "target_link_libraries(" << entry.buildName << " "
+            << visibility_name(use.visibility) << " " << use.target << ")\n";
+
+    if (!project.tests.empty())
+    {
+      out << "enable_testing()\n";
+      for (const auto &test : project.tests)
+        out << "add_test(NAME " << bracket(test.name) << " COMMAND $<TARGET_FILE:"
+            << test.target << ">)\n";
+    }
+    result.cmakeLists = out.str();
+    return result;
   }
 } // namespace vix::cli::project::native

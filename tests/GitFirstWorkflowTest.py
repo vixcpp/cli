@@ -542,6 +542,16 @@ def main():
         )
         run("config-build-updated", "build", cwd=configured_consumer)
         run("config-run-updated", "run", "--diagnostics=off", cwd=configured_consumer)
+        marker_config.unlink()
+        private_result = run(
+            "config-private-native-rejected", "build", ok=False,
+            cwd=configured_consumer,
+            environment=dict(env, VIX_NATIVE_ENGINE_PLANNER="1"),
+        )
+        assert b"native Engine planner cannot consume external CMake target: Fixture::core" in private_result.stderr
+        assert not marker_config.exists(), "private planner executed CMake package metadata"
+        run("config-compatibility-after-private", "run", "--diagnostics=off",
+            cwd=configured_consumer)
         # Special content must not become a successful incomplete package.
         lfs = root / "repos/lfs"
         create(lfs, "lfs")

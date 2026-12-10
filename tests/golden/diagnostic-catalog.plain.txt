@@ -59,6 +59,10 @@ error[R3001]: Data race
   = related (conflicting access): previous write
   --> race.cpp:4
 
+error[R3002]: Mutex unlock without ownership
+
+error[R3003]: Lock-order inversion
+
 error[B1001]: Missing CMakeLists.txt
 
 error[T1001]: Compiler unavailable

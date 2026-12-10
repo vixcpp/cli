@@ -47,7 +47,9 @@ namespace vix::cli::errors
     {
       const std::string message = to_lower_ascii(err.message);
 
-      if (message.find("cout") == std::string::npos)
+      if (message.find("'cout'") == std::string::npos &&
+          message.find("‘cout’") == std::string::npos &&
+          message.find("std::cout") == std::string::npos)
         return false;
 
       const bool isUndeclared =
@@ -64,7 +66,7 @@ namespace vix::cli::errors
 
     std::string suggestion(const vix::cli::errors::CompilerError &) const override
     {
-      return "add #include <iostream> and use std::cout";
+      return "If you mean standard output, include <iostream> and use std::cout.";
     }
 
     bool handle(
@@ -73,7 +75,7 @@ namespace vix::cli::errors
     {
       (void)ctx;
       vix::cli::diagnostics::present_compiler_rule(err,
-          "std::cout is not available", suggestion(err));
+          "cout is not declared", suggestion(err));
 
       return true;
     }

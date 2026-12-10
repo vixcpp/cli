@@ -150,12 +150,65 @@ class Cancellation(unittest.TestCase):
             os.killpg(process.pid, signal.SIGINT)
             stdout, stderr = process.communicate(timeout=10)
             self.assertEqual(process.returncode, 130, (stdout, stderr))
+            self.assertIn(b"Cancelled running program", stderr)
+            self.assertNotIn(b"Program interrupted by user", stdout + stderr)
             with self.assertRaises(ProcessLookupError):
                 os.kill(application_pid, 0)
         finally:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.communicate(timeout=5)
+
+    def test_application_exit_130_is_not_user_cancellation(self):
+        source = self.root / "exit130.cpp"
+        source.write_text(
+            '#include <cstdio>\nint main() { std::fputs("interrupted by user\\n", stderr); return 130; }\n'
+        )
+        result = subprocess.run(
+            [VIX, str(source), "--diagnostics=off"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=self.env, timeout=20, check=False,
+        )
+        self.assertEqual(result.returncode, 130, (result.stdout, result.stderr))
+        self.assertIn(b"interrupted by user", result.stderr)
+        self.assertIn(b"program exited with status 130", result.stderr)
+        self.assertNotIn(b"Cancelled", result.stdout + result.stderr)
+
+    def test_exited_application_does_not_wait_for_descendant_output_pipe(self):
+        source = self.root / "descendant.cpp"
+        source.write_text(
+            "#include <fstream>\n#include <unistd.h>\n"
+            'int main() { auto child = fork(); if (child == 0) { '
+            'std::ofstream("descendant.pid") << getpid(); sleep(8); _exit(0); } '
+            'std::ofstream("primary.started") << "ready"; return 0; }\n'
+        )
+        process = subprocess.Popen(
+            [VIX, "run", "descendant.cpp", "--diagnostics=off"],
+            cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=self.env, start_new_session=True,
+        )
+        descendant_pid = None
+        try:
+            marker = self.root / "primary.started"
+            pid_file = self.root / "descendant.pid"
+            deadline = time.monotonic() + 20
+            while (not marker.exists() or not pid_file.exists()) and \
+                    process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(marker.exists() and pid_file.exists(),
+                            "primary and descendant did not start")
+            descendant_pid = int(pid_file.read_text())
+            self.assertEqual(process.wait(timeout=3), 0,
+                             "Vix waited for a descendant's inherited output pipe")
+        finally:
+            if descendant_pid is not None:
+                try:
+                    os.kill(descendant_pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+            process.communicate(timeout=5)
 
 
 if __name__ == "__main__":

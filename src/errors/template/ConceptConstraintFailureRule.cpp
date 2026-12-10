@@ -66,7 +66,7 @@ namespace vix::cli::errors::template_rules
 
     std::string concept_suggestion()
     {
-      return "check the type used at the call site; it does not provide the operation required by this concept";
+      return "check the compiler's failed constraint and its related notes";
     }
   } // namespace
 

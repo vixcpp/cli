@@ -44,25 +44,19 @@ namespace
   namespace fs = std::filesystem;
 
   std::string hint_for_compiler_error(
-      const vix::cli::errors::CompilerError &err)
+      const vix::cli::errors::CompilerError &err,
+      bool confirmedMissingHeader)
   {
     const std::string &message = err.message;
 
-    if (message.find("No such file or directory") != std::string::npos ||
-        message.find("file not found") != std::string::npos)
+    if (confirmedMissingHeader)
     {
       return "Check that the header exists and that its directory is listed in include_dirs, target_include_directories, or your compiler include paths.";
     }
 
-    if (message.find("fatal error:") != std::string::npos &&
-        message.find("#include") != std::string::npos)
-    {
-      return "A header could not be found. Check the include path or the header name.";
-    }
-
     if (message.find("use of undeclared identifier 'std'") != std::string::npos)
     {
-      return "Include the required standard header before using std names.";
+      return "Check that the name is declared and visible at this location.";
     }
 
     if (message.find("use of undeclared identifier") != std::string::npos)
@@ -78,7 +72,7 @@ namespace
 
     if (message.find("does not name a type") != std::string::npos)
     {
-      return "Check that the type is declared before use and that the correct header is included.";
+      return "Check that the type is declared and visible at this location.";
     }
 
     if (message.find("expected ';'") != std::string::npos)
@@ -238,11 +232,33 @@ namespace
     return std::string(view.substr(start));
   }
 
-  std::string_view compiler_identity(const vix::cli::errors::CompilerError &err)
+  bool compiler_reports_missing_header(
+      const vix::cli::errors::CompilerError &err,
+      const std::optional<std::string> &sourceLine)
+  {
+    if (err.severity != "fatal error" || !sourceLine)
+      return false;
+    const auto first = sourceLine->find_first_not_of(" \t");
+    if (first == std::string::npos || sourceLine->compare(first, 8, "#include") != 0)
+      return false;
+    const auto afterDirective = first + 8;
+    if (afterDirective < sourceLine->size() &&
+        sourceLine->at(afterDirective) != ' ' &&
+        sourceLine->at(afterDirective) != '\t' &&
+        sourceLine->at(afterDirective) != '<' &&
+        sourceLine->at(afterDirective) != '"')
+      return false;
+    const auto &message = err.message;
+    return message.find("No such file or directory") != std::string::npos ||
+           message.find("file not found") != std::string::npos;
+  }
+
+  std::string_view compiler_identity(
+      const vix::cli::errors::CompilerError &err,
+      bool confirmedMissingHeader)
   {
     const auto &message = err.message;
-    if (message.find("No such file or directory") != std::string::npos ||
-        message.find("file not found") != std::string::npos)
+    if (confirmedMissingHeader)
       return "compiler.missing_header";
     if (message.find("no matching function for call") != std::string::npos ||
         message.find("no matching function") != std::string::npos)
@@ -317,8 +333,11 @@ namespace
       const std::string key = err.file + "|" + std::to_string(err.line) + "|" +
         std::to_string(err.column) + "|" + err.severity + "|" + err.message;
       if (!seen.insert(key).second) continue;
+      const auto sourceLine = reported_source_line(boundedInput, err);
+      const bool confirmedMissingHeader =
+          compiler_reports_missing_header(err, sourceLine);
       d::Diagnostic finding;
-      finding.identity = compiler_identity(err);
+      finding.identity = compiler_identity(err, confirmedMissingHeader);
       finding.domainCode = "CompilerError";
       finding.origin = "compiler";
       finding.basis = d::ClaimBasis::backend_reported;
@@ -331,7 +350,7 @@ namespace
       if (err.column > 0) loc.column = static_cast<std::size_t>(err.column);
       if (err.endColumn > err.column && err.endColumn > 0)
         loc.endColumn = static_cast<std::size_t>(err.endColumn) + 1;
-      loc.sourceLine = reported_source_line(boundedInput, err);
+      loc.sourceLine = sourceLine;
       loc.byteColumnsVerified = loc.sourceLine.has_value() &&
         std::all_of(loc.sourceLine->begin(), loc.sourceLine->end(),
                     [](char byte) {
@@ -350,16 +369,19 @@ namespace
         finding.related.push_back(std::move(related));
       }
       static const vix::cli::errors::ErrorPipeline explanations;
-      auto hint = explanations.suggestion(err);
-      if (hint.empty()) hint = hint_for_compiler_error(err);
+      const bool missingFileMessage =
+          err.message.find("No such file or directory") != std::string::npos ||
+          err.message.find("file not found") != std::string::npos;
+      auto hint = missingFileMessage && !confirmedMissingHeader ?
+          std::string{} : explanations.suggestion(err);
+      if (hint.empty()) hint = hint_for_compiler_error(err, confirmedMissingHeader);
       if (!hint.empty()) finding.helps.push_back(hint);
       if (!batch.add(std::move(finding))) break;
     }
     if ((warningsOnly || hasError) && !batch.findings.empty())
     {
-      const std::size_t shown = verbose ? batch.findings.size() :
-        std::min<std::size_t>(batch.findings.size(), 3);
-      if (!parsed.complete || !batch.complete || shown < batch.findings.size())
+      const std::size_t shown = batch.findings.size();
+      if (!parsed.complete || !batch.complete)
         batch.findings[shown - 1].notes.push_back("Compiler diagnostics are incomplete; inspect the retained build log.");
       for (std::size_t i = 0; i < shown; ++i)
         d::present_diagnostic(batch.findings[i], d::Category::compiler,

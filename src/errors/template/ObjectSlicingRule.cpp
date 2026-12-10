@@ -68,17 +68,9 @@ namespace vix::cli::errors::template_rules
     {
       const std::string &message = err.message;
 
-      return (icontains(message, "slicing") &&
-              icontains(message, "object")) ||
-             icontains(message, "object slicing") ||
-             (icontains(message, "base class") &&
-              icontains(message, "copy") &&
-              icontains(message, "derived")) ||
+      return icontains(message, "object slicing") ||
              (icontains(message, "derived") &&
-              icontains(message, "sliced")) ||
-             (icontains(message, "polymorphic") &&
-              icontains(message, "copy") &&
-              icontains(message, "base"));
+              icontains(message, "sliced"));
     }
 
     std::string suggestion(const vix::cli::errors::CompilerError &) const override

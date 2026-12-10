@@ -636,11 +636,6 @@ namespace vix::commands::RunCommand::detail
       return 0;
     }
 
-    inline bool is_sigint_exit_code(int code) noexcept
-    {
-      return code == 130;
-    }
-
     std::string trim_copy(std::string s)
     {
       while (!s.empty() &&
@@ -658,19 +653,6 @@ namespace vix::commands::RunCommand::detail
 
       s.erase(0, i);
       return s;
-    }
-
-    bool log_looks_like_interrupt(const std::string &log)
-    {
-      const bool isMakeInterrupt =
-          (log.find("gmake") != std::string::npos ||
-           log.find("make") != std::string::npos) &&
-          log.find("Interrupt") != std::string::npos;
-
-      return log.find(" Interrupt") != std::string::npos ||
-             isMakeInterrupt ||
-             log.find("ninja: interrupted") != std::string::npos ||
-             log.find("interrupted by user") != std::string::npos;
     }
 
 #ifndef _WIN32
@@ -1074,9 +1056,9 @@ namespace vix::commands::RunCommand::detail
         logContent = ss.str();
       }
 
-      if (is_sigint_exit_code(code) || log_looks_like_interrupt(logContent))
+      if (observed.interrupted)
       {
-        error("Configure interrupted by user (SIGINT).", vix::cli::diagnostics::Category::runtime, std::cerr, {"Nothing is wrong: you stopped the configure step."});
+        info(std::cerr, "Cancelled configuring script (SIGINT).");
         return code;
       }
 
@@ -1189,9 +1171,9 @@ namespace vix::commands::RunCommand::detail
         logContent = logStream.str();
       }
 
-      if (is_sigint_exit_code(code) || log_looks_like_interrupt(logContent))
+      if (observed.interrupted)
       {
-        error("Build interrupted by user (SIGINT).", vix::cli::diagnostics::Category::runtime, std::cerr, {"Nothing is wrong: you stopped the build."});
+        info(std::cerr, "Cancelled building script (SIGINT).");
         return code;
       }
 
@@ -1289,10 +1271,7 @@ namespace vix::commands::RunCommand::detail
         runtimeLog += err;
       }
 
-      const bool interruptedBySigint =
-          is_sigint_exit_code(runCode) ||
-          (rr.terminatedBySignal && rr.termSignal == SIGINT) ||
-          log_looks_like_interrupt(runtimeLog);
+      const bool interruptedBySigint = rr.userInterrupted;
 
       const bool stoppedByDesktopOrSupervisor =
           opt.forceServerLike &&
@@ -1303,7 +1282,7 @@ namespace vix::commands::RunCommand::detail
 
       if (interruptedBySigint)
       {
-        hint("ℹ Program interrupted by user (SIGINT).");
+        info(std::cerr, "Cancelled running program (SIGINT).");
         return 130;
       }
 
@@ -1395,6 +1374,12 @@ namespace vix::commands::RunCommand::detail
           {}, {}, true, effective_timeout_sec(opt), want_any_sanitizer(opt.diagnosticMode),
           false, {}, {}, &launch);
       if (rr.failureHandled) return rr.exitCode;
+
+      if (rr.userInterrupted)
+      {
+        info(std::cerr, "Cancelled running program (SIGINT).");
+        return 130;
+      }
 
       int runCode = normalize_exit_code(rr.exitCode);
 

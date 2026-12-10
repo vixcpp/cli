@@ -196,13 +196,12 @@ namespace vix::commands::RunCommand::detail
 #ifndef _WIN32
     bool is_user_interrupt_result(const LiveRunResult &result) noexcept
     {
-      return result.exitCode == 130 ||
-             (result.terminatedBySignal && result.termSignal == SIGINT);
+      return result.userInterrupted;
     }
 #else
     bool is_user_interrupt_result(const LiveRunResult &result) noexcept
     {
-      return result.exitCode == 130;
+      return result.userInterrupted;
     }
 #endif
 
@@ -1645,7 +1644,7 @@ namespace vix::commands::RunCommand::detail
 
     if (is_user_interrupt_result(run))
     {
-      hint("ℹ Program interrupted by user (SIGINT).");
+      info(std::cerr, "Cancelled running program (SIGINT).");
       return 130;
     }
 

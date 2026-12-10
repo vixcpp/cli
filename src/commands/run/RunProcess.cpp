@@ -174,6 +174,7 @@ namespace vix::commands::RunCommand::detail
     // Keep the native status in rawStatus. Normalize only an observed console
     // termination, never an arbitrary nonzero application result.
     result.exitCode = context.timedOut ? 124 : consoleTermination ? 130 : observed.exitCode;
+    result.userInterrupted = consoleTermination;
     result.stdoutText = std::move(observed.stdoutEvidence);
     result.stderrText = std::move(observed.stderrEvidence);
     result.stdoutBytes = observed.stdoutBytes;
@@ -1599,6 +1600,7 @@ namespace vix::commands::RunCommand::detail
 
     bool suppress_known_failure_output = false;
     bool userInterrupted = false;
+    auto childExitedAt = startTime;
     constexpr std::size_t retainedRuntimeLimit = 16 * 1024 * 1024;
     auto retain_child_chunk = [&](std::string &evidence, std::size_t &total,
                                   std::string_view chunk)
@@ -1621,8 +1623,20 @@ namespace vix::commands::RunCommand::detail
       if (keep != chunk.size()) result.evidenceComplete = false;
     };
 
-    while (running)
+    while (running || pty.masterFd >= 0 || stderrPipe[0] >= 0)
     {
+      if (!running)
+      {
+        if (pty.masterFd < 0 && stderrPipe[0] < 0)
+          break;
+        if (std::chrono::steady_clock::now() - childExitedAt >=
+            std::chrono::seconds(1))
+        {
+          result.descendantPipeRetained = true;
+          result.evidenceComplete = false;
+          break;
+        }
+      }
       if (cancelForWatch && !result.cancelledByWatch && cancelForWatch())
       {
         result.cancelledByWatch = true;
@@ -1661,7 +1675,7 @@ namespace vix::commands::RunCommand::detail
         }
       }
 
-      if (!didTimeout && enableTimeout && elapsed_sec() >= timeoutSec)
+      if (running && !didTimeout && enableTimeout && elapsed_sec() >= timeoutSec)
       {
         didTimeout = true;
         result.stderrText += "\n[vix] runtime timeout (" + std::to_string(timeoutSec) + "s)\n";
@@ -1707,17 +1721,8 @@ namespace vix::commands::RunCommand::detail
         break;
       }
 
-      struct timeval tv;
-      struct timeval *tv_ptr = nullptr;
-
-      if (spinnerActive || enableTimeout || heartbeat_env_enabled || cancelForWatch)
-      {
-        tv.tv_sec = 0;
-        tv.tv_usec = 100000;
-        tv_ptr = &tv;
-      }
-
-      const int ready = ::select(maxfd + 1, &fds, nullptr, nullptr, tv_ptr);
+      struct timeval tv{0, 100000};
+      const int ready = ::select(maxfd + 1, &fds, nullptr, nullptr, &tv);
 
       if (ready < 0)
       {
@@ -1850,13 +1855,17 @@ namespace vix::commands::RunCommand::detail
         }
       }
 
-      int status = 0;
-      const pid_t r = ::waitpid(pid, &status, WNOHANG);
-      if (r == pid)
+      if (running)
       {
-        finalStatus = status;
-        haveStatus = true;
-        running = false;
+        int status = 0;
+        const pid_t r = ::waitpid(pid, &status, WNOHANG);
+        if (r == pid)
+        {
+          finalStatus = status;
+          haveStatus = true;
+          running = false;
+          childExitedAt = std::chrono::steady_clock::now();
+        }
       }
     }
 
@@ -1931,7 +1940,10 @@ namespace vix::commands::RunCommand::detail
       finish_heartbeat_line();
 
     if (userInterrupted)
+    {
+      result.userInterrupted = true;
       result.exitCode = 130;
+    }
 
     if (reports && reports->available() && haveStatus)
     {

@@ -105,6 +105,42 @@ int main()
       raced.findings[0].related[0].location.line == 4 &&
       raced.findings[0].related[0].location.role == "conflicting access" &&
       raced.findings[0].related[1].location.role == "thread creation", "TSan roles or unknown column lost");
+    d::ReportInspection mutexReport;
+    mutexReport.status = d::ReportStatus::corroborated;
+    mutexReport.evidence =
+      "WARNING: ThreadSanitizer: unlock of an unlocked mutex (or by a wrong thread) (pid=4)\n"
+      " #0 pthread_cond_wait ../../../../src/libsanitizer/tsan_interceptors.cpp:1326\n"
+      " #1 main /tmp/condvar_misuse.cpp:20\n";
+    mutexReport.findings.push_back({0, mutexReport.evidence.find('\n')});
+    const auto mutexFinding = d::sanitizer_diagnostics(mutexReport, d::SanitizerKind::thread);
+    require(mutexFinding.findings.size() == 1 &&
+      mutexFinding.findings[0].identity == "runtime.mutex_unlock_without_ownership" &&
+      mutexFinding.findings[0].primary->file == "/tmp/condvar_misuse.cpp" &&
+      mutexFinding.findings[0].primary->line == 20,
+      "corroborated TSan mutex misuse lost its identity or source location");
+    mutexReport.status = d::ReportStatus::malformed;
+    require(d::sanitizer_diagnostics(mutexReport, d::SanitizerKind::thread).findings.empty(),
+      "uncorroborated mutex report gained a semantic identity");
+    d::ReportInspection orderReport;
+    orderReport.status = d::ReportStatus::corroborated;
+    orderReport.evidence =
+      "WARNING: ThreadSanitizer: lock-order-inversion (potential deadlock) (pid=4)\n"
+      "  Mutex M1 acquired here while holding mutex M0 in main thread:\n"
+      " #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan_interceptors.cpp:1424\n"
+      " #1 main /tmp/lock_order.cpp:4\n"
+      "  Mutex M0 acquired here while holding mutex M1 in main thread:\n"
+      " #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan_interceptors.cpp:1424\n"
+      " #1 main /tmp/lock_order.cpp:5\n";
+    orderReport.findings.push_back({0, orderReport.evidence.find('\n')});
+    const auto inverted = d::sanitizer_diagnostics(orderReport, d::SanitizerKind::thread);
+    require(inverted.findings.size() == 1 &&
+      inverted.findings[0].identity == "runtime.lock_order_inversion" &&
+      inverted.findings[0].title == "lock-order inversion" &&
+      inverted.findings[0].primary->line == 4 &&
+      inverted.findings[0].related.size() == 1 &&
+      inverted.findings[0].related[0].location.line == 5 &&
+      inverted.findings[0].related[0].location.role == "lock order B",
+      "TSan lock-order report lost the two reported acquisition sites");
     require(d::catalog_is_unique(), "catalog duplicate or incomplete entry");
     const auto projectRoot = std::filesystem::path(__FILE__).parent_path()
       .parent_path().parent_path().parent_path();

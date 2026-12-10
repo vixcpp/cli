@@ -361,7 +361,6 @@ namespace
       [[maybe_unused]] bool instrumentedBinary,
       std::function<bool()> cancelForWatch)
   {
-    const bool cancellableWatch = static_cast<bool>(cancelForWatch);
     std::string runCmd = vix::commands::RunCommand::detail::quote(exePath.string());
     runCmd += vix::commands::RunCommand::detail::join_quoted_args_local(opt.runArgs);
     runCmd = vix::commands::RunCommand::detail::wrap_with_cwd_if_needed(opt, runCmd);
@@ -394,10 +393,10 @@ namespace
     if (rr.cancelledByWatch && runExit != 130)
       return 0;
 
-    if (runExit == 130 || (cancellableWatch && runExit == 143))
+    if (rr.userInterrupted)
     {
-      hint("ℹ Program interrupted by user (SIGINT).");
-      return cancellableWatch ? 130 : 0;
+      info(std::cerr, "Cancelled running program (SIGINT).");
+      return 130;
     }
 
     if (runExit != 0)
@@ -968,7 +967,9 @@ namespace vix::commands::RunCommand
                 {}, {}, true, effective_timeout_sec(opt), want_any_sanitizer(mode),
                 false, {}, {}, &launch);
             emit_captured_program_output(observed);
-            if (!observed.failureHandled && observed.exitCode != 0)
+            if (observed.userInterrupted)
+              info(std::cerr, "Cancelled running program (SIGINT).");
+            else if (!observed.failureHandled && observed.exitCode != 0)
               handle_runtime_exit_code(observed.exitCode, "native program", false, true);
             vix::cli::project::native::NativeDevelopmentResult result;
             result.exitCode = observed.exitCode;

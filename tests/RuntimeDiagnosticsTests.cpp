@@ -171,6 +171,15 @@ int main()
     expect_contains(explanations.suggestion(explained), "template constraints");
     explained.message = "no member named 'await_ready' in 'Task'";
     expect_contains(explanations.suggestion(explained), "define await_ready()");
+    explained.message = "constraints not satisfied";
+    expect_contains(explanations.suggestion(explained), "failed constraint");
+    expect_not_contains(explanations.suggestion(explained), "does not provide the operation");
+    explained.message = "'print_cout' was not declared in this scope";
+    if (vix::cli::errors::makeCoutNotDeclaredRule()->match(explained))
+      throw std::runtime_error("cout rule matched an unrelated identifier");
+    explained.message = "'cout' was not declared in this scope";
+    if (!vix::cli::errors::makeCoutNotDeclaredRule()->match(explained))
+      throw std::runtime_error("cout rule lost an exact compiler identifier");
     explained.message = "unknown backend diagnostic";
     if (!explanations.suggestion(explained).empty()) throw std::runtime_error("unknown diagnostic gained a speculative suggestion");
 

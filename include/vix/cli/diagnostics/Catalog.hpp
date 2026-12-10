@@ -26,7 +26,7 @@ namespace vix::cli::diagnostics
 
   // All assigned numbers remain provisional until human catalog approval.
   // Published numbers must never be reused for a different meaning.
-  inline constexpr std::array<CatalogEntry, 32> catalog{{
+  inline constexpr std::array<CatalogEntry, 34> catalog{{
     {"compiler.unrecognized", "C0000", Category::compiler, "Compiler diagnostic", "docs/diagnostics/C0000.md", true, "error|warning|note", "compiler finding without a supported narrower predicate", "GCC|Clang", "retain compiler message and notes", "does not identify a C++ cause"},
     {"compiler.missing_header", "C1001", Category::compiler, "Header not found", "docs/diagnostics/C1001.md", true, "error", "compiler reports a missing included header", "GCC|Clang", "check the include path and dependency", "a missing file is not necessarily a missing dependency"},
     {"linker.unrecognized", "L0000", Category::linker, "Linker diagnostic", "docs/diagnostics/L0000.md", true, "error|warning|note", "linker finding without a supported narrower predicate", "linker", "retain linker message", "does not identify the missing input"},
@@ -48,6 +48,8 @@ namespace vix::cli::diagnostics
     {"runtime.address_use_after_free", "R1004", Category::runtime, "Use of freed heap memory", "docs/diagnostics/R1004.md", true, "error", "corroborated heap-use-after-free report", "AddressSanitizer", "review ownership and lifetime", "same-privilege child may forge report artifacts"},
     {"runtime.undefined_signed_overflow", "R2001", Category::runtime, "Signed integer overflow", "docs/diagnostics/R2001.md", true, "error", "corroborated signed integer overflow report", "UndefinedBehaviorSanitizer", "check bounds before arithmetic", "combined-mode report transport may be absent"},
     {"runtime.thread_data_race", "R3001", Category::runtime, "Data race", "docs/diagnostics/R3001.md", true, "error|warning", "corroborated data race report", "ThreadSanitizer", "synchronize conflicting accesses", "TSan availability depends on host"},
+    {"runtime.mutex_unlock_without_ownership", "R3002", Category::runtime, "Mutex unlock without ownership", "docs/diagnostics/R3002.md", true, "error|warning", "corroborated TSan report of unlock of an unlocked mutex or unlock by a wrong thread", "ThreadSanitizer", "inspect the reported mutex operation and ownership", "TSan wording does not distinguish the two alternatives"},
+    {"runtime.lock_order_inversion", "R3003", Category::runtime, "Lock-order inversion", "docs/diagnostics/R3003.md", true, "error|warning", "corroborated TSan lock-order-inversion report", "ThreadSanitizer", "review both observed acquisition orders", "potential deadlock report does not prove an actual deadlock"},
     {"build.missing_cmake_lists", "B1001", Category::build, "Missing CMakeLists.txt", "docs/diagnostics/B1001.md", true, "error", "CMake project configuration reports absent CMakeLists.txt", "CMake", "check project root", "applies to external or compatibility CMake routes"},
     {"toolchain.compiler_missing", "T1001", Category::toolchain, "Compiler unavailable", "docs/diagnostics/T1001.md", true, "error", "compiler discovery reports missing executable", "Vix|CMake", "install/select compatible compiler", "does not establish C++ source failure"},
     {"manifest.missing", "M1002", Category::manifest, "Manifest missing", "docs/diagnostics/M1002.md", true, "error", "Vix project requires absent vix.toml", "Vix project discovery", "create/select the project", "standalone source does not require manifest"},

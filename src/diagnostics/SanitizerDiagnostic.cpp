@@ -104,7 +104,20 @@ namespace vix::cli::diagnostics
         diagnostic.identity = "runtime.thread_data_race";
         diagnostic.title = "data race";
       }
+      else if (kind == SanitizerKind::thread &&
+               title.find("unlock of an unlocked mutex (or by a wrong thread)") != title.npos)
+      {
+        diagnostic.identity = "runtime.mutex_unlock_without_ownership";
+        diagnostic.title = "mutex unlock without established ownership";
+      }
+      else if (kind == SanitizerKind::thread &&
+               title.find("lock-order-inversion (potential deadlock)") != title.npos)
+      {
+        diagnostic.identity = "runtime.lock_order_inversion";
+        diagnostic.title = "lock-order inversion";
+      }
       std::string role = "access";
+      std::size_t lockOrderSection = 0;
       bool roleHasLocation = false;
       SourceLocation *selected = nullptr;
       const auto runtimeFrame = [](const SourceLocation &source) {
@@ -126,6 +139,11 @@ namespace vix::cli::diagnostics
           nextRole = "conflicting access";
         else if (line.find("created by") != line.npos) nextRole = "thread creation";
         else if (line.find("Location is") != line.npos) nextRole = "object location";
+        else if (line.find("acquired here while holding mutex") != line.npos)
+        {
+          ++lockOrderSection;
+          nextRole = lockOrderSection == 1 ? "lock order A" : "lock order B";
+        }
         else if (line.find("SUMMARY:") != line.npos) continue;
         if (nextRole != role) { role = std::move(nextRole); roleHasLocation = false; selected = nullptr; }
         // Preserve the first reported source position in each semantic section;

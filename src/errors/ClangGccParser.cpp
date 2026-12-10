@@ -164,6 +164,20 @@ namespace vix::cli::errors
       return r;
     }
 
+    const std::regex &re_gcc_template_context()
+    {
+      static const std::regex r(
+          R"(^(.+?):\s+(In instantiation of .+|In substitution of .+):$)");
+      return r;
+    }
+
+    const std::regex &re_gcc_required_context()
+    {
+      static const std::regex r(
+          R"(^(.+?):([0-9]+)(?::([0-9]+))?:\s+(required from .+)$)");
+      return r;
+    }
+
     bool contains_text(
         const std::string &value,
         const std::string &needle)
@@ -341,7 +355,9 @@ namespace vix::cli::errors
     }
 
     void reanchor_system_header_errors(
-        std::vector<CompilerError> &errors)
+        std::vector<CompilerError> &errors,
+        const BoundedParseLimits *limits,
+        bool &complete)
     {
       for (CompilerError &err : errors)
       {
@@ -353,6 +369,17 @@ namespace vix::cli::errors
 
         if (!candidate || !candidate->valid())
           continue;
+
+        // The call site is useful as a primary location, but the compiler's
+        // actual error site remains evidence and must not disappear.
+        if (limits && (!limits->includeRelatedNotes ||
+                       err.relatedNotes.size() >= limits->relatedNotes))
+        {
+          complete = false;
+          continue;
+        }
+        err.relatedNotes.insert(err.relatedNotes.begin(),
+            {err.file, err.line, err.column, "compiler reported error here"});
 
         err.file = candidate->file;
         err.line = candidate->line;
@@ -618,6 +645,7 @@ namespace vix::cli::errors
 
     PendingError pending;
     std::vector<IncludeFrame> includeStack;
+    std::vector<CompilerRelatedNote> templateContext;
 
     auto discard_pending =
         [&]()
@@ -769,6 +797,35 @@ namespace vix::cli::errors
         continue;
       }
 
+      if (std::regex_match(line, match, re_gcc_template_context()))
+      {
+        if (limits && limits->includeRelatedNotes)
+        {
+          if (templateContext.size() < limits->relatedNotes &&
+              static_cast<std::size_t>(match[2].length()) <= limits->messageBytes)
+            templateContext.push_back({match[1].str(), 0, 0, match[2].str()});
+          else result.complete = false;
+        }
+        continue;
+      }
+
+      if (std::regex_match(line, match, re_gcc_required_context()))
+      {
+        const int lineNumber = positive_int(match[2].str());
+        const int columnNumber = match[3].matched ? positive_int(match[3].str()) : 0;
+        if (lineNumber == 0 || (match[3].matched && columnNumber == 0))
+        { if (limits) result.complete = false; continue; }
+        if (limits && limits->includeRelatedNotes)
+        {
+          if (templateContext.size() < limits->relatedNotes &&
+              static_cast<std::size_t>(match[4].length()) <= limits->messageBytes)
+            templateContext.push_back({match[1].str(), lineNumber,
+                                       columnNumber, match[4].str()});
+          else result.complete = false;
+        }
+        continue;
+      }
+
       if (std::regex_search(line, match, re_virtual_error()))
       {
         discard_pending();
@@ -847,6 +904,9 @@ namespace vix::cli::errors
                 join_recent_lines(recentLines),
                 includeStack));
 
+        out.back().relatedNotes = std::move(templateContext);
+        templateContext.clear();
+
         includeStack.clear();
         continue;
       }
@@ -915,6 +975,9 @@ namespace vix::cli::errors
                 join_recent_lines(recentLines),
                 includeStack));
 
+        out.back().relatedNotes = std::move(templateContext);
+        templateContext.clear();
+
         includeStack.clear();
         continue;
       }
@@ -933,7 +996,7 @@ namespace vix::cli::errors
 
     limit_last();
 
-    reanchor_system_header_errors(out);
+    reanchor_system_header_errors(out, limits, result.complete);
 
     return result;
   }

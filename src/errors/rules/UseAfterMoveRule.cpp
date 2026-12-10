@@ -68,7 +68,7 @@ namespace vix::cli::errors
           return match[1].str();
       }
 
-      return "object";
+      return {};
     }
   } // namespace
 
@@ -95,8 +95,10 @@ namespace vix::cli::errors
 
     std::string suggestion(const CompilerError &err) const override
     {
-      return "'" + extract_moved_variable(err.message) +
-        "' was moved; reassign it before using it again";
+      const std::string variable = extract_moved_variable(err.message);
+      if (variable.empty())
+        return "Check the compiler-reported moved value before using it again.";
+      return "'" + variable + "' was moved; reassign it before using it again";
     }
 
     bool handle(

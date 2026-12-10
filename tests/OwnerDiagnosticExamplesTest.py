@@ -50,6 +50,28 @@ def main():
             if name in ("error2.cpp", "no_type_named.cpp"):
                 require("Include the header that declares this name" not in output,
                         f"Vix guessed a missing header for {name}", output)
+            if name == "no_type_named.cpp":
+                require(output.count("error[") == 2 and
+                        "related (compiler note): In instantiation of" in output and
+                        "related (compiler note): required from here" in output and
+                        f"{name}:11:19" in output,
+                        "Vix lost GCC template context or an independent error", output)
+            if name == "substitution_failure.cpp":
+                require(output.count("error[") == 2 and
+                        "related (compiler note): In substitution of" in output and
+                        "related (compiler note): required from here" in output,
+                        "Vix lost substitution context or an independent error", output)
+        (work / "missing_header.cpp").write_text(
+            "#include <missing_vix_header_xyz>\nint main() { return 0; }\n")
+        status, output = run((str(cli), "run", "missing_header.cpp"), work, env)
+        require(status != 0 and "error[C1001]" in output and
+                "missing_vix_header_xyz" in output,
+                "Vix did not identify a compiler-reported missing include", output)
+        (work / "independent_errors.cpp").write_text(
+            "int main() { missing_a(); missing_b(); missing_c(); missing_d(); }\n")
+        status, output = run((str(cli), "run", "independent_errors.cpp"), work, env)
+        require(status != 0 and output.count("error[C1002]") == 4,
+                "Vix suppressed independent compiler errors", output)
         for compiler in ("g++", "clang++"):
             executable = shutil.which(compiler)
             if executable is None:

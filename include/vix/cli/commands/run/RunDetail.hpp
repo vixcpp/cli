@@ -405,7 +405,9 @@ namespace vix::commands::RunCommand::detail
 
     bool terminatedBySignal = false;
     int termSignal = 0;
+    bool userInterrupted = false;
     bool cancelledByWatch = false;
+    bool descendantPipeRetained = false;
   };
 
   /**

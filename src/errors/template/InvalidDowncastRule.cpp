@@ -70,16 +70,8 @@ namespace vix::cli::errors::template_rules
 
       return (icontains(message, "dynamic_cast") &&
               icontains(message, "not polymorphic")) ||
-             (icontains(message, "invalid static_cast") &&
-              icontains(message, "base") &&
-              icontains(message, "derived")) ||
-             icontains(message, "cannot dynamic_cast") ||
              (icontains(message, "downcast") &&
-              icontains(message, "invalid")) ||
-             icontains(message, "source type is not polymorphic") ||
-             (icontains(message, "cannot cast") &&
-              icontains(message, "base") &&
-              icontains(message, "derived"));
+              icontains(message, "invalid"));
     }
 
     std::string suggestion(const vix::cli::errors::CompilerError &) const override

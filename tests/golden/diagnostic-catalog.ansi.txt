@@ -59,6 +59,10 @@
   = related (conflicting access): previous write
   --> race.cpp:4
 
+[1;31merror[R3002][0m: Mutex unlock without ownership
+
+[1;31merror[R3003][0m: Lock-order inversion
+
 [1;31merror[B1001][0m: Missing CMakeLists.txt
 
 [1;31merror[T1001][0m: Compiler unavailable

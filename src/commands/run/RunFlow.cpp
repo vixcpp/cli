@@ -605,12 +605,6 @@ namespace vix::commands::RunCommand::detail
     if (code == 0)
       return;
 
-    if (code == 130)
-    {
-      hint("ℹ Program interrupted by user (SIGINT).");
-      return;
-    }
-
     if (alreadyHandled)
       return;
 

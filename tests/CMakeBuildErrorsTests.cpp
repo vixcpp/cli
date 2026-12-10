@@ -280,12 +280,12 @@ void test_missing_generated_file()
   expect_handled(
       "missing_generated/no-rule",
       "ninja: error: 'generated/foo.cpp', needed by 'CMakeFiles/foo.dir/main.cpp.o', missing and no known rule to make it\n",
-      {"generated build file missing"});
+      {"required build input has no rule"});
 
   expect_handled(
       "missing_generated/no-rule-to-make-target",
       "make[2]: *** No rule to make target 'generated/proto/foo.pb.cc', needed by 'CMakeFiles/foo.dir/foo.cc.o'.  Stop.\n",
-      {"generated build file missing", "generated/proto/foo.pb.cc"});
+      {"required build input has no rule", "generated/proto/foo.pb.cc"});
 }
 
 void test_install_path_error()
@@ -296,7 +296,7 @@ void test_install_path_error()
       "  file INSTALL cannot make directory \"/usr/local/include/foo\": Permission denied.\n",
       {"install path is not writable",
        "/usr/local/include/foo",
-       "writable CMAKE_INSTALL_PREFIX"});
+       "check the install destination"});
 }
 
 void test_dependency_version_mismatch()
@@ -430,7 +430,8 @@ void test_order_specific_before_fallback()
   // by the generic compile-error handler.
   {
     std::string_view log =
-        "/foo.cpp:1:10: fatal error: bar.hpp: No such file or directory\n";
+        "/foo.cpp:1:10: fatal error: bar.hpp: No such file or directory\n"
+        "    1 | #include <bar.hpp>\n";
     auto r = classify(log);
     check("order/missing-header beats cpp-compile-error",
           r.stderr_output.find("header file not found") != std::string::npos,
@@ -505,6 +506,35 @@ void test_no_false_positives()
           !r.handled,
           "should be unhandled; stderr=" + r.stderr_output);
   }
+
+  const auto missingProjectDirectory = classify(
+      "CMake Error: The source directory \"/absent/project\" does not exist.\n");
+  check("no-false-positive/missing-project-is-not-missing-cmakelists",
+        missingProjectDirectory.stderr_output.find("error[B1001]") == std::string::npos,
+        missingProjectDirectory.stderr_output);
+
+  const auto unknownCompiler = classify(
+      "CMake Error: The CXX compiler identification is unknown.\n");
+  check("no-false-positive/unidentified-compiler-is-not-missing",
+        unknownCompiler.stderr_output.find("error[T1001]") == std::string::npos,
+        unknownCompiler.stderr_output);
+
+  const auto missingHeaderLookalike = classify(
+      "/tmp/source.hpp:1:1: fatal error: other.hpp: No such file or directory\n");
+  check("no-false-positive/header-name-without-include-evidence",
+        missingHeaderLookalike.stderr_output.find("error[C1001]") == std::string::npos,
+        missingHeaderLookalike.stderr_output);
+
+  const auto unknownGenerator = classify("CMake Error: No such generator NinjaX\n");
+  check("no-false-positive/unknown-generator-is-not-mismatch",
+        unknownGenerator.stderr_output.find("generator mismatch") == std::string::npos,
+        unknownGenerator.stderr_output);
+
+  const auto unrelatedFetch = classify(
+      "CMake Error at FetchContent.cmake:1 (message): invalid option\n");
+  check("no-false-positive/fetch-module-is-not-fetch-failure",
+        unrelatedFetch.stderr_output.find("dependency fetch failed") == std::string::npos,
+        unrelatedFetch.stderr_output);
 }
 
 void test_build_progress_respects_redirected_output()

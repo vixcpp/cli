@@ -608,6 +608,12 @@ namespace vix::commands::RunCommand
             projectRoot, target, opt.preset,
             vix::cli::project::native::AcquisitionMode::online, &buildHooks,
             opt.diagnosticMode);
+        if (built.cancelled)
+        {
+          watcher.stop();
+          if (!opt.quiet) info(std::cerr, "Cancelled building native project.");
+          return built.exitCode;
+        }
         if (g_native_dev_stop_requested)
           break;
         if (!built.success() || !built.artifactPath)
@@ -991,6 +997,11 @@ namespace vix::commands::RunCommand
       if (nativeRun)
       {
         const auto &result = *nativeRun;
+        if (result.cancelled)
+        {
+          if (!opt.quiet) info(std::cerr, "Cancelled building native project.");
+          return result.exitCode;
+        }
         if (result.runtimePresented)
         {
           if (!result.output.empty()) std::cout << result.output;

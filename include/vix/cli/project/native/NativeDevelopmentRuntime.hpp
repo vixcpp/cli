@@ -56,6 +56,7 @@ namespace vix::cli::project::native
     bool captureComplete{true};
     unsigned long long runtimeProcessId{0};
     int terminatingSignal{0};
+    bool cancelled{false}; // Engine observed an interrupted build operation.
     std::string
         buildConfiguration{};     // Authoritative native context metadata for artifact consumers.
     bool runtimePresented{false}; // command-owned runner forwarded streams/status

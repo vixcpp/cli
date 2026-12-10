@@ -127,6 +127,71 @@ class Cancellation(unittest.TestCase):
                 os.killpg(process.pid, signal.SIGKILL)
                 process.communicate(timeout=5)
 
+    def native_engine_compiler_interruption(self, argv, label):
+        project = self.root / ("native-" + label)
+        project.mkdir()
+        (project / "vix.toml").write_text(
+            'format = 1\n[project]\nname = "cancel-native"\n'
+            '[[targets]]\nname = "app"\nkind = "executable"\n'
+            'sources = ["main.cpp"]\n'
+            '[[tests]]\nname = "native-smoke"\ntarget = "app"\n'
+        )
+        (project / "main.cpp").write_text('int main() { return 0; }\n')
+        marker = self.root / ("native-compiler-" + label + ".pid")
+        compiler = self.root / ("slow-native-cxx-" + label)
+        compiler.write_text(
+            "#!/bin/sh\n"
+            "for argument do\n"
+            "  if [ \"$argument\" = -c ]; then\n"
+            f"    printf '%s' \"$$\" > '{marker}'\n"
+            "    sleep 30\n"
+            "    break\n"
+            "  fi\n"
+            "done\n"
+            "exec /usr/bin/g++ \"$@\"\n"
+        )
+        compiler.chmod(0o755)
+        env = dict(self.env, VIX_NATIVE_ENGINE_PLANNER="1", CXX=str(compiler))
+        process = subprocess.Popen(
+            [VIX, *argv], cwd=project,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 20
+            while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(marker.exists(), "native compiler did not start")
+            compiler_pid = int(marker.read_text())
+            os.killpg(process.pid, signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=10)
+            self.assertEqual(process.returncode, 130, (stdout, stderr))
+            self.assertIn(b"Cancelled", stderr)
+            self.assertNotIn(b"error[B0000]", stderr)
+            backend = project / ".vix" / "build"
+            self.assertFalse(list(backend.rglob("*.vix-tmp-*")),
+                             "cancelled native build retained temporary outputs")
+            self.assertFalse(list(backend.glob("*/backend/app")),
+                             "cancelled native build published an executable")
+            with self.assertRaises(ProcessLookupError):
+                os.kill(compiler_pid, 0)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate(timeout=5)
+
+    def test_native_engine_build_compiler_interruption(self):
+        self.native_engine_compiler_interruption(["build", "app"], "build")
+
+    def test_native_engine_run_compiler_interruption(self):
+        self.native_engine_compiler_interruption(["run", "app"], "run")
+
+    def test_native_engine_test_compiler_interruption(self):
+        self.native_engine_compiler_interruption(["test"], "test")
+
+    def test_native_engine_dev_compiler_interruption(self):
+        self.native_engine_compiler_interruption(["dev", "--diagnostics=off"], "dev")
+
     def test_direct_source_application_interruption(self):
         source = self.root / "runtime.cpp"
         marker = self.root / "application.pid"
@@ -172,6 +237,27 @@ class Cancellation(unittest.TestCase):
         self.assertEqual(result.returncode, 130, (result.stdout, result.stderr))
         self.assertIn(b"interrupted by user", result.stderr)
         self.assertIn(b"program exited with status 130", result.stderr)
+        self.assertNotIn(b"Cancelled", result.stdout + result.stderr)
+
+    def test_native_application_exit_130_is_not_build_cancellation(self):
+        project = self.root / "native-exit130"
+        project.mkdir()
+        (project / "vix.toml").write_text(
+            'format = 1\n[project]\nname = "native-exit130"\n'
+            '[[targets]]\nname = "app"\nkind = "executable"\n'
+            'sources = ["main.cpp"]\n'
+        )
+        (project / "main.cpp").write_text(
+            '#include <cstdio>\nint main() { std::fputs("APP_130\\n", stderr); return 130; }\n'
+        )
+        result = subprocess.run(
+            [VIX, "run", "app", "--diagnostics=off"], cwd=project,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=dict(self.env, VIX_NATIVE_ENGINE_PLANNER="1"),
+            timeout=30, check=False,
+        )
+        self.assertEqual(result.returncode, 130, (result.stdout, result.stderr))
+        self.assertIn(b"APP_130", result.stderr)
         self.assertNotIn(b"Cancelled", result.stdout + result.stderr)
 
     def test_exited_application_does_not_wait_for_descendant_output_pipe(self):

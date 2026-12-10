@@ -459,8 +459,11 @@ namespace
     if (nativeTests)
     {
       const auto &result = *nativeTests;
-      if (g_stop.load())
+      if (result.cancelled || g_stop.load())
+      {
+        if (!opt.quiet) info(std::cerr, "Cancelled testing.");
         return 130;
+      }
       if (!result.success() &&
           result.code == vix::cli::project::native::NativeDevelopmentErrorCode::build_failure)
       {

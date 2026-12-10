@@ -5697,6 +5697,11 @@ namespace vix::commands::BuildCommand
     if (nativeBuild)
     {
       const auto &built = *nativeBuild;
+      if (built.cancelled)
+      {
+        if (!opt.quiet) info(std::cerr, "Cancelled building native project.");
+        return built.exitCode;
+      }
       if (!built.success())
       {
         // Build tools may forward compiler stderr through their own stdout.

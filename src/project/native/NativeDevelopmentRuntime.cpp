@@ -1174,6 +1174,7 @@ namespace vix::cli::project::native
               NativeDevelopmentErrorCode::process_execution_failure :
               NativeDevelopmentErrorCode::build_failure,
             std::nullopt, std::move(taskStdout));
+        failed.cancelled = executed.status == vix::engine::ExecutionStatus::Cancelled;
         failed.stderrOutput = std::move(taskStderr);
         return failed;
       }

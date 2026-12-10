@@ -541,6 +541,22 @@ namespace vix::cli::project::native
         }
 
         ownDirty = true;
+        const auto sourceModifiedBefore = fs::last_write_time(source, ec);
+        if (ec)
+        {
+          plan.issues.emplace_back("cannot snapshot native source before compilation: " +
+                                   source.string());
+          return false;
+        }
+        const auto sourceInputHash =
+            vix::engine::ObjectCache::compute_input_hash(source, {});
+        const auto sourceModifiedAfter = fs::last_write_time(source, ec);
+        if (ec || sourceModifiedBefore != sourceModifiedAfter)
+        {
+          plan.issues.emplace_back("native source changed while creating the build plan: " +
+                                   source.string());
+          return false;
+        }
         const fs::path temporaryObject =
             object.string() + ".vix-tmp-" + operation;
         const fs::path temporaryDepfile =
@@ -571,6 +587,8 @@ namespace vix::cli::project::native
         publication.temporaryDependencyFile = temporaryDepfile;
         publication.finalDependencyFile = depfile;
         publication.source = source;
+        publication.sourceInputHashAtPlan = sourceInputHash;
+        publication.sourceModifiedAtPlan = sourceModifiedAfter;
         publication.commandHash = cmdHash;
         publication.buildFingerprint = buildFingerprint;
         publication.compileObject = true;
@@ -880,6 +898,16 @@ namespace vix::cli::project::native
       }
       if (publication.compileObject)
       {
+        const auto currentModified = fs::last_write_time(publication.source, ec);
+        if (ec || currentModified != publication.sourceModifiedAtPlan ||
+            vix::engine::ObjectCache::compute_input_hash(publication.source, {}) !=
+                publication.sourceInputHashAtPlan)
+        {
+          diagnostic = "native source changed during compilation: " +
+                       publication.source.string();
+          discard_unpublished();
+          return false;
+        }
         std::vector<fs::path> dependencies;
         if (!fs::is_regular_file(publication.temporaryDependencyFile, ec) ||
             ec ||

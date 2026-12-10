@@ -33,6 +33,8 @@ namespace vix::cli::project::native
       std::filesystem::path temporaryDependencyFile;
       std::filesystem::path finalDependencyFile;
       std::filesystem::path source;
+      std::string sourceInputHashAtPlan;
+      std::filesystem::file_time_type sourceModifiedAtPlan{};
       std::string commandHash;
       std::string buildFingerprint;
       bool compileObject{false};

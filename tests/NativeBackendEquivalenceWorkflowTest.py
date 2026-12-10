@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Compare installed Linux native backends on one equivalent project graph.
+
+This workflow records presentation and ELF differences without treating the
+private planner as the production default. Run it against a complete installed
+CLI with --cli; --artifacts retains the transcripts for migration review.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+
+
+MANIFEST = '''format = 1
+[project]
+name = "equivalence"
+[[targets]]
+name = "base"
+kind = "static"
+sources = ["base.cpp"]
+[targets.includes]
+public = ["include"]
+[targets.definitions]
+public = ["VALUE=41"]
+[[targets]]
+name = "api"
+kind = "interface"
+[targets.includes]
+interface = ["include"]
+[[targets]]
+name = "shared"
+kind = "shared"
+sources = ["shared.cpp"]
+[[targets]]
+name = "app"
+kind = "executable"
+sources = ["main.cpp"]
+[targets.uses]
+private = ["base", "api", "shared"]
+[[tests]]
+name = "smoke"
+target = "app"
+'''
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def run(records, backend, label, argv, cwd, environment, expected=None):
+    started = time.perf_counter()
+    observed = subprocess.run(argv, cwd=cwd, env=environment, text=True,
+                              capture_output=True, timeout=120)
+    item = dict(backend=backend, case=label, argv=argv[1:],
+                exit=observed.returncode,
+                wall_seconds=round(time.perf_counter() - started, 4),
+                stdout=observed.stdout, stderr=observed.stderr)
+    records.append(item)
+    require(observed.returncode == 0,
+            f"{backend} {label} exited {observed.returncode}: "
+            f"{observed.stdout}{observed.stderr}")
+    if expected is not None:
+        require(expected in observed.stdout + observed.stderr,
+                f"{backend} {label} did not show {expected!r}")
+    return item
+
+
+def write_project(project):
+    (project / 'include').mkdir(parents=True)
+    (project / 'vix.toml').write_text(MANIFEST)
+    (project / 'include/value.hpp').write_text(
+        '#pragma once\n#if VALUE != 41\n#error public definition missing\n'
+        '#endif\ninline int value() { return VALUE; }\n')
+    (project / 'base.cpp').write_text(
+        '#include "value.hpp"\nint base_value() { return value(); }\n')
+    (project / 'shared.cpp').write_text('int shared_value() { return 1; }\n')
+    (project / 'main.cpp').write_text(
+        '#include <iostream>\n#include "value.hpp"\n'
+        'int base_value(); int shared_value();\n'
+        'int main() { std::cout << "EQUIV=" << base_value()+shared_value() << "\\n"; }\n')
+
+
+def inspect_artifacts(project, backend, records, environment):
+    artifacts = []
+    for executable in sorted((project / '.vix/build').rglob('app')):
+        if not executable.is_file() or not os.access(executable, os.X_OK):
+            continue
+        shared = executable.with_name('libshared.so')
+        require(shared.is_file(), f"{backend}: shared sibling missing for {executable}")
+        dynamic = subprocess.run(['readelf', '-d', str(executable)],
+                                 text=True, capture_output=True, check=True).stdout
+        require('Shared library: [libshared.so]' in dynamic,
+                f"{backend}: executable has no shared-library dependency")
+        direct = run(records, backend, 'direct_' + str(len(artifacts)),
+                     [str(executable)], project, environment, 'EQUIV=46')
+        relocated = project.parent / ('relocated-' + str(len(artifacts)))
+        relocated.mkdir()
+        shutil.copy2(executable, relocated / 'app')
+        shutil.copy2(shared, relocated / 'libshared.so')
+        hidden = executable.parent.with_name(executable.parent.name + '.hidden')
+        require(not hidden.exists(), f"{backend}: temporary backend hide path exists")
+        executable.parent.rename(hidden)
+        try:
+            moved = subprocess.run([str(relocated / 'app')], cwd=relocated,
+                                   env={'PATH': '/nonexistent'}, text=True,
+                                   capture_output=True, timeout=30)
+        finally:
+            hidden.rename(executable.parent)
+        if backend == 'private':
+            require(moved.returncode == 0 and 'EQUIV=46' in moved.stdout,
+                    f"private relocated executable failed: {moved.stderr}")
+        artifacts.append(dict(executable=str(executable), size=executable.stat().st_size,
+                              shared=str(shared), runpath=next(
+                                  (line.strip() for line in dynamic.splitlines()
+                                   if 'RUNPATH' in line or 'RPATH' in line), ''),
+                              direct_exit=direct['exit'], relocation=dict(
+                                  exit=moved.returncode, stdout=moved.stdout,
+                                  stderr=moved.stderr)))
+    require(len(artifacts) == 2, f"{backend}: expected Debug and Release artifacts")
+    return artifacts
+
+
+def qualify(cli, root):
+    records = []
+    binaries = {}
+    for backend in ('production', 'private'):
+        project = root / backend / 'project with spaces'
+        write_project(project)
+        home = root / backend / 'home'
+        home.mkdir()
+        environment = dict(os.environ, HOME=str(home), NO_COLOR='1',
+                           XDG_CACHE_HOME=str(root / backend / 'cache'),
+                           XDG_CONFIG_HOME=str(root / backend / 'config'),
+                           XDG_STATE_HOME=str(root / backend / 'state'))
+        environment.pop('VIX_NATIVE_ENGINE_PLANNER', None)
+        if backend == 'private':
+            environment['VIX_NATIVE_ENGINE_PLANNER'] = '1'
+
+        def command(label, arguments, expected=None):
+            return run(records, backend, label, [str(cli), *arguments],
+                       project, environment, expected)
+
+        command('cold_build', ['build', 'app'], 'Finished debug build')
+        command('warm_build', ['build', 'app'], 'Up to date app')
+        command('run', ['run', 'app', '--diagnostics=off'], 'EQUIV=42')
+        command('test_list', ['test', '--list', '--diagnostics=off'], 'smoke')
+        command('test', ['test', 'smoke', '--diagnostics=off'])
+        command('all_targets', ['build'], 'Up to date')
+
+        (project / 'include/value.hpp').write_text(
+            '#pragma once\n#if VALUE != 41\n#error public definition missing\n'
+            '#endif\ninline int value() { return VALUE+2; }\n')
+        command('header_build', ['build', 'app'], 'Compiling')
+        command('header_run', ['run', 'app', '--diagnostics=off'], 'EQUIV=44')
+        (project / 'shared.cpp').write_text('int shared_value() { return 3; }\n')
+        command('source_build', ['build', 'app'], 'Compiling shared')
+        command('source_run', ['run', 'app', '--diagnostics=off'], 'EQUIV=46')
+        command('release_build', ['build', 'app', '-r'], 'Finished release build')
+        command('release_run', ['run', 'app', '-r', '--diagnostics=off'], 'EQUIV=46')
+        binaries[backend] = inspect_artifacts(project, backend, records, environment)
+
+    (root / 'observations.json').write_text(json.dumps(
+        dict(cli=str(cli), commands=records, artifacts=binaries), indent=2))
+    print(json.dumps(dict(result='PASS', commands=len(records),
+                          backends=list(binaries), evidence=str(root / 'observations.json'))))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--cli', type=Path, required=True)
+    parser.add_argument('--artifacts', type=Path)
+    args = parser.parse_args()
+    cli = args.cli.resolve(strict=True)
+    require(shutil.which('readelf') is not None, 'readelf is required')
+    if args.artifacts:
+        root = args.artifacts.resolve()
+        root.mkdir(parents=True, exist_ok=False)
+        qualify(cli, root)
+    else:
+        with tempfile.TemporaryDirectory(prefix='vix-native-equivalence-') as path:
+            qualify(cli, Path(path))
+
+
+if __name__ == '__main__':
+    main()

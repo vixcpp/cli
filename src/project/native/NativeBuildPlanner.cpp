@@ -1,0 +1,724 @@
+#include <vix/cli/project/native/NativeBuildPlanner.hpp>
+
+#include <vix/cli/project/native/CanonicalHash.hpp>
+#include <vix/cli/project/native/Validation.hpp>
+#include <vix/engine/DependencyFile.hpp>
+#include <vix/engine/ObjectCache.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <set>
+#include <sstream>
+#include <system_error>
+
+namespace vix::cli::project::native
+{
+  namespace fs = std::filesystem;
+  namespace
+  {
+    std::atomic<unsigned long long> operationCounter{0};
+
+    std::string command_hash(const std::vector<std::string> &argv)
+    {
+      std::string material;
+      for (const auto &part : argv)
+      {
+        material += std::to_string(part.size());
+        material.push_back(':');
+        material += part;
+        material.push_back('\n');
+      }
+      return sha256_hex(material);
+    }
+
+    bool older_than(const fs::path &output, const fs::path &input)
+    {
+      std::error_code ec;
+      if (!fs::is_regular_file(input, ec) || ec)
+        return true;
+      const auto outputTime = fs::last_write_time(output, ec);
+      if (ec)
+        return true;
+      const auto inputTime = fs::last_write_time(input, ec);
+      return ec || inputTime > outputTime;
+    }
+
+    std::string target_artifact_name(TargetKind kind, const std::string &name)
+    {
+      if (kind == TargetKind::static_library)
+        return "lib" + name + ".a";
+      if (kind == TargetKind::shared_library)
+        return "lib" + name + ".so";
+      return name;
+    }
+
+    std::vector<std::string> diagnostic_flags(vix::engine::SanitizerMode mode)
+    {
+      if (mode == vix::engine::SanitizerMode::None)
+        return {};
+      const char *flag =
+          mode == vix::engine::SanitizerMode::Address     ? "address"
+          : mode == vix::engine::SanitizerMode::Undefined ? "undefined"
+          : mode == vix::engine::SanitizerMode::Thread    ? "thread"
+                                                          : "address,undefined";
+      std::vector<std::string> result{"-g3", "-fno-omit-frame-pointer",
+                                      "-fno-optimize-sibling-calls",
+                                      std::string{"-fsanitize="} + flag};
+      if (mode == vix::engine::SanitizerMode::Undefined ||
+          mode == vix::engine::SanitizerMode::AddressUndefined)
+        result.push_back("-fno-sanitize-recover=all");
+      return result;
+    }
+
+    void append_requirements(const NativeProject &project,
+                             const std::string &name,
+                             std::set<std::string> &visited,
+                             std::vector<std::string> &includes,
+                             std::vector<std::string> &definitions)
+    {
+      if (!visited.insert(name).second)
+        return;
+      const auto found =
+          std::find_if(project.targets.begin(), project.targets.end(),
+                       [&](const auto &target) { return target.name == name; });
+      if (found == project.targets.end())
+        return;
+      for (const auto &group : found->includes)
+        if (group.visibility != UsageVisibility::private_)
+          includes.insert(includes.end(), group.paths.begin(),
+                          group.paths.end());
+      for (const auto &group : found->definitions)
+        if (group.visibility != UsageVisibility::private_)
+          definitions.insert(definitions.end(), group.values.begin(),
+                             group.values.end());
+      for (const auto &use : found->uses)
+        if (use.visibility != UsageVisibility::private_)
+          append_requirements(project, use.target, visited, includes,
+                              definitions);
+    }
+
+    bool dependency_file_matches(const fs::path &path, const fs::path &source,
+                                 const fs::path &object,
+                                 std::vector<fs::path> &dependencies)
+    {
+      const auto parsed = vix::engine::read_dependency_file(path);
+      if (!parsed || !parsed->valid())
+        return false;
+      const auto absolute = [](const fs::path &value, const fs::path &base) {
+        return (value.is_absolute() ? value : base / value).lexically_normal();
+      };
+      const auto base = path.parent_path();
+      if (absolute(parsed->target, base) != object.lexically_normal())
+        return false;
+      bool foundSource = false;
+      for (const auto &dep : parsed->dependencies)
+      {
+        const fs::path resolved = absolute(dep, base);
+        if (resolved == source.lexically_normal())
+        {
+          foundSource = true;
+          continue;
+        }
+        std::error_code ec;
+        if (!fs::is_regular_file(resolved, ec) || ec)
+          return false;
+        dependencies.push_back(resolved);
+      }
+      return foundSource;
+    }
+
+    bool write_text(const fs::path &path, std::string_view content)
+    {
+      std::error_code ec;
+      fs::create_directories(path.parent_path(), ec);
+      if (ec)
+        return false;
+      const fs::path temp =
+          path.string() + ".tmp-" +
+          std::to_string(
+              std::chrono::steady_clock::now().time_since_epoch().count()) +
+          "-" + std::to_string(operationCounter.fetch_add(1));
+      {
+        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+        if (!out)
+          return false;
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        out.flush();
+        if (!out.good())
+          return false;
+      }
+      fs::rename(temp, path, ec);
+      if (ec)
+      {
+        fs::remove(temp, ec);
+        return false;
+      }
+      return true;
+    }
+
+    bool publish_file(const fs::path &temporary, const fs::path &destination)
+    {
+      std::error_code ec;
+      fs::create_directories(destination.parent_path(), ec);
+      if (ec)
+        return false;
+      fs::rename(temporary, destination, ec);
+      return !ec;
+    }
+  } // namespace
+
+  NativeBuildPlan
+  plan_native_project(const NativeProject &project, const fs::path &projectRoot,
+                      const fs::path &buildRoot, std::string compiler,
+                      std::string compilerIdentity, std::string_view profile,
+                      vix::engine::SanitizerMode diagnostics,
+                      const std::optional<std::string> &requestedTarget,
+                      const fs::path &sdkPrefix)
+  {
+    NativeBuildPlan plan;
+    plan.projectRoot = fs::absolute(projectRoot).lexically_normal();
+    plan.buildRoot = fs::absolute(buildRoot).lexically_normal();
+    plan.compiler = std::move(compiler);
+    plan.compilerIdentity = std::move(compilerIdentity);
+    plan.requestedTarget = requestedTarget.value_or("");
+
+#if !defined(__linux__)
+    plan.issues.emplace_back(
+        "native Engine planner is currently qualified for Linux only");
+    return plan;
+#endif
+
+    if (!project.packages.empty())
+      plan.issues.emplace_back(
+          "native Engine planner currently requires package-free vix.toml");
+    for (const auto &target : project.targets)
+      if (!target.packageUses.empty())
+        plan.issues.emplace_back("package target use is not yet represented by "
+                                 "the native Engine planner: " +
+                                 target.name);
+    if (!plan.issues.empty())
+      return plan;
+
+    std::map<std::string, const NativeTarget *> targets;
+    for (const auto &target : project.targets)
+      if (!targets.emplace(target.name, &target).second)
+        plan.issues.emplace_back("duplicate native target identity: " +
+                                 target.name);
+    if (!plan.issues.empty())
+      return plan;
+
+    const auto rootValidation = validate_native_project(project);
+    if (!rootValidation.valid())
+    {
+      plan.issues.emplace_back(rootValidation.issues.empty()
+                                   ? "invalid native project"
+                                   : rootValidation.issues.front().message);
+      return plan;
+    }
+
+    std::set<std::string> selected;
+    std::function<void(const std::string &)> select =
+        [&](const std::string &name)
+    {
+      if (!selected.insert(name).second)
+        return;
+      const auto found = targets.find(name);
+      if (found == targets.end())
+      {
+        plan.issues.emplace_back("native target dependency is missing: " +
+                                 name);
+        return;
+      }
+      for (const auto &use : found->second->uses)
+        select(use.target);
+    };
+    if (requestedTarget)
+      select(*requestedTarget);
+    else
+      for (const auto &target : project.targets)
+        if (target.kind != TargetKind::interface_library)
+          select(target.name);
+    if (selected.empty() && plan.issues.empty())
+      plan.issues.emplace_back("native project has no buildable targets");
+    if (!plan.issues.empty())
+      return plan;
+
+    std::error_code ec;
+    fs::create_directories(plan.buildRoot, ec);
+    if (ec)
+    {
+      plan.issues.emplace_back("cannot create native Engine build directory: " +
+                               ec.message());
+      return plan;
+    }
+    const std::string buildFingerprint = sha256_hex(
+        plan.compilerIdentity + "\n" + std::string{profile} + "\n" +
+        std::to_string(static_cast<int>(diagnostics)) + "\n" +
+        plan.projectRoot.generic_string() + "\n" +
+        (sdkPrefix.empty()
+             ? std::string{}
+             : fs::absolute(sdkPrefix).lexically_normal().generic_string()));
+    plan.configurationIdentity = buildFingerprint;
+    const auto operation =
+        std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) +
+        "-" + std::to_string(operationCounter.fetch_add(1));
+    vix::engine::ObjectCache objectCache(plan.buildRoot);
+    if (!objectCache.ensure_layout())
+    {
+      plan.issues.emplace_back("cannot initialize native Engine object cache");
+      return plan;
+    }
+    const auto sanitizer = diagnostic_flags(diagnostics);
+    std::map<std::string, fs::path> artifacts;
+    std::map<std::string, fs::path> executionArtifacts;
+    std::map<std::string, bool> dirtyTargets;
+    std::map<std::string, std::vector<std::string>> compileTaskIds;
+    std::set<std::string> visiting;
+
+    std::function<bool(const std::string &)> planTarget =
+        [&](const std::string &name)
+    {
+      if (dirtyTargets.contains(name))
+        return true;
+      if (!visiting.insert(name).second)
+      {
+        plan.issues.emplace_back("native target dependency cycle at " + name);
+        return false;
+      }
+      const NativeTarget &target = *targets.at(name);
+      bool dependencyDirty = false;
+      for (const auto &use : target.uses)
+      {
+        if (!planTarget(use.target))
+          return false;
+        dependencyDirty = dependencyDirty || dirtyTargets[use.target];
+      }
+
+      const fs::path targetOutput =
+          plan.buildRoot / target_artifact_name(target.kind, name);
+      if (target.kind == TargetKind::interface_library)
+      {
+        artifacts[name] = fs::path{};
+        executionArtifacts[name] = fs::path{};
+        dirtyTargets[name] = dependencyDirty;
+        visiting.erase(name);
+        return true;
+      }
+
+      std::vector<fs::path> objects;
+      bool ownDirty = false;
+      std::set<std::string> visitedRequirements;
+      std::vector<std::string> includes, definitions;
+      for (const auto &group : target.includes)
+        includes.insert(includes.end(), group.paths.begin(), group.paths.end());
+      for (const auto &group : target.definitions)
+        definitions.insert(definitions.end(), group.values.begin(),
+                           group.values.end());
+      for (const auto &use : target.uses)
+        append_requirements(project, use.target, visitedRequirements, includes,
+                            definitions);
+
+      for (std::size_t index = 0; index < target.sources.size(); ++index)
+      {
+        const fs::path source =
+            (plan.projectRoot / target.sources[index]).lexically_normal();
+        const std::string ext = source.extension().string();
+        if (ext == ".c")
+        {
+          plan.issues.emplace_back(
+              "C sources are not supported by the C++ native Engine planner: " +
+              source.string());
+          return false;
+        }
+        const fs::path object =
+            plan.buildRoot / "objects" / name /
+            (source.filename().string() + "." + std::to_string(index) + ".o");
+        fs::create_directories(object.parent_path(), ec);
+        if (ec)
+        {
+          plan.issues.emplace_back("cannot create native object directory: " +
+                                   ec.message());
+          return false;
+        }
+        const fs::path depfile = object.string() + ".d";
+        std::vector<std::string> argv{plan.compiler};
+        const auto standard =
+            target.cxxStandard ? target.cxxStandard : project.cxxStandard;
+        argv.push_back(standard == CxxStandard::cxx23 ? "-std=c++23"
+                                                      : "-std=c++20");
+        argv.push_back(profile == "release" ? "-O3" : "-g");
+        if (target.kind == TargetKind::static_library ||
+            target.kind == TargetKind::shared_library)
+          argv.push_back("-fPIC");
+        argv.insert(argv.end(), sanitizer.begin(), sanitizer.end());
+        for (const auto &include : includes)
+        {
+          argv.push_back("-I");
+          argv.push_back(
+              (plan.projectRoot / include).lexically_normal().string());
+        }
+        if (!sdkPrefix.empty())
+        {
+          std::error_code includeError;
+          const fs::path sdkInclude =
+              fs::absolute(sdkPrefix).lexically_normal() / "include";
+          if (fs::is_directory(sdkInclude, includeError) && !includeError)
+          {
+            argv.push_back("-I");
+            argv.push_back(sdkInclude.string());
+          }
+        }
+        for (const auto &definition : definitions)
+          argv.push_back("-D" + definition);
+        argv.insert(argv.end(), {"-MD", "-MP", "-MF", depfile.string(), "-MQ",
+                                 object.string(), "-c", source.string(), "-o",
+                                 object.string()});
+        const std::string cmdHash = command_hash(argv);
+
+        vix::engine::BuildTask cacheTask;
+        cacheTask.id = "compile:" + name + ":" + std::to_string(index);
+        cacheTask.kind = vix::engine::BuildTaskKind::Compile;
+        cacheTask.inputs = {source.string()};
+        cacheTask.outputs = {object.string()};
+        cacheTask.commandHash = cmdHash;
+        std::vector<fs::path> dependencies;
+        const bool haveDepfile =
+            dependency_file_matches(depfile, source, object, dependencies);
+        const auto cached = haveDepfile ? objectCache.resolve_compile_task(
+                                              cacheTask, source, dependencies,
+                                              object, depfile, buildFingerprint)
+                                        : vix::engine::ObjectCacheResult{};
+        bool compileDirty = !cached.hit;
+        if (!compileDirty)
+          for (const auto &dependency : dependencies)
+            if (older_than(object, dependency))
+            {
+              compileDirty = true;
+              break;
+            }
+        if (!compileDirty)
+        {
+          plan.cachedObjects.push_back(source.string());
+          objects.push_back(object);
+          continue;
+        }
+
+        ownDirty = true;
+        const fs::path temporaryObject =
+            object.string() + ".vix-tmp-" + operation;
+        const fs::path temporaryDepfile =
+            depfile.string() + ".vix-tmp-" + operation;
+        for (std::size_t arg = 0; arg + 1 < argv.size(); ++arg)
+        {
+          if (argv[arg] == "-MF")
+            argv[arg + 1] = temporaryDepfile.string();
+          else if (argv[arg] == "-MQ")
+            argv[arg + 1] = object.string();
+          else if (argv[arg] == "-o")
+            argv[arg + 1] = temporaryObject.string();
+        }
+        const std::string taskId = cacheTask.id;
+        vix::engine::BuildTask task;
+        task.id = taskId;
+        task.kind = vix::engine::BuildTaskKind::Compile;
+        task.command = std::move(argv);
+        task.commandHash = cmdHash;
+        task.workingDirectory = plan.projectRoot;
+        task.inputs = {source.string()};
+        task.outputs = {temporaryObject.string()};
+        plan.tasks.push_back(std::move(task));
+        NativeBuildPlan::Publication publication;
+        publication.taskId = taskId;
+        publication.temporaryPath = temporaryObject;
+        publication.finalPath = object;
+        publication.temporaryDependencyFile = temporaryDepfile;
+        publication.finalDependencyFile = depfile;
+        publication.source = source;
+        publication.commandHash = cmdHash;
+        publication.buildFingerprint = buildFingerprint;
+        publication.compileObject = true;
+        plan.publications.push_back(std::move(publication));
+        compileTaskIds[name].push_back(taskId);
+        objects.push_back(temporaryObject);
+      }
+
+      std::vector<fs::path> linkInputs = objects;
+      std::vector<std::string> targetDeps = compileTaskIds[name];
+      std::vector<std::string> linkLibraries;
+      std::set<std::string> dependencyTasks(targetDeps.begin(),
+                                            targetDeps.end());
+      std::set<std::string> linkStack;
+      std::function<void(const std::string &)> appendLinkDependency =
+          [&](const std::string &dependencyName)
+      {
+        if (!linkStack.insert(dependencyName).second)
+        {
+          plan.issues.emplace_back(
+              "native target dependency cycle while ordering link inputs: " +
+              dependencyName);
+          return;
+        }
+        const NativeTarget &dependency = *targets.at(dependencyName);
+        if (dependency.kind != TargetKind::interface_library)
+        {
+          const fs::path depArtifact = executionArtifacts.at(dependencyName);
+          linkInputs.push_back(depArtifact);
+          if (target.kind != TargetKind::static_library)
+            linkLibraries.push_back(depArtifact.string());
+          if (dirtyTargets[dependencyName] &&
+              dependencyTasks.insert("link:" + dependencyName).second)
+            targetDeps.push_back("link:" + dependencyName);
+        }
+        for (const auto &transitive : dependency.uses)
+          if (transitive.visibility != UsageVisibility::private_ ||
+              dependency.kind == TargetKind::static_library)
+            appendLinkDependency(transitive.target);
+        linkStack.erase(dependencyName);
+      };
+      for (const auto &use : target.uses)
+        appendLinkDependency(use.target);
+      if (!plan.issues.empty())
+        return false;
+
+      std::vector<std::string> linkArgv;
+      if (target.kind == TargetKind::static_library)
+      {
+        const char *ar = std::getenv("AR");
+        linkArgv = {ar && *ar ? ar : "ar", "rcs"};
+        linkArgv.push_back(targetOutput.string());
+        for (const auto &object : objects)
+          linkArgv.push_back(object.string());
+      }
+      else
+      {
+        linkArgv = {plan.compiler};
+        linkArgv.insert(linkArgv.end(), sanitizer.begin(), sanitizer.end());
+        if (target.kind == TargetKind::shared_library)
+        {
+          linkArgv.push_back("-shared");
+          linkArgv.push_back("-Wl,-soname," +
+                             target_artifact_name(target.kind, name));
+        }
+        if (target.kind == TargetKind::executable ||
+            target.kind == TargetKind::shared_library)
+          linkArgv.push_back("-Wl,-rpath,$ORIGIN");
+        for (const auto &object : objects)
+          linkArgv.push_back(object.string());
+        for (const auto &library : linkLibraries)
+          linkArgv.push_back(library);
+        linkArgv.insert(linkArgv.end(), {"-o", targetOutput.string()});
+      }
+      auto signatureParts = linkArgv;
+      for (auto &argument : signatureParts)
+      {
+        const auto temporary = argument.find(".vix-tmp-");
+        if (temporary != std::string::npos)
+          argument.erase(temporary);
+      }
+      signatureParts.push_back(buildFingerprint);
+      const std::string signature = command_hash(signatureParts);
+      const fs::path signaturePath = targetOutput.string() + ".vix-signature";
+      std::ifstream signatureInput(signaturePath, std::ios::binary);
+      std::string previousSignature{
+          std::istreambuf_iterator<char>{signatureInput},
+          std::istreambuf_iterator<char>{}};
+      bool linkDirty =
+          ownDirty || dependencyDirty || previousSignature != signature + "\n";
+      for (const auto &input : linkInputs)
+      {
+        // Compile outputs are validated against the compiler depfile and
+        // ObjectCache key above. Restoring a valid cache entry may refresh its
+        // mtime without changing its contents, so timestamps are not link
+        // invalidation evidence for these outputs.
+        if (std::find(objects.begin(), objects.end(), input) != objects.end())
+          continue;
+        if (older_than(targetOutput, input))
+        {
+          linkDirty = true;
+          break;
+        }
+      }
+      if (!fs::is_regular_file(targetOutput, ec) || ec)
+        linkDirty = true;
+
+      artifacts[name] = targetOutput;
+      dirtyTargets[name] = linkDirty;
+      if (linkDirty)
+      {
+        const fs::path temporaryOutput =
+            targetOutput.string() + ".vix-tmp-" + operation;
+        for (std::size_t arg = 0; arg + 1 < linkArgv.size(); ++arg)
+          if (linkArgv[arg] == "-o")
+            linkArgv[arg + 1] = temporaryOutput.string();
+        if (target.kind == TargetKind::static_library && linkArgv.size() > 2)
+          linkArgv[2] = temporaryOutput.string();
+        vix::engine::BuildTask task;
+        task.id = "link:" + name;
+        task.kind = target.kind == TargetKind::static_library
+                        ? vix::engine::BuildTaskKind::Archive
+                        : vix::engine::BuildTaskKind::Link;
+        task.command = std::move(linkArgv);
+        task.commandHash = signature;
+        task.workingDirectory = plan.projectRoot;
+        task.deps = std::move(targetDeps);
+        for (const auto &input : linkInputs)
+          task.inputs.push_back(input.string());
+        task.outputs = {temporaryOutput.string()};
+        plan.tasks.push_back(std::move(task));
+        NativeBuildPlan::Publication publication;
+        publication.taskId = "link:" + name;
+        publication.temporaryPath = temporaryOutput;
+        publication.finalPath = targetOutput;
+        publication.commandHash = signature;
+        plan.publications.push_back(std::move(publication));
+        executionArtifacts[name] = temporaryOutput;
+      }
+      else
+        executionArtifacts[name] = targetOutput;
+
+      if (target.kind == TargetKind::executable ||
+          target.kind == TargetKind::shared_library ||
+          target.kind == TargetKind::static_library)
+        plan.artifacts.push_back({name, target.kind, targetOutput});
+      visiting.erase(name);
+      return true;
+    };
+
+    for (const auto &name : selected)
+      if (!planTarget(name))
+        break;
+    if (!plan.issues.empty())
+    {
+      for (const auto &publication : plan.publications)
+      {
+        std::error_code ignored;
+        fs::remove(publication.temporaryPath, ignored);
+        if (!publication.temporaryDependencyFile.empty())
+          fs::remove(publication.temporaryDependencyFile, ignored);
+      }
+    }
+    return plan;
+  }
+
+  bool publish_native_plan_outputs(const NativeBuildPlan &plan,
+                                   const vix::engine::ExecutionResult &result,
+                                   std::string &diagnostic)
+  {
+    const auto discard_unpublished = [&]
+    {
+      for (const auto &publication : plan.publications)
+      {
+        std::error_code ignored;
+        fs::remove(publication.temporaryPath, ignored);
+        if (!publication.temporaryDependencyFile.empty())
+          fs::remove(publication.temporaryDependencyFile, ignored);
+      }
+    };
+    if (result.status != vix::engine::ExecutionStatus::Succeeded)
+    {
+      diagnostic = result.status == vix::engine::ExecutionStatus::Cancelled
+                       ? "native Engine build cancelled"
+                       : "native Engine task graph failed";
+      discard_unpublished();
+      return false;
+    }
+
+    vix::engine::ObjectCache cache(plan.buildRoot);
+    for (const auto &publication : plan.publications)
+    {
+      std::error_code ec;
+      if (!fs::is_regular_file(publication.temporaryPath, ec) || ec)
+      {
+        diagnostic = "Engine task did not produce a publishable artifact: " +
+                     publication.taskId;
+        discard_unpublished();
+        return false;
+      }
+      if (publication.compileObject)
+      {
+        std::vector<fs::path> dependencies;
+        if (!fs::is_regular_file(publication.temporaryDependencyFile, ec) ||
+            ec ||
+            !dependency_file_matches(publication.temporaryDependencyFile,
+                                     publication.source, publication.finalPath,
+                                     dependencies))
+        {
+          diagnostic = "compiler dependency evidence is invalid for " +
+                       publication.taskId;
+          discard_unpublished();
+          return false;
+        }
+      }
+    }
+    for (const auto &publication : plan.publications)
+    {
+      std::error_code ec;
+      if (!publish_file(publication.temporaryPath, publication.finalPath))
+      {
+        diagnostic = "Engine task did not produce a publishable artifact: " +
+                     publication.taskId;
+        discard_unpublished();
+        return false;
+      }
+      if (publication.compileObject)
+      {
+        if (!fs::is_regular_file(publication.temporaryDependencyFile, ec) ||
+            ec ||
+            !publish_file(publication.temporaryDependencyFile,
+                          publication.finalDependencyFile))
+        {
+          diagnostic =
+              "compiler dependency evidence could not be published for " +
+              publication.taskId;
+          discard_unpublished();
+          return false;
+        }
+        std::vector<fs::path> dependencies;
+        if (!dependency_file_matches(publication.finalDependencyFile,
+                                     publication.source, publication.finalPath,
+                                     dependencies))
+        {
+          diagnostic = "compiler dependency evidence is invalid for " +
+                       publication.taskId;
+          discard_unpublished();
+          return false;
+        }
+        vix::engine::BuildTask cacheTask;
+        cacheTask.id = publication.taskId;
+        cacheTask.kind = vix::engine::BuildTaskKind::Compile;
+        cacheTask.commandHash = publication.commandHash;
+        const auto inputHash = vix::engine::ObjectCache::compute_input_hash(
+            publication.source, dependencies);
+        const auto key = vix::engine::ObjectCache::compute_object_key(
+            publication.source, inputHash, publication.commandHash,
+            publication.buildFingerprint);
+        if (!cache.store(key, publication.source, publication.finalPath,
+                         publication.finalDependencyFile, inputHash,
+                         publication.commandHash))
+        {
+          diagnostic = "unable to publish native object cache evidence";
+          discard_unpublished();
+          return false;
+        }
+      }
+      else
+      {
+        const fs::path signature =
+            publication.finalPath.string() + ".vix-signature";
+        if (!write_text(signature, publication.commandHash + "\n"))
+        {
+          diagnostic = "unable to publish native target signature";
+          discard_unpublished();
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+} // namespace vix::cli::project::native

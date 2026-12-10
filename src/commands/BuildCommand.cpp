@@ -3190,10 +3190,32 @@ namespace vix::commands::BuildCommand
       std::set<std::string> compiled;
       std::set<std::string> linked;
       bool noWork = false;
+      std::string noWorkTarget;
       std::istringstream lines{std::string(output)};
       std::string line;
       while (std::getline(lines, line))
       {
+        constexpr std::string_view nativeEventPrefix{"VIX_NATIVE_EVENT|"};
+        if (line.starts_with(nativeEventPrefix))
+        {
+          const auto kindEnd = line.find('|', nativeEventPrefix.size());
+          if (kindEnd != std::string::npos)
+          {
+            const std::string kind = line.substr(nativeEventPrefix.size(),
+                                                 kindEnd - nativeEventPrefix.size());
+            const std::string subject = line.substr(kindEnd + 1);
+            if (kind == "compile" && !subject.empty() && compiled.insert(subject).second)
+              info("Compiling " + subject);
+            else if (kind == "link" && !subject.empty() && linked.insert(subject).second)
+              info("Linking " + subject);
+            else if (kind == "uptodate")
+            {
+              noWork = true;
+              noWorkTarget = subject;
+            }
+          }
+          continue;
+        }
         if (line == "ninja: no work to do.")
         {
           noWork = true;
@@ -3223,7 +3245,8 @@ namespace vix::commands::BuildCommand
       }
       if (noWork && compiled.empty() && linked.empty())
       {
-        info(requested ? "Up to date " + *requested : "Up to date");
+        const std::string &target = noWorkTarget.empty() && requested ? *requested : noWorkTarget;
+        info(target.empty() ? "Up to date" : "Up to date " + target);
         return;
       }
       std::ostringstream summary;
@@ -5647,12 +5670,26 @@ namespace vix::commands::BuildCommand
       ? std::optional<vix::cli::project::native::NativeDevelopmentResult>{}
       : vix::cli::project::dispatch_native_build(
           projectLocation, requestedBuildTarget, opt.jobs, opt.preset,
-          [diagnosticMode = opt.sanitizerMode, clean = opt.clean](const vix::cli::project::ProjectLocation &location,
+          [diagnosticMode = opt.sanitizerMode, clean = opt.clean, quiet = opt.quiet](const vix::cli::project::ProjectLocation &location,
              const std::optional<std::string> &target, int jobs, std::string_view preset)
           {
+            vix::cli::project::native::NativeDevelopmentHooks hooks;
+            if (!quiet)
+              hooks.engineEvent = [](const vix::engine::Event &event)
+              {
+                if (event.kind != vix::engine::EventKind::TaskStarted) return;
+                if (event.taskId.starts_with("compile:"))
+                {
+                  const auto end = event.taskId.find(':', 8);
+                  info("Compiling " + event.taskId.substr(8,
+                      end == std::string::npos ? std::string::npos : end - 8));
+                }
+                else if (event.taskId.starts_with("link:"))
+                  info("Linking " + event.taskId.substr(5));
+              };
             return vix::cli::project::native::build_native_project(
               location.root, target, jobs, preset,
-              vix::cli::project::native::AcquisitionMode::online, nullptr,
+              vix::cli::project::native::AcquisitionMode::online, &hooks,
               diagnosticMode, clean);
           });
     if (nativeBuild)

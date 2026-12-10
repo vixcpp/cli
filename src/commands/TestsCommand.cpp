@@ -430,7 +430,7 @@ namespace
     const auto nativeTests = vix::cli::project::dispatch_native_tests(
       discovered, opt.exactTestName, opt.list, opt.ctestArgs, opt.testPattern,
       resolve_preset_name(),
-      [diagnosticMode = opt.diagnosticMode](const vix::cli::project::ProjectLocation &location,
+      [diagnosticMode = opt.diagnosticMode, quiet = opt.quiet](const vix::cli::project::ProjectLocation &location,
          const std::optional<std::string> &testName, bool listOnly,
          const std::vector<std::string> &ctestArguments, std::string_view testPattern,
          std::string_view preset)
@@ -440,6 +440,18 @@ namespace
             : literal_ctest_filter(std::string(testPattern));
         vix::cli::project::native::NativeDevelopmentHooks hooks;
         hooks.stopRequested = &g_stop;
+        if (!quiet) hooks.engineEvent = [](const vix::engine::Event &event)
+        {
+          if (event.kind != vix::engine::EventKind::TaskStarted) return;
+          if (event.taskId.starts_with("compile:"))
+          {
+            const auto end = event.taskId.find(':', 8);
+            vix::cli::style::info(std::cerr, "Compiling " + event.taskId.substr(8,
+                end == std::string::npos ? std::string::npos : end - 8));
+          }
+          else if (event.taskId.starts_with("link:"))
+            vix::cli::style::info(std::cerr, "Linking " + event.taskId.substr(5));
+        };
         return vix::cli::project::native::test_native_project(
             location.root, testName, listOnly, ctestArguments, literalFilter, preset,
             vix::cli::project::native::AcquisitionMode::online, &hooks, diagnosticMode);

@@ -19,6 +19,7 @@
 #include <vix/cli/project/native/Lockfile.hpp>
 #include <vix/cli/project/native/Models.hpp>
 #include <vix/engine/SanitizerMode.hpp>
+#include <vix/engine/Event.hpp>
 
 namespace vix::cli::project::native
 {
@@ -74,6 +75,8 @@ namespace vix::cli::project::native
   // retain the production CMake/process/P10Q implementation.
   struct NativeDevelopmentHooks
   {
+    // Structured Engine lifecycle events stay separate from application output.
+    std::function<void(const vix::engine::Event &)> engineEvent;
     // Optional command-owned cancellation for observed test execution.
     std::atomic<bool> *stopRequested{nullptr};
     // Command boundary supplies the existing interactive owned-child runner.

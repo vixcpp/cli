@@ -56,6 +56,19 @@ namespace
   using vix::commands::RunCommand::detail::LiveRunResult;
   using vix::commands::RunCommand::detail::Options;
 
+  void present_native_engine_event(const vix::engine::Event &event, std::ostream &output)
+  {
+    if (event.kind != vix::engine::EventKind::TaskStarted) return;
+    if (event.taskId.starts_with("compile:"))
+    {
+      const auto end = event.taskId.find(':', 8);
+      vix::cli::style::info(output, "Compiling " + event.taskId.substr(8,
+          end == std::string::npos ? std::string::npos : end - 8));
+    }
+    else if (event.taskId.starts_with("link:"))
+      vix::cli::style::info(output, "Linking " + event.taskId.substr(5));
+  }
+
   int run_script_mode(Options &opt);
   int run_executable_direct(
       const fs::path &exePath,
@@ -588,9 +601,13 @@ namespace vix::commands::RunCommand
         if (g_native_dev_stop_requested)
           break;
 
+        vix::cli::project::native::NativeDevelopmentHooks buildHooks;
+        if (!opt.quiet)
+          buildHooks.engineEvent = [](const vix::engine::Event &event)
+          { present_native_engine_event(event, std::cerr); };
         const auto built = vix::cli::project::native::build_native_runnable_project(
             projectRoot, target, opt.preset,
-            vix::cli::project::native::AcquisitionMode::online, nullptr,
+            vix::cli::project::native::AcquisitionMode::online, &buildHooks,
             opt.diagnosticMode);
         if (g_native_dev_stop_requested)
           break;
@@ -962,6 +979,9 @@ namespace vix::commands::RunCommand
             result.captureComplete = observed.evidenceComplete;
             return result;
           };
+          if (!opt.quiet)
+            hooks.engineEvent = [](const vix::engine::Event &event)
+            { present_native_engine_event(event, std::cerr); };
           return vix::cli::project::native::run_native_project(
               location.root, target, arguments, preset,
               vix::cli::project::native::AcquisitionMode::online, &hooks,

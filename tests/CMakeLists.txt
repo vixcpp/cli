@@ -685,6 +685,7 @@ add_executable(vix_cli_native_development_runtime_tests
   ../src/project/cmake/CTestDiscovery.cpp
   ../src/project/cmake/CTestExecution.cpp
   ../src/project/native/NativeDevelopmentRuntime.cpp
+  ../src/project/native/NativeBuildPlanner.cpp
   ../src/project/native/NativeBuildState.cpp
   ../src/util/ProjectMutation.cpp
   ../src/project/native/NativePackageInstallCommand.cpp
@@ -752,6 +753,11 @@ add_test(NAME vix_cli_native_build_state_clean
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeBuildStateCleanCliTest.sh ${CMAKE_BINARY_DIR}/vix)
 add_test(NAME vix_cli_native_run_fast_path
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeRunFastPathCliTest.sh ${CMAKE_BINARY_DIR}/vix)
+if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_test(NAME vix_cli_native_engine_planner
+    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeEnginePlannerCliTest.sh ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_native_engine_planner PROPERTIES TIMEOUT 120)
+endif()
 if (UNIX)
   add_test(NAME vix_cli_native_dev_lifecycle
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeDevLifecycleCliTest.sh ${CMAKE_BINARY_DIR}/vix)

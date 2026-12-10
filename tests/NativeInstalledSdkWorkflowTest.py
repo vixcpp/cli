@@ -239,21 +239,36 @@ target="files"
         clang = shutil.which("clang++")
         if clang:
             clang_project = workspace / "clang SDK consumer"
-            clang_project.mkdir()
-            for name in ("files", "network"):
-                shutil.copy2(fixture / f"{name}.cpp", clang_project / f"{name}.cpp")
-            (clang_project / "vix.toml").write_text(
-                'format=1\n[project]\nname="clang-consumer"\n'
-                '[[targets]]\nname="files"\nkind="executable"\nsources=["files.cpp"]\n'
-                '[targets.sdk]\nprivate=["Files"]\n'
-                '[[targets]]\nname="network"\nkind="executable"\nsources=["network.cpp"]\n'
-                '[targets.sdk]\nprivate=["Network"]\n')
+            shutil.copytree(project, clang_project,
+                            ignore=shutil.ignore_patterns(".vix"))
             clang_env = dict(environment, CXX=clang)
-            for name in ("files", "network"):
+            for name in ("standard", "files", "process", "network",
+                         "concurrency", "http", "tls", "https",
+                         "transport_app", "tls_shared_app"):
                 executed = run(f"clang-{name}", "run", "--diagnostics=off", name,
                                cwd=clang_project, env=clang_env)
-                if f"{name.upper()}_OK".encode() not in executed.stdout:
+                expected = {"standard": b"STANDARD_OK", "files": b"FILES_OK",
+                            "process": b"PROCESS_OK", "network": b"NETWORK_OK",
+                            "concurrency": b"CONCURRENCY_OK",
+                            "transport_app": b"TRANSPORT_OK",
+                            "tls_shared_app": b"TLS_SHARED_OK"}.get(name)
+                if expected and expected not in executed.stdout:
                     raise RuntimeError(f"Clang {name} SDK operation did not execute")
+            direct_env = dict(clang_env, PATH="/nonexistent")
+            direct_env.pop("LD_LIBRARY_PATH", None)
+            for name in ("tls", "https", "tls_shared_app"):
+                artifacts = list((clang_project / ".vix/build").rglob(f"backend/{name}"))
+                if len(artifacts) != 1:
+                    raise RuntimeError(f"Clang {name} executable is unavailable")
+                direct = subprocess.run([str(artifacts[0])], cwd=clang_project,
+                                        env=direct_env, capture_output=True, timeout=30)
+                observations.append({"case": f"clang-direct-{name}",
+                                     "status": direct.returncode,
+                                     "stdout": direct.stdout.decode(errors="replace"),
+                                     "stderr": direct.stderr.decode(errors="replace")})
+                if direct.returncode or (name == "tls_shared_app" and
+                                         b"TLS_SHARED_OK" not in direct.stdout):
+                    raise RuntimeError(f"Clang {name} executable did not run independently")
         if args.trace:
             trace = (workspace / "build.execve").read_text()
             if re.search(r'execve\("[^"]*/(?:cmake|ninja)"', trace, re.IGNORECASE):

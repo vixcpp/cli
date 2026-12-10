@@ -15,6 +15,7 @@
 #include <vix/cli/project/native/Lockfile.hpp>
 #include <vix/cli/project/native/CanonicalHash.hpp>
 #include <vix/cli/project/native/ProjectLockState.hpp>
+#include <vix/cli/project/native/SdkComponentContract.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/project/native/Validation.hpp>
 
@@ -557,7 +558,37 @@ namespace vix::cli::project::native
            "    message(STATUS \"Preserving explicitly configured Vix_DIR: ${Vix_DIR}\")\n"
            "  endif()\n"
            "endif()\n";
-    out << "find_package(Vix CONFIG QUIET COMPONENTS Standard)\n";
+    std::set<std::string> requiredSdkComponents;
+    for (const auto &entry : result.resolvedTargets)
+      for (const auto &requirement : entry.target.sdkRequirements)
+      {
+        const auto *component = find_sdk_component(requirement.component);
+        if (!component)
+        {
+          issue(result, PackageBuildGraphIssueCode::invalid_project,
+                entry.buildName, "unknown SDK component: " + requirement.component);
+          return result;
+        }
+        requiredSdkComponents.insert(std::string{component->cmakeComponent});
+      }
+    if (requiredSdkComponents.empty())
+      out << "find_package(Vix CONFIG QUIET COMPONENTS Standard)\n";
+    else
+    {
+      if (requiredSdkComponents.contains("TLSExperimental") ||
+          requiredSdkComponents.contains("HTTPSTLSExperimental"))
+        out << "if(NOT _vix_selected_sdk_prefix STREQUAL \"\" AND\n"
+               "   EXISTS \"${_vix_selected_sdk_prefix}/include/openssl/opensslv.h\")\n"
+               "  set(OPENSSL_ROOT_DIR \"${_vix_selected_sdk_prefix}\" CACHE PATH \"OpenSSL managed by the selected Vix SDK\" FORCE)\n"
+               "  unset(OPENSSL_CRYPTO_LIBRARY CACHE)\n"
+               "  unset(OPENSSL_SSL_LIBRARY CACHE)\n"
+               "  unset(OPENSSL_INCLUDE_DIR CACHE)\n"
+               "endif()\n";
+      out << "find_package(Vix CONFIG REQUIRED COMPONENTS";
+      for (const auto &component : requiredSdkComponents)
+        out << " " << component;
+      out << ")\n";
+    }
 
     for (const auto &entry : result.resolvedTargets)
       append_target(out, entry.target, entry.sourceRoot, entry.buildName,
@@ -571,6 +602,16 @@ namespace vix::cli::project::native
       for (const auto &use : entry.resolvedUses)
         out << "target_link_libraries(" << entry.buildName << " "
             << visibility_name(use.visibility) << " " << use.target << ")\n";
+    for (const auto &entry : result.resolvedTargets)
+      for (const auto &requirement : entry.target.sdkRequirements)
+      {
+        const auto *component = find_sdk_component(requirement.component);
+        const auto visibility = entry.target.kind == TargetKind::interface_library
+            ? UsageVisibility::interface_ : requirement.visibility;
+        out << "target_link_libraries(" << entry.buildName << " "
+            << visibility_name(visibility) << " " << component->cmakeTarget
+            << ")\n";
+      }
 
     if (!project.tests.empty())
     {

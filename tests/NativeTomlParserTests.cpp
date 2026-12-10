@@ -109,6 +109,46 @@ target = "app"
     assert(complete.valid() && complete.value->targets.size() == 3);
     assert(complete.value->tests.size() == 2 && complete.value->packages.size() == 2);
 
+    const auto sdk = parse_native_manifest_text(R"toml(format = 1
+[project]
+name = "sdk-consumer"
+[[targets]]
+name = "transport"
+kind = "static"
+sources = ["transport.cpp"]
+[targets.sdk]
+public = ["Network"]
+private = ["Files"]
+[[targets]]
+name = "api"
+kind = "interface"
+[targets.sdk]
+public = ["HTTP"]
+)toml");
+    assert(sdk.valid() && sdk.value && validate_native_project(*sdk.value).valid());
+    assert(sdk.value->targets.front().sdkRequirements.size() == 2);
+    const auto sdkRoundTrip = serialize_native_manifest(*sdk.value);
+    assert(sdkRoundTrip.valid() && sdkRoundTrip.text);
+    const auto sdkReparsed = parse_native_manifest_text(*sdkRoundTrip.text);
+    assert(sdkReparsed.valid() && sdkReparsed.value &&
+           sdkReparsed.value->targets.front().sdkRequirements.size() == 2);
+    auto invalidSdk = *sdk.value;
+    invalidSdk.targets.front().sdkRequirements.push_back({UsageVisibility::private_, "Network"});
+    assert(!validate_native_project(invalidSdk).valid());
+    invalidSdk = *sdk.value;
+    invalidSdk.targets.back().sdkRequirements.push_back({UsageVisibility::private_, "Files"});
+    assert(!validate_native_project(invalidSdk).valid());
+    assert(has_error(parse_native_manifest_text(R"toml(format=1
+[project]
+name="x"
+[[targets]]
+name="app"
+kind="executable"
+sources=["main.cpp"]
+[targets.sdk]
+interface=["Network"]
+)toml"), ParseErrorCode::unknown_field));
+
     assert(has_error(parse_native_manifest_text("[project]\nname='x'"), ParseErrorCode::missing_field, "format"));
     assert(has_error(parse_native_manifest_text("format=2\n[project]\nname='x'"), ParseErrorCode::unsupported_format));
     assert(has_error(parse_native_manifest_text("format='1'\n[project]\nname='x'"), ParseErrorCode::wrong_type));

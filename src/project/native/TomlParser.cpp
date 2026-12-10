@@ -207,6 +207,20 @@ namespace vix::cli::project::native
           packageUses.push_back(std::move(packageUse));
         }
         if (!target.packageUses.empty()) item.insert("package-uses", std::move(packageUses));
+        if (!target.sdkRequirements.empty())
+        {
+          toml::table sdk;
+          for (const auto visibility : {UsageVisibility::private_, UsageVisibility::public_})
+          {
+            std::vector<std::string> components;
+            for (const auto &requirement : target.sdkRequirements)
+              if (requirement.visibility == visibility)
+                components.push_back(requirement.component);
+            if (!components.empty())
+              sdk.insert(visibility_name(visibility), string_array(components));
+          }
+          item.insert("sdk", std::move(sdk));
+        }
         targets.push_back(std::move(item));
       }
       root.insert("targets", std::move(targets));
@@ -566,7 +580,7 @@ namespace vix::cli::project::native
 
     NativeTarget target_value(const Table &table, const std::string &path)
     {
-      strict_keys(table, {"name", "kind", "sources", "cxx-standard", "includes", "uses", "definitions", "package-uses"}, path);
+      strict_keys(table, {"name", "kind", "sources", "cxx-standard", "includes", "uses", "definitions", "package-uses", "sdk"}, path);
       NativeTarget target;
       target.name = required_string(table, "name", path);
       const auto &kindNode = required(table, "kind", path);
@@ -596,6 +610,15 @@ namespace vix::cli::project::native
                                                            const auto visibility = visibility_value(string_value(visibilityNode, usePath + ".visibility"), usePath + ".visibility", &visibilityNode);
                                                            return PackageTargetUse{visibility, required_string(use, "package", usePath), required_string(use, "target", usePath)};
                                                          });
+      if (const auto *sdkNode = table.get("sdk"))
+      {
+        const auto &sdk = as_table(*sdkNode, path + ".sdk");
+        strict_keys(sdk, {"private", "public"}, path + ".sdk");
+        for (const auto &[key, visibility] : {std::pair{"private"sv, UsageVisibility::private_},
+                                              std::pair{"public"sv, UsageVisibility::public_}})
+          for (auto &component : visibility_array(sdk, key, path + ".sdk"))
+            target.sdkRequirements.push_back({visibility, std::move(component)});
+      }
       return target;
     }
 

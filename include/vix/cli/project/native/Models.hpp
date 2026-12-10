@@ -98,6 +98,12 @@ namespace vix::cli::project::native
     std::string exportName;
   };
 
+  struct SdkRequirement
+  {
+    UsageVisibility visibility{UsageVisibility::private_};
+    std::string component;
+  };
+
   struct NativeTarget
   {
     std::string name;
@@ -109,6 +115,7 @@ namespace vix::cli::project::native
     std::vector<CompileDefinitions> definitions;
     std::vector<InternalTargetUse> uses;
     std::vector<PackageTargetUse> packageUses;
+    std::vector<SdkRequirement> sdkRequirements;
   };
 
   struct TestRegistration

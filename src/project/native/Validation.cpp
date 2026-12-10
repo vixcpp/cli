@@ -1,4 +1,5 @@
 #include <vix/cli/project/native/Validation.hpp>
+#include <vix/cli/project/native/SdkComponentContract.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -460,6 +461,27 @@ namespace vix::cli::project::native
         if (!valid_visibility(use.visibility)) add(result, ValidationCode::invalid_visibility, target.name, "unknown package-use visibility");
         if (!visibility_allowed(target.kind, use.visibility))
           add(result, ValidationCode::invalid_visibility, target.name, "package-use visibility '" + visibility_name(use.visibility) + "' is invalid for this target kind");
+      }
+      std::unordered_set<std::string> sdkComponents;
+      for (const auto &requirement : target.sdkRequirements)
+      {
+        const bool permitted = target.kind == TargetKind::interface_library
+          ? requirement.visibility == UsageVisibility::public_
+          : visibility_allowed(target.kind, requirement.visibility);
+        if (!permitted)
+          add(result, ValidationCode::invalid_visibility, target.name,
+              "SDK requirement visibility is invalid for this target kind");
+        if (requirement.component.empty() ||
+            !std::all_of(requirement.component.begin(), requirement.component.end(),
+              [](unsigned char c) { return std::isalnum(c) || c == '_'; }))
+          add(result, ValidationCode::invalid_requirement, target.name,
+              "SDK component name must be a nonempty identifier");
+        else if (!find_sdk_component(requirement.component))
+          add(result, ValidationCode::invalid_requirement, target.name,
+              "unknown SDK component: " + requirement.component);
+        if (!sdkComponents.insert(requirement.component).second)
+          add(result, ValidationCode::invalid_requirement, target.name,
+              "SDK component is declared more than once with conflicting or duplicate visibility");
       }
     }
 

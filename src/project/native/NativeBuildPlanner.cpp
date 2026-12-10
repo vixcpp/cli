@@ -2,6 +2,7 @@
 
 #include <vix/cli/project/native/CanonicalHash.hpp>
 #include <vix/cli/project/native/Validation.hpp>
+#include <vix/cli/project/native/SdkUsage.hpp>
 #include <vix/engine/DependencyFile.hpp>
 #include <vix/engine/ObjectCache.hpp>
 
@@ -34,6 +35,41 @@ namespace vix::cli::project::native
         material.push_back('\n');
       }
       return sha256_hex(material);
+    }
+
+    std::string include_directory_identity(const std::vector<fs::path> &paths)
+    {
+      std::string material;
+      for (const auto &path : paths)
+      {
+        std::error_code ec;
+        const auto directory = fs::weakly_canonical(path, ec);
+        material += ec ? path.lexically_normal().string() : directory.string();
+        material.push_back('=');
+        ec.clear();
+        const auto changed = fs::last_write_time(path, ec);
+        material += ec ? "missing" :
+            std::to_string(changed.time_since_epoch().count());
+        material.push_back('\n');
+      }
+      return material;
+    }
+
+    std::string compiler_environment_identity()
+    {
+      std::string material;
+      for (const char *name : {"PATH", "CPATH", "CPLUS_INCLUDE_PATH",
+                               "C_INCLUDE_PATH", "LIBRARY_PATH",
+                               "GCC_EXEC_PREFIX", "COMPILER_PATH", "AR"})
+      {
+        const char *value = std::getenv(name);
+        material += name;
+        material.push_back('=');
+        if (value)
+          material += value;
+        material.push_back('\n');
+      }
+      return material;
     }
 
     bool older_than(const fs::path &output, const fs::path &input)
@@ -248,6 +284,34 @@ namespace vix::cli::project::native
     if (!plan.issues.empty())
       return plan;
 
+    std::optional<NativeSdkUsage> sdkUsage;
+    std::vector<std::string> requestedSdkComponents;
+    for (const auto &name : selected)
+      for (const auto &requirement : targets.at(name)->sdkRequirements)
+        requestedSdkComponents.push_back(requirement.component);
+    if (!requestedSdkComponents.empty())
+    {
+      if (sdkPrefix.empty())
+      {
+        plan.issues.emplace_back("native SDK component requirements need a selected Vix SDK");
+        return plan;
+      }
+      std::string sdkDiagnostic;
+      sdkUsage = load_native_sdk_usage(sdkPrefix, requestedSdkComponents,
+                                       sdkDiagnostic);
+      if (!sdkUsage)
+      {
+        plan.issues.emplace_back("native SDK usage metadata is unavailable: " + sdkDiagnostic);
+        return plan;
+      }
+      for (const auto &name : selected)
+        for (const auto &requirement : targets.at(name)->sdkRequirements)
+          if (!sdkUsage->components.contains(requirement.component))
+            plan.issues.emplace_back("selected SDK does not provide component " + requirement.component);
+      if (!plan.issues.empty())
+        return plan;
+    }
+
     std::error_code ec;
     fs::create_directories(plan.buildRoot, ec);
     if (ec)
@@ -262,7 +326,9 @@ namespace vix::cli::project::native
         plan.projectRoot.generic_string() + "\n" +
         (sdkPrefix.empty()
              ? std::string{}
-             : fs::absolute(sdkPrefix).lexically_normal().generic_string()));
+             : fs::absolute(sdkPrefix).lexically_normal().generic_string()) +
+        "\n" + (sdkUsage ? sdkUsage->fingerprint : std::string{}) +
+        "\n" + compiler_environment_identity());
     plan.configurationIdentity = buildFingerprint;
     const auto operation =
         std::to_string(
@@ -280,6 +346,49 @@ namespace vix::cli::project::native
     std::map<std::string, bool> dirtyTargets;
     std::map<std::string, std::vector<std::string>> compileTaskIds;
     std::set<std::string> visiting;
+
+    std::function<void(const std::string &, std::set<std::string> &,
+                       std::vector<std::string> &, std::vector<std::string> &,
+                       std::vector<std::string> &)> appendSdkCompile =
+        [&](const std::string &componentName, std::set<std::string> &seen,
+            std::vector<std::string> &includes,
+            std::vector<std::string> &definitions,
+            std::vector<std::string> &options)
+    {
+      if (!sdkUsage || !seen.insert(componentName).second)
+        return;
+      const auto &component = sdkUsage->components.at(componentName);
+      for (const auto &include : component.includes)
+        includes.push_back(include.string());
+      definitions.insert(definitions.end(), component.definitions.begin(),
+                         component.definitions.end());
+      options.insert(options.end(), component.compileOptions.begin(),
+                     component.compileOptions.end());
+      for (const auto &required : component.requiresComponents)
+        appendSdkCompile(required, seen, includes, definitions, options);
+    };
+    std::function<void(const std::string &, std::set<std::string> &,
+                       std::set<std::string> &, std::vector<std::string> &,
+                       std::vector<std::string> &, std::vector<std::string> &)>
+        appendPublicSdkCompile =
+            [&](const std::string &name, std::set<std::string> &seenTargets,
+                std::set<std::string> &seenComponents,
+                std::vector<std::string> &includes,
+                std::vector<std::string> &definitions,
+                std::vector<std::string> &options)
+    {
+      if (!seenTargets.insert(name).second)
+        return;
+      const auto &dependency = *targets.at(name);
+      for (const auto &requirement : dependency.sdkRequirements)
+        if (requirement.visibility == UsageVisibility::public_)
+          appendSdkCompile(requirement.component, seenComponents, includes,
+                           definitions, options);
+      for (const auto &use : dependency.uses)
+        if (use.visibility != UsageVisibility::private_)
+          appendPublicSdkCompile(use.target, seenTargets, seenComponents,
+                                 includes, definitions, options);
+    };
 
     std::function<bool(const std::string &)> planTarget =
         [&](const std::string &name)
@@ -314,7 +423,9 @@ namespace vix::cli::project::native
       std::vector<fs::path> objects;
       bool ownDirty = false;
       std::set<std::string> visitedRequirements;
+      std::set<std::string> visitedSdkTargets, visitedSdkComponents;
       std::vector<std::string> includes, definitions;
+      std::vector<std::string> sdkCompileOptions;
       for (const auto &group : target.includes)
         includes.insert(includes.end(), group.paths.begin(), group.paths.end());
       for (const auto &group : target.definitions)
@@ -323,6 +434,13 @@ namespace vix::cli::project::native
       for (const auto &use : target.uses)
         append_requirements(project, use.target, visitedRequirements, includes,
                             definitions);
+      for (const auto &requirement : target.sdkRequirements)
+        appendSdkCompile(requirement.component, visitedSdkComponents, includes,
+                         definitions, sdkCompileOptions);
+      for (const auto &use : target.uses)
+        appendPublicSdkCompile(use.target, visitedSdkTargets,
+                               visitedSdkComponents, includes, definitions,
+                               sdkCompileOptions);
 
       for (std::size_t index = 0; index < target.sources.size(); ++index)
       {
@@ -348,6 +466,7 @@ namespace vix::cli::project::native
         }
         const fs::path depfile = object.string() + ".d";
         std::vector<std::string> argv{plan.compiler};
+        std::vector<fs::path> includeDirectories{source.parent_path()};
         const auto standard =
             target.cxxStandard ? target.cxxStandard : project.cxxStandard;
         argv.push_back(standard == CxxStandard::cxx23 ? "-std=c++23"
@@ -357,29 +476,38 @@ namespace vix::cli::project::native
             target.kind == TargetKind::shared_library)
           argv.push_back("-fPIC");
         argv.insert(argv.end(), sanitizer.begin(), sanitizer.end());
+        std::set<std::string> seenIncludeDirectories;
         for (const auto &include : includes)
         {
+          const auto directory = (plan.projectRoot / include).lexically_normal();
+          if (!seenIncludeDirectories.insert(directory.string()).second)
+            continue;
           argv.push_back("-I");
-          argv.push_back(
-              (plan.projectRoot / include).lexically_normal().string());
+          argv.push_back(directory.string());
+          includeDirectories.push_back(directory);
         }
         if (!sdkPrefix.empty())
         {
           std::error_code includeError;
           const fs::path sdkInclude =
               fs::absolute(sdkPrefix).lexically_normal() / "include";
-          if (fs::is_directory(sdkInclude, includeError) && !includeError)
+          if (fs::is_directory(sdkInclude, includeError) && !includeError &&
+              seenIncludeDirectories.insert(sdkInclude.string()).second)
           {
             argv.push_back("-I");
             argv.push_back(sdkInclude.string());
+            includeDirectories.push_back(sdkInclude);
           }
         }
         for (const auto &definition : definitions)
           argv.push_back("-D" + definition);
+        argv.insert(argv.end(), sdkCompileOptions.begin(),
+                    sdkCompileOptions.end());
         argv.insert(argv.end(), {"-MD", "-MP", "-MF", depfile.string(), "-MQ",
                                  object.string(), "-c", source.string(), "-o",
                                  object.string()});
-        const std::string cmdHash = command_hash(argv);
+        const std::string cmdHash = sha256_hex(
+            command_hash(argv) + include_directory_identity(includeDirectories));
 
         vix::engine::BuildTask cacheTask;
         cacheTask.id = "compile:" + name + ":" + std::to_string(index);
@@ -453,6 +581,37 @@ namespace vix::cli::project::native
       std::vector<std::string> linkLibraries;
       std::set<std::string> dependencyTasks(targetDeps.begin(),
                                             targetDeps.end());
+      std::set<std::string> sdkLinkStack;
+      std::function<void(const std::string &)> appendSdkLink =
+          [&](const std::string &componentName)
+      {
+        if (!sdkUsage)
+          return;
+        if (!sdkLinkStack.insert(componentName).second)
+        {
+          plan.issues.emplace_back("SDK component dependency cycle at " +
+                                   componentName);
+          return;
+        }
+        const auto &component = sdkUsage->components.at(componentName);
+        if (!component.library.empty())
+        {
+          linkLibraries.push_back(component.library.string());
+          linkInputs.push_back(component.library);
+        }
+        for (const auto &required : component.requiresComponents)
+          appendSdkLink(required);
+        for (const auto &managed : component.managedRequirements)
+        {
+          const auto &library = sdkUsage->managedLibraries.at(managed);
+          linkLibraries.push_back(library.string());
+          linkInputs.push_back(library);
+          linkLibraries.push_back("-Wl,-rpath," + library.parent_path().string());
+        }
+        linkLibraries.insert(linkLibraries.end(), component.linkOptions.begin(),
+                             component.linkOptions.end());
+        sdkLinkStack.erase(componentName);
+      };
       std::set<std::string> linkStack;
       std::function<void(const std::string &)> appendLinkDependency =
           [&](const std::string &dependencyName)
@@ -479,10 +638,16 @@ namespace vix::cli::project::native
           if (transitive.visibility != UsageVisibility::private_ ||
               dependency.kind == TargetKind::static_library)
             appendLinkDependency(transitive.target);
+        for (const auto &requirement : dependency.sdkRequirements)
+          if (requirement.visibility == UsageVisibility::public_ ||
+              dependency.kind == TargetKind::static_library)
+            appendSdkLink(requirement.component);
         linkStack.erase(dependencyName);
       };
       for (const auto &use : target.uses)
         appendLinkDependency(use.target);
+      for (const auto &requirement : target.sdkRequirements)
+        appendSdkLink(requirement.component);
       if (!plan.issues.empty())
         return false;
 

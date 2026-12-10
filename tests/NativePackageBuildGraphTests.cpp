@@ -147,6 +147,18 @@ namespace
            std::string::npos);
     assert(graph.cmakeLists->find("target_link_libraries(" + aTarget + " PUBLIC " + bTarget +
                                   ")") != std::string::npos);
+    auto sdkProject = *appManifest.value;
+    sdkProject.targets.front().sdkRequirements = {
+        {UsageVisibility::private_, "Files"},
+        {UsageVisibility::private_, "Network"}};
+    auto sdkLock = lock;
+    sdkLock.rootRequirementsDigest = project_requirements_digest(sdkProject);
+    const auto sdkGraph = generate_package_build_graph(sdkProject, projectRoot,
+                                                        sdkLock, materialized);
+    assert(sdkGraph.valid() && sdkGraph.cmakeLists);
+    assert(sdkGraph.cmakeLists->find("find_package(Vix CONFIG REQUIRED COMPONENTS Files Network)") != std::string::npos);
+    assert(sdkGraph.cmakeLists->find("target_link_libraries(app PRIVATE vix::vix_files)") != std::string::npos);
+    assert(sdkGraph.cmakeLists->find("target_link_libraries(app PRIVATE vix::vix_network)") != std::string::npos);
     auto registeredTestProject = *appManifest.value;
     registeredTestProject.tests.push_back({"app-smoke", "app"});
     const auto testGraph = generate_package_build_graph(registeredTestProject, projectRoot, lock, materialized);

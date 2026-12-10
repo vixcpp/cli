@@ -139,7 +139,7 @@ if ! grep -Eq 'use_after_free\.cpp:[0-9]+' "$ROOT/uaf.stdout" "$ROOT/uaf.stderr"
 fi
 
 # Only the owned executable's private report may produce this semantic code.
-grep -Fq 'error[R0001]' "$ROOT/uaf.stderr" ||
+grep -Fq 'error[R1004]' "$ROOT/uaf.stderr" ||
   { cat "$ROOT/uaf.stderr" >&2; echo 'owned ASan report was not adapted' >&2; exit 1; }
 grep -Fq 'related (deallocation)' "$ROOT/uaf.stderr" ||
   { echo 'ASan deallocation role missing' >&2; exit 1; }
@@ -169,7 +169,7 @@ SCENARIO=recovering
   cd "$ROOT"
   CXX="$ROOT/recovering-cxx" UBSAN_OPTIONS=halt_on_error=0:print_stacktrace=1 NO_COLOR=1 run_isolated recovering.cpp --ubsan
 ) >"$ROOT/recovering.stdout" 2>"$ROOT/recovering.stderr"
-[[ "$(grep -c 'error\[R0002\]' "$ROOT/recovering.stderr")" == 2 ]] ||
+[[ "$(grep -c 'error\[R2001\]' "$ROOT/recovering.stderr")" == 2 ]] ||
   { cat "$ROOT/recovering.stderr" >&2; echo 'recovering findings lost or duplicated' >&2; exit 1; }
 grep -Fq 'recovered ' "$ROOT/recovering.stdout" ||
   { echo 'successful recovering program output lost' >&2; exit 1; }
@@ -230,7 +230,7 @@ for fixture in use_after_free fake_sanitizer; do
     status=$?
   fi
   if [[ "$fixture" == use_after_free ]]; then
-    [[ "$(grep -c 'error\[R0001\]' "$ROOT/fallback-$fixture.stderr")" == 1 ]]
+    [[ "$(grep -c 'error\[R1004\]' "$ROOT/fallback-$fixture.stderr")" == 1 ]]
     grep -Fq 'related (allocation)' "$ROOT/fallback-$fixture.stderr"
     grep -Fq 'related (deallocation)' "$ROOT/fallback-$fixture.stderr"
   else
@@ -247,7 +247,7 @@ if (cd "$ROOT"; run_isolated use_after_free.cpp --verbose) >"$ROOT/verbose.stdou
   echo 'verbose UAF unexpectedly succeeded' >&2; exit 1
 fi
 grep -Fq 'ERROR: AddressSanitizer' "$ROOT/verbose.stderr"
-[[ "$(grep -c 'error\[R0001\]' "$ROOT/verbose.stderr")" == 1 ]]
+[[ "$(grep -c 'error\[R1004\]' "$ROOT/verbose.stderr")" == 1 ]]
 
 # Native projects must use the same owned-child evidence and presentation path.
 for fixture in use_after_free fake_sanitizer recovering ownership; do
@@ -276,7 +276,7 @@ TOML
     recovering)
       (cd "$NATIVE"; CXX="$ROOT/recovering-cxx" UBSAN_OPTIONS=halt_on_error=0:print_stacktrace=1 run_isolated --ubsan) \
         >"$ROOT/native-$fixture.stdout" 2>"$ROOT/native-$fixture.stderr"
-      [[ "$(grep -c 'error\[R0002\]' "$ROOT/native-$fixture.stderr")" == 2 ]]
+      [[ "$(grep -c 'error\[R2001\]' "$ROOT/native-$fixture.stderr")" == 2 ]]
       grep -Fq 'recovered ' "$ROOT/native-$fixture.stdout"
       ;;
     *)
@@ -284,7 +284,7 @@ TOML
         echo "native $fixture unexpectedly succeeded" >&2; exit 1
       else status=$?; fi
       if [[ "$fixture" == use_after_free ]]; then
-        [[ "$(grep -c 'error\[R0001\]' "$ROOT/native-$fixture.stderr")" == 1 ]]
+        [[ "$(grep -c 'error\[R1004\]' "$ROOT/native-$fixture.stderr")" == 1 ]]
         ! grep -Fq 'ERROR: AddressSanitizer' "$ROOT/native-$fixture.stderr"
         grep -Fq 'related (deallocation)' "$ROOT/native-$fixture.stderr"
       else

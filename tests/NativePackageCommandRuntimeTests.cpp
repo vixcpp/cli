@@ -521,7 +521,7 @@ int main()
   d::present_diagnostic(manifestDiagnostic, d::Category::manifest, manifestOutput,
                         {d::ColorMode::never, false});
   if (manifestOutput.str() !=
-      "error[M0001]: missing closing bracket\n  --> vix.toml:3:7\n"
+      "error[M1001]: missing closing bracket\n  --> vix.toml:3:7\n"
       "  = note: field: project.name\n")
     throw std::runtime_error("manifest issue rendering changed");
   const auto packageDiagnostic = d::from_package_issue(

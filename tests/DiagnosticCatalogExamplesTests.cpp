@@ -20,8 +20,8 @@ static std::string render(d::ColorMode color)
     finding.title = entry.description;
     finding.origin = "constructed semantic example";
     finding.basis = d::ClaimBasis::backend_reported;
-    if (entry.code == "C0005") finding.severity = d::Severity::warning;
-    if (entry.code == "C0002")
+    if (entry.code == "C5001") finding.severity = d::Severity::warning;
+    if (entry.code == "C2001")
     {
       finding.title = "expected an expression\nbefore ';'";
       finding.primary = d::SourceLocation{"example.cpp", 12, 13, 14,
@@ -30,7 +30,7 @@ static std::string render(d::ColorMode color)
       finding.notes = {"the compiler reported this source range\nno source search was performed"};
       finding.helps = {"check the initializer\nchoose the value required by the program"};
     }
-    if (entry.code == "R0001")
+    if (entry.code == "R1004")
     {
       finding.primary = d::SourceLocation{"example.cpp", 5, std::nullopt,
         std::nullopt, d::ClaimBasis::backend_reported, "access", std::nullopt, false, {}};
@@ -41,10 +41,10 @@ static std::string render(d::ColorMode color)
         std::nullopt, d::ClaimBasis::backend_reported, "allocation", std::nullopt, false, {}},
         "allocation"});
     }
-    if (entry.code == "R0002")
+    if (entry.code == "R2001")
       finding.primary = d::SourceLocation{"example.cpp", 2, 59, std::nullopt,
         d::ClaimBasis::backend_reported, "access", std::nullopt, false, {}};
-    if (entry.code == "R0003")
+    if (entry.code == "R3001")
     {
       finding.primary = d::SourceLocation{"race.cpp", 9, std::nullopt,
         std::nullopt, d::ClaimBasis::backend_reported, "access", std::nullopt, false, {}};

@@ -341,6 +341,13 @@ int main()
         source,
         {true, SIGFPE});
     expect_contains(sigfpeDivision, "signal " + std::to_string(SIGFPE));
+    const std::string aborted = diagnose("", source, {true, SIGABRT});
+    expect_contains(aborted, "error[R4001]: program terminated by signal " +
+      std::to_string(SIGABRT));
+    const std::string segfault = diagnose("", source, {true, SIGSEGV});
+    expect_contains(segfault, "error[R4002]: program terminated by signal " +
+      std::to_string(SIGSEGV));
+    expect_not_contains(segfault, "null pointer");
 
     const std::string ubsanDivision = diagnose(
         source.string() + ":2:7: runtime error: division by zero\n",

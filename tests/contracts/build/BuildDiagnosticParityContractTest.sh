@@ -80,7 +80,7 @@ CMAKE
   if "$VIX_BIN" build --dir "$project" >"$project/stdout" 2>"$project/stderr"; then
     fail "$backend duplicate-symbol build unexpectedly succeeded"
   fi
-  test "$(grep -Fc 'error[L0002]:' "$project/stderr")" -eq 1 ||
+  test "$(grep -Fc 'error[L2001]:' "$project/stderr")" -eq 1 ||
     fail "$backend duplicate symbol was not rendered exactly once"
   ! grep -Eq 'multiple definition of|duplicate symbol' "$project/stdout" ||
     fail "$backend duplicate symbol was repeated on stdout"

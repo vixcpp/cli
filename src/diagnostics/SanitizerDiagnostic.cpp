@@ -84,12 +84,20 @@ namespace vix::cli::diagnostics
                 title.find("store to null pointer") != title.npos ||
                 title.find("member access within null pointer") != title.npos))
       {
-        diagnostic.title = "null pointer dereference";
+        diagnostic.identity = "runtime.null_pointer_access";
+        diagnostic.title = "null pointer access";
       }
       else if (kind == SanitizerKind::address &&
                title.find("heap-buffer-overflow") != title.npos)
       {
+        diagnostic.identity = "runtime.heap_buffer_overflow";
         diagnostic.title = "heap buffer overflow";
+      }
+      else if (kind == SanitizerKind::undefined &&
+               title.find(": division by zero") != title.npos)
+      {
+        diagnostic.identity = "runtime.division_by_zero";
+        diagnostic.title = "division by zero";
       }
       else if (kind == SanitizerKind::thread && title.find("data race") != title.npos)
         {

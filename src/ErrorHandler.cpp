@@ -67,13 +67,13 @@ namespace
 
     if (message.find("use of undeclared identifier") != std::string::npos)
     {
-      return "Declare the symbol before use, include the right header, or check the namespace.";
+      return "Check the identifier's spelling, declaration, and scope.";
     }
 
     if (message.find("has not been declared") != std::string::npos ||
         message.find("was not declared in this scope") != std::string::npos)
     {
-      return "Include the header that declares this name or check its namespace.";
+      return "Check the identifier's spelling, declaration, and scope.";
     }
 
     if (message.find("does not name a type") != std::string::npos)
@@ -252,7 +252,8 @@ namespace
         message.find("invalid conversion") != std::string::npos)
       return "compiler.type_mismatch";
     if (message.find("was not declared in this scope") != std::string::npos ||
-        message.find("use of undeclared identifier") != std::string::npos)
+        message.find("use of undeclared identifier") != std::string::npos ||
+        message.find("has not been declared") != std::string::npos)
       return "compiler.undeclared_name";
     if (err.severity == "warning" &&
         message.find("defined but not used") != std::string::npos)

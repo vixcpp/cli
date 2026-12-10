@@ -12,6 +12,7 @@
  *
  */
 #include <vix/cli/errors/build/CMakeBuildErrors.hpp>
+#include <vix/cli/diagnostics/Catalog.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <iostream>
@@ -1118,6 +1119,16 @@ namespace vix::cli::errors::build
             log,
             std::regex(R"re(Cannot open include file:\s*'([^']+)')re"));
 
+      if (header.empty())
+        return false;
+
+      const bool headerExtension = header.ends_with(".h") || header.ends_with(".hpp") ||
+          header.ends_with(".hxx") || header.ends_with(".hh") ||
+          header.ends_with(".H") || header.ends_with(".inc");
+      if (hasGccFatal && !hasMsvcC1083 && !contains(log, "#include") &&
+          !headerExtension)
+        return false;
+
       print_error_title(finding, "header file not found");
       print_colored_field(finding, "header: ", header);
       print_hint(finding, "add the correct include directory, install the dependency, "
@@ -1670,7 +1681,9 @@ namespace vix::cli::errors::build
       finding.notes = {"Interpretation is incomplete; inspect the original backend log."};
       finding.helps.clear();
     }
-    diagnostic_model::present_diagnostic(finding, diagnostic_model::Category::build, std::cerr);
+    const auto *entry = diagnostic_model::find_catalog_entry(finding.identity);
+    diagnostic_model::present_diagnostic(finding,
+        entry ? entry->category : diagnostic_model::Category::build, std::cerr);
     return true;
   }
 

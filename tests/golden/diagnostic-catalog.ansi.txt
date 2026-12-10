@@ -1,28 +1,28 @@
 [1;31merror[C0000][0m: Compiler diagnostic
 
-[1;31merror[C0001][0m: Header not found
+[1;31merror[C1001][0m: Header not found
 
 [1;31merror[L0000][0m: Linker diagnostic
 
-[1;31merror[L0001][0m: Unresolved symbol
+[1;31merror[L1001][0m: Unresolved symbol
 
 [1;31merror[R0000][0m: Runtime diagnostic
 
-[1;31merror[B0000][0m: Build-system diagnostic
+[1;31merror[B0000][0m: Build diagnostic
 
 [1;31merror[M0000][0m: Manifest diagnostic
 
-[1;31merror[M0001][0m: Malformed TOML syntax
+[1;31merror[M1001][0m: Malformed TOML syntax
 
 [1;31merror[P0000][0m: Package diagnostic
 
-[1;31merror[G0000][0m: Registry diagnostic
+[1;31merror[G0000][0m: Acquisition diagnostic
 
 [1;31merror[T0000][0m: Toolchain diagnostic
 
 [1;31merror[A0000][0m: CLI argument diagnostic
 
-[1;31merror[C0002][0m: expected an expression
+[1;31merror[C2001][0m: expected an expression
               before ';'
   --> example.cpp:12:13
    |
@@ -34,42 +34,52 @@
   = help: check the initializer
           choose the value required by the program
 
-[1;31merror[C0003][0m: Type mismatch
+[1;31merror[C2002][0m: Type mismatch
 
-[1;31merror[C0004][0m: No matching overload
+[1;31merror[C3001][0m: No matching overload
 
-[1;33mwarning[C0005][0m: Unused definition warning
+[1;33mwarning[C5001][0m: Unused definition warning
 
-[1;31merror[C0006][0m: Undeclared name
+[1;31merror[C1002][0m: Undeclared name
 
-[1;31merror[L0002][0m: Duplicate symbol
+[1;31merror[L2001][0m: Duplicate symbol
 
-[1;31merror[R0001][0m: Use of freed heap memory
+[1;31merror[R1004][0m: Use of freed heap memory
   --> example.cpp:5
   = related (deallocation)
   --> example.cpp:4
   = related (allocation)
   --> example.cpp:3
 
-[1;31merror[R0002][0m: Signed integer overflow
+[1;31merror[R2001][0m: Signed integer overflow
   --> example.cpp:2:59
 
-[1;31merror[R0003][0m: Data race
+[1;31merror[R3001][0m: Data race
   --> race.cpp:9
   = related (conflicting access): previous write
   --> race.cpp:4
 
-[1;31merror[B0001][0m: Missing CMakeLists.txt
+[1;31merror[B1001][0m: Missing CMakeLists.txt
 
-[1;31merror[T0001][0m: Compiler unavailable
+[1;31merror[T1001][0m: Compiler unavailable
 
-[1;31merror[M0002][0m: Manifest missing
+[1;31merror[M1002][0m: Manifest missing
 
-[1;31merror[P0001][0m: Package lock missing
+[1;31merror[P1001][0m: Package lock missing
 
-[1;31merror[P0002][0m: Offline package content unavailable
+[1;31merror[P1002][0m: Offline package content unavailable
 
-[1;31merror[G0001][0m: Invalid Registry routing configuration
+[1;31merror[G1001][0m: Invalid Registry routing configuration
+
+[1;31merror[R1001][0m: Null pointer access
+
+[1;31merror[R1002][0m: Heap buffer overflow
+
+[1;31merror[R4001][0m: Program aborted
+
+[1;31merror[R4002][0m: Segmentation fault
+
+[1;31merror[R2002][0m: Division by zero
 
 [1;36mnote[C0000][0m: candidate declared here
   --> candidate.hpp:4

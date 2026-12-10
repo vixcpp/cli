@@ -54,7 +54,7 @@ if "$VIX_BIN" build app --dir "$PROJECT" >"$ROOT/failure.out" 2>&1; then
   cat "$ROOT/failure.out" >&2
   fail "invalid external target source unexpectedly built"
 fi
-grep -Fq 'error[C0001]: missing-header-for-build-contract.hpp: No such file or directory' "$ROOT/failure.out" || {
+grep -Fq 'error[C1001]: missing-header-for-build-contract.hpp: No such file or directory' "$ROOT/failure.out" || {
   cat "$ROOT/failure.out" >&2
   fail "useful build failure diagnostics were not preserved"
 }

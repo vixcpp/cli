@@ -770,7 +770,9 @@ namespace vix::cli::errors
     (void)runtimeLog;
     (void)sourceFile;
     diagnostics::Diagnostic finding;
-    finding.identity = "runtime.unrecognized";
+    finding.identity = evidence.termSignal == SIGABRT ? "runtime.program_aborted" :
+      evidence.termSignal == SIGSEGV ? "runtime.segmentation_fault" :
+      "runtime.unrecognized";
     finding.origin = "process";
     finding.basis = diagnostics::ClaimBasis::observed;
     finding.title = "program terminated by signal " + std::to_string(evidence.termSignal);

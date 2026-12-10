@@ -70,9 +70,9 @@ int main()
     nullReport.findings.push_back({nullTitle, nullReport.evidence.size() - nullTitle - 1});
     const auto nullFinding = d::sanitizer_diagnostics(nullReport, d::SanitizerKind::undefined);
     require(nullFinding.findings.size() == 1 &&
-      nullFinding.findings[0].title == "null pointer dereference" &&
-      nullFinding.findings[0].identity == "runtime.unrecognized",
-      "UBSan null pointer evidence was not interpreted conservatively");
+      nullFinding.findings[0].title == "null pointer access" &&
+      nullFinding.findings[0].identity == "runtime.null_pointer_access",
+      "corroborated UBSan null pointer evidence lost its identity");
     d::ReportInspection overflowReport;
     overflowReport.status = d::ReportStatus::corroborated;
     overflowReport.evidence = "ERROR: AddressSanitizer: heap-buffer-overflow\n";
@@ -80,8 +80,18 @@ int main()
     const auto overflowFinding = d::sanitizer_diagnostics(overflowReport, d::SanitizerKind::address);
     require(overflowFinding.findings.size() == 1 &&
       overflowFinding.findings[0].title == "heap buffer overflow" &&
-      overflowFinding.findings[0].identity == "runtime.unrecognized",
-      "ASan heap overflow evidence was not interpreted conservatively");
+      overflowFinding.findings[0].identity == "runtime.heap_buffer_overflow",
+      "corroborated ASan heap overflow evidence lost its identity");
+    d::ReportInspection divisionReport;
+    divisionReport.status = d::ReportStatus::corroborated;
+    divisionReport.evidence = "main.cpp:4:8: runtime error: division by zero\n";
+    const auto divisionTitle = divisionReport.evidence.find("runtime error:");
+    divisionReport.findings.push_back({divisionTitle, divisionReport.evidence.size() - divisionTitle - 1});
+    const auto divided = d::sanitizer_diagnostics(divisionReport, d::SanitizerKind::undefined);
+    require(divided.findings.size() == 1 &&
+      divided.findings[0].identity == "runtime.division_by_zero" &&
+      divided.findings[0].primary->line == 4,
+      "corroborated UBSan division evidence lost its identity or location");
     d::ReportInspection tsan;
     tsan.status = d::ReportStatus::corroborated;
     tsan.evidence = "WARNING: ThreadSanitizer: data race\n"
@@ -104,7 +114,8 @@ int main()
       require(std::filesystem::is_regular_file(path), "catalog documentation reference missing");
       std::ifstream page(path);
       const std::string text((std::istreambuf_iterator<char>(page)), {});
-      require(text.find("# " + std::string(entry.code) + " \xE2\x80\x94 ") == 0 &&
+      require(text.find("# " + std::string(entry.code) + " \xE2\x80\x94 " +
+                        std::string(entry.description) + "\n") == 0 &&
         text.find(entry.identity) != std::string::npos, "catalog page identity mismatch");
       for (const auto *section : {"## Meaning", "## Attribution", "## Causes",
           "## Reproduction", "## Correction", "## Related diagnostics", "## Limitations"})
@@ -114,10 +125,10 @@ int main()
     require(d::find_catalog_entry("compiler.missing_header") != nullptr, "missing catalog entry");
     require(d::find_catalog_entry("compiler.other") == nullptr, "unexpected exact match");
     require(d::fallback_entry(d::Category::compiler).code == "C0000", "wrong compiler fallback");
-    require(d::find_catalog_entry("compiler.type_mismatch")->code == "C0003" &&
-            d::find_catalog_entry("linker.duplicate_symbol")->code == "L0002" &&
-            d::find_catalog_entry("runtime.thread_data_race")->code == "R0003",
-            "established semantic codes changed");
+    require(d::find_catalog_entry("compiler.type_mismatch")->code == "C2002" &&
+            d::find_catalog_entry("linker.duplicate_symbol")->code == "L2001" &&
+            d::find_catalog_entry("runtime.thread_data_race")->code == "R3001",
+            "provisional semantic mapping changed");
 
     d::Diagnostic diag;
     diag.identity = "compiler.syntax";
@@ -142,7 +153,7 @@ int main()
     d::present_diagnostic(diag, d::Category::compiler, plain,
                           {d::ColorMode::never, true});
     const std::string expected =
-      "error[C0002]: expected primary-expression\n"
+      "error[C2001]: expected primary-expression\n"
       "              before ';'\n"
       "  --> main.cpp:12:9\n"
       "   |\n"
@@ -168,7 +179,7 @@ int main()
     d::present_diagnostic(labeled, d::Category::compiler, labeledOutput,
                           {d::ColorMode::never, false});
     const std::string labeledExpected =
-      "error[C0002]: expected primary-expression\n"
+      "error[C2001]: expected primary-expression\n"
       "              before ';'\n"
       "  --> main.cpp:12:9\n"
       "   |\n"
@@ -253,7 +264,7 @@ int main()
 #endif
     const bool noColor = priorNoColor.has_value();
     const std::string coloredExpected =
-      "\033[1;31merror[C0002]\033[0m: expected primary-expression\n"
+      "\033[1;31merror[C2001]\033[0m: expected primary-expression\n"
       "              before ';'\n"
       "  --> main.cpp:12:9\n"
       "   |\n"
@@ -336,7 +347,7 @@ int main()
     d::present_diagnostic(compilerEvidence,d::Category::compiler,capturedRender,
                           {d::ColorMode::never,false});
     require(capturedRender.str()==
-      "error[C0002]: expected ',' or ';' before 'return'\n"
+      "error[C2001]: expected ',' or ';' before 'return'\n"
       "  --> main.cpp:4:3\n"
       "  |\n"
       "4 |   return value;\n"

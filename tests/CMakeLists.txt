@@ -686,6 +686,7 @@ add_executable(vix_cli_native_development_runtime_tests
   ../src/project/cmake/CTestExecution.cpp
   ../src/project/native/NativeDevelopmentRuntime.cpp
   ../src/project/native/NativeBuildPlanner.cpp
+  ../src/project/native/SdkUsage.cpp
   ../src/project/native/NativeBuildState.cpp
   ../src/util/ProjectMutation.cpp
   ../src/project/native/NativePackageInstallCommand.cpp
@@ -1438,6 +1439,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_cancellation_command
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CancellationCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_cancellation_command PROPERTIES TIMEOUT 90)
+  add_test(NAME vix_cli_owner_diagnostic_examples
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/OwnerDiagnosticExamplesTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_owner_diagnostic_examples PROPERTIES TIMEOUT 180)
   add_test(NAME vix_cli_script_configure_output
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ScriptConfigureOutputCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_script_configure_output PROPERTIES TIMEOUT 90)

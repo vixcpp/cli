@@ -42,7 +42,10 @@ namespace vix::cli::diagnostics
     {
       const auto &a = catalog[i];
       if (a.identity.empty() || a.code.size() != 5 || a.description.empty() ||
-          a.documentation.empty() || a.code.front() != category_letter(a.category)) return false;
+          a.documentation.empty() || a.permittedSeverities.empty() ||
+          a.requiredEvidence.empty() || a.supportedSources.empty() ||
+          a.helpPolicy.empty() || a.limitations.empty() ||
+          a.code.front() != category_letter(a.category)) return false;
       for (std::size_t digit = 1; digit < a.code.size(); ++digit)
         if (a.code[digit] < '0' || a.code[digit] > '9') return false;
       for (std::size_t j = i + 1; j < catalog.size(); ++j)

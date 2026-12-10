@@ -143,7 +143,7 @@ target_include_directories(fixture_deps INTERFACE "${CMAKE_CURRENT_LIST_DIR}/dep
         assert bulk.stdout == b"O\0\n" * 100000, (label, len(bulk.stdout))
         # A neutral status diagnostic may follow the untouched application stderr.
         assert bulk.stderr.startswith(b"E\0\n" * 100000), (label, len(bulk.stderr))
-        assert b"error[R0001]" not in bulk.stderr
+        assert b"error[R1004]" not in bulk.stderr
         print(label, "interactive stdin, literal argv, environment, binary streams, exit 7: passed")
 
         interrupted = subprocess.Popen([*command, "--", literal], cwd=cwd, env=env,

@@ -178,12 +178,18 @@ void test_missing_header()
       "      |          ^~~~~~~~~~~~~~~~~~~\n"
       "compilation terminated.\n",
       {"header file not found", "nlohmann/json.hpp",
-       "add the correct include directory"});
+       "add the correct include directory", "error[C1001]"});
 
   expect_handled(
       "missing_header/msvc-C1083",
       "main.cpp(7): fatal error C1083: Cannot open include file: 'boost/asio.hpp': No such file or directory\n",
       {"header file not found", "boost/asio.hpp"});
+
+  const auto missingSource = classify(
+      "cc1plus: fatal error: project.cpp: No such file or directory\n");
+  check("missing source is not a missing header",
+        missingSource.stderr_output.find("error[C1001]") == std::string::npos,
+        missingSource.stderr_output);
 }
 
 void test_cpp_compile_error()
@@ -237,7 +243,7 @@ void test_multiple_definition()
       "/usr/bin/ld: foo.o: in function `bar()':\n"
       "foo.cpp:(.text+0x0): multiple definition of `bar()'; main.o:main.cpp:(.text+0x0): first defined here\n"
       "collect2: error: ld returned 1 exit status\n",
-      {"duplicate symbol",
+      {"error[L2001]", "duplicate symbol",
        "move definitions from headers to source files"});
 
   expect_handled(

@@ -233,10 +233,17 @@ def qualify_sdk(cli, sdk, root):
     require((sdk / 'share/vix/native-sdk-usage.json').is_file(),
             'installed native SDK metadata is missing')
     fixture = Path(__file__).with_name('fixtures') / 'native_sdk'
+    repository = Path(__file__).resolve().parents[3]
     http_source = Path(__file__).resolve().parents[3] / 'tests/sdk_http_consumer/main.cpp'
     manifest = '''format = 1
 [project]
 name = "sdk-equivalence"
+[[targets]]
+name="standard"
+kind="executable"
+sources=["standard.cpp"]
+[targets.sdk]
+private=["Standard"]
 [[targets]]
 name="files"
 kind="executable"
@@ -244,17 +251,35 @@ sources=["files.cpp"]
 [targets.sdk]
 private=["Files"]
 [[targets]]
+name="process"
+kind="executable"
+sources=["process.cpp"]
+[targets.sdk]
+private=["Process"]
+[[targets]]
 name="network"
 kind="executable"
 sources=["network.cpp"]
 [targets.sdk]
 private=["Network"]
 [[targets]]
+name="concurrency"
+kind="executable"
+sources=["concurrency.cpp"]
+[targets.sdk]
+private=["Concurrency"]
+[[targets]]
 name="http"
 kind="executable"
 sources=["http.cpp"]
 [targets.sdk]
 private=["HTTP"]
+[[targets]]
+name="https"
+kind="executable"
+sources=["src/http/tests/https_public_api_test.cpp"]
+[targets.sdk]
+private=["HTTPS"]
 [[targets]]
 name="tls_shared"
 kind="shared"
@@ -274,9 +299,17 @@ private=["tls_shared"]
         project = root / ('sdk-' + backend) / 'project with spaces'
         project.mkdir(parents=True)
         (project / 'vix.toml').write_text(manifest)
-        for name in ('files', 'network', 'shared_tls', 'shared_tls_main'):
+        for name in ('standard', 'files', 'process', 'network', 'concurrency',
+                     'shared_tls', 'shared_tls_main'):
             shutil.copy2(fixture / (name + '.cpp'), project / (name + '.cpp'))
         shutil.copy2(http_source, project / 'http.cpp')
+        https_path = project / 'src/http/tests/https_public_api_test.cpp'
+        https_path.parent.mkdir(parents=True)
+        shutil.copy2(repository / 'domains/http/tests/https_public_api_test.cpp',
+                     https_path)
+        support_path = project / 'tests/support/TemporaryFile.hpp'
+        support_path.parent.mkdir(parents=True)
+        shutil.copy2(repository / 'tests/support/TemporaryFile.hpp', support_path)
         home = root / ('sdk-' + backend) / 'home'
         home.mkdir()
         environment = dict(os.environ, HOME=str(home), NO_COLOR='1')
@@ -285,9 +318,13 @@ private=["tls_shared"]
             environment.pop(name, None)
         if backend == 'private':
             environment['VIX_NATIVE_ENGINE_PLANNER'] = '1'
-        for target, marker in (('files', 'FILES_OK'),
+        for target, marker in (('standard', 'STANDARD_OK'),
+                               ('files', 'FILES_OK'),
+                               ('process', 'PROCESS_OK'),
                                ('network', 'NETWORK_OK'),
+                               ('concurrency', 'CONCURRENCY_OK'),
                                ('http', None),
+                               ('https', None),
                                ('tls_shared_app', 'TLS_SHARED_OK')):
             run(records, backend, 'build_' + target, [str(cli), 'build', target],
                 project, environment, 'Finished debug build')
@@ -296,21 +333,22 @@ private=["tls_shared"]
                 project, environment, marker)
 
         observed = {}
-        for target in ('files', 'network', 'http', 'libtls_shared.so'):
+        for target in ('standard', 'files', 'process', 'network',
+                       'concurrency', 'http', 'https', 'libtls_shared.so'):
             paths = [path for path in (project / '.vix/build').rglob(target)
                      if path.is_file()]
             require(len(paths) == 1, f'{backend}: expected one {target} artifact')
             dynamic = subprocess.run(['readelf', '-d', str(paths[0])],
                                      text=True, capture_output=True, check=True).stdout
             needed = [line.strip() for line in dynamic.splitlines() if 'NEEDED' in line]
-            if target != 'libtls_shared.so':
+            if target not in ('https', 'libtls_shared.so'):
                 require(not any('libssl.so' in line or 'libcrypto.so' in line
                                 for line in needed),
                         f'{backend}: {target} acquired unrelated OpenSSL dependencies')
             else:
                 require(any('libssl.so.3' in line for line in needed) and
                         any('libcrypto.so.3' in line for line in needed),
-                        f'{backend}: TLS shared library lost managed OpenSSL dependencies')
+                        f'{backend}: {target} lost managed OpenSSL dependencies')
             observed[target] = dict(path=str(paths[0]), needed=needed,
                                     runpath=next((line.strip() for line in dynamic.splitlines()
                                                   if 'RUNPATH' in line or 'RPATH' in line), ''))

@@ -375,6 +375,12 @@ namespace vix::commands::RunCommand::detail
     bool handled = false;
   };
 
+  struct ScriptBuildObservation
+  {
+    bool direct = false;
+    bool compileStarted = false;
+  };
+
   using LiveOutputObserver =
       std::function<void(std::string_view)>;
 
@@ -782,7 +788,8 @@ namespace vix::commands::RunCommand::detail
   int build_script_executable(
       const Options &opt,
       fs::path &exePath,
-      std::vector<fs::path> *watchInputs = nullptr);
+      std::vector<fs::path> *watchInputs = nullptr,
+      ScriptBuildObservation *observation = nullptr);
 
   /**
    * @brief Execute a single C++ file with the fast direct-compile engine.

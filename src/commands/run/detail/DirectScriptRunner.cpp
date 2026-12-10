@@ -514,6 +514,7 @@ namespace vix::commands::RunCommand::detail
       std::ostringstream oss;
 
       oss << "direct";
+      oss << ";profile=" << (opt.preset == "release" ? "release" : "debug");
       oss << ";san=" << text::bool01(want_any_sanitizer(opt.diagnosticMode));
 
       oss << ";san_mode=" << sanitizer_mode_string(opt.diagnosticMode);
@@ -1093,6 +1094,9 @@ namespace vix::commands::RunCommand::detail
       if (!hasStd)
         argv.push_back("-std=c++20");
 
+      if (opt.preset == "release")
+        argv.insert(argv.end(), {"-O3", "-DNDEBUG"});
+
       // --- Vix runtime fast path ---
       // If vix is installed (~/.vix/include + ~/.vix/lib/libvix.a), link directly
       // without going through CMake. If a PCH exists, use it to skip reparsing
@@ -1510,8 +1514,10 @@ namespace vix::commands::RunCommand::detail
                ? cache.cachedFailureExitCode
                : 1;
   }
-  int build_direct_script_artifact(const Options &opt, const DirectScriptPlan &plan)
+  int build_direct_script_artifact(const Options &opt, const DirectScriptPlan &plan,
+                                   bool *compileStarted)
   {
+    if (compileStarted) *compileStarted = false;
     std::error_code ec;
     fs::create_directories(plan.cacheDir, ec);
 
@@ -1552,14 +1558,15 @@ namespace vix::commands::RunCommand::detail
       engineOptions.projectDir = plan.workingDir;
       engineOptions.jobs = 1;
       engineOptions.forwardInterrupts = true;
-      if (!opt.quiet)
+      engineOptions.onEvent = [&](const vix::engine::Event &event)
       {
-        engineOptions.onEvent = [&](const vix::engine::Event &event)
+        if (event.kind == vix::engine::EventKind::TaskStarted)
         {
-          if (event.kind == vix::engine::EventKind::TaskStarted)
+          if (compileStarted) *compileStarted = true;
+          if (!opt.quiet)
             vix::cli::style::info(std::cerr, "Compiling " + plan.exeName);
-        };
-      }
+        }
+      };
       engineOptions.tasks.push_back(std::move(task));
       const auto executed = vix::engine::Engine{}.execute(engineOptions);
       LiveRunResult build;

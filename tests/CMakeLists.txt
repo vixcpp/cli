@@ -1439,6 +1439,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_cancellation_command
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CancellationCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_cancellation_command PROPERTIES TIMEOUT 90)
+  add_test(NAME vix_cli_standalone_publication
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/StandalonePublicationCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_standalone_publication PROPERTIES TIMEOUT 180)
   add_test(NAME vix_cli_owner_diagnostic_examples
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/OwnerDiagnosticExamplesTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_owner_diagnostic_examples PROPERTIES TIMEOUT 180)

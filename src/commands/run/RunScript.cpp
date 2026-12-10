@@ -1562,8 +1562,10 @@ namespace vix::commands::RunCommand::detail
     int build_script_executable_internal(
         const Options &opt,
         fs::path &exePath,
-        std::vector<fs::path> *watchInputs)
+        std::vector<fs::path> *watchInputs,
+        ScriptBuildObservation *observation)
     {
+      if (observation) *observation = {};
       Options o = opt;
 
       const int prepCode = prepare_script_options_common(o);
@@ -1580,6 +1582,7 @@ namespace vix::commands::RunCommand::detail
 
       if (script_can_use_direct_compile(probe))
       {
+        if (observation) observation->direct = true;
         const DirectScriptPlan directPlan = make_direct_script_plan(o, probe);
 
         if (watchInputs)
@@ -1596,7 +1599,9 @@ namespace vix::commands::RunCommand::detail
             append_fingerprint_path(fingerprint);
         }
 
-        const int buildCode = build_direct_script_artifact(o, directPlan);
+        const int buildCode = build_direct_script_artifact(
+            o, directPlan,
+            observation ? &observation->compileStarted : nullptr);
         if (buildCode != 0)
           return buildCode;
 
@@ -1783,9 +1788,10 @@ namespace vix::commands::RunCommand::detail
   int build_script_executable(
       const Options &opt,
       std::filesystem::path &exePath,
-      std::vector<std::filesystem::path> *watchInputs)
+      std::vector<std::filesystem::path> *watchInputs,
+      ScriptBuildObservation *observation)
   {
-    return build_script_executable_internal(opt, exePath, watchInputs);
+    return build_script_executable_internal(opt, exePath, watchInputs, observation);
   }
 
   int run_single_cpp_watch(const Options &opt)

@@ -1,0 +1,25 @@
+#ifndef VIX_CLI_BUILD_STANDALONE_ARTIFACT_PUBLICATION_HPP
+#define VIX_CLI_BUILD_STANDALONE_ARTIFACT_PUBLICATION_HPP
+
+#include <filesystem>
+#include <string>
+
+namespace vix::cli::build
+{
+  struct StandalonePublication
+  {
+    bool succeeded = false;
+    bool unchanged = false;
+    std::filesystem::path output;
+    std::string diagnostic;
+  };
+
+  // A receipt next to the output binds its source path and permitted content
+  // digests. Only a matching, previously published executable may be replaced.
+  StandalonePublication publish_standalone_artifact(
+      const std::filesystem::path &cachedBinary,
+      const std::filesystem::path &source,
+      const std::filesystem::path &destination);
+}
+
+#endif

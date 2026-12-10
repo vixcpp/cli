@@ -30,8 +30,10 @@ out="$(run)"; out="$(normalize_pty_output "$out")"; grep -Fxq '2' <<<"$out" || {
 out="$(run --compiler-arg=-DVALUE=3)"
 out="$(normalize_pty_output "$out")"
 grep -Fxq '3' <<<"$out" || { echo 'compiler argument was absent from standalone cache identity' >&2; exit 1; }
-"$VIX_BIN" build "$PROJECT/main.cpp" --compiler-arg=-DVALUE=4 >/dev/null
-test ! -e "$PROJECT/main" || { echo 'managed standalone build exported into source directory' >&2; exit 1; }
+(cd "$ROOT" && "$VIX_BIN" build "$PROJECT/main.cpp" --compiler-arg=-DVALUE=4 >/dev/null)
+test -x "$ROOT/main" || { echo 'standalone build did not publish into invocation directory' >&2; exit 1; }
+test "$("$ROOT/main")" = 4 || { echo 'published executable has the wrong configuration' >&2; exit 1; }
+test ! -e "$PROJECT/main" || { echo 'standalone build exported into source directory' >&2; exit 1; }
 cat >"$PROJECT/broken.cpp" <<'CPP'
 int main() { BROKEN_FOR_CACHE_TEST }
 CPP

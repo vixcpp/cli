@@ -15,9 +15,15 @@ cat >"$ROOT/single.cpp" <<'CPP'
 #include <iostream>
 int main() { std::cout << "single-build\n"; }
 CPP
-"$VIX_BIN" build "$ROOT/single.cpp" >"$ROOT/managed.out" 2>"$ROOT/managed.err" || fail "managed single-source build failed"
-test ! -e "$ROOT/single" || fail "single-source build exported an artifact without --out"
+(
+  cd "$ROOT"
+  "$VIX_BIN" build single.cpp >"$ROOT/managed.out" 2>"$ROOT/managed.err"
+) || fail "default single-source build failed"
+test -x "$ROOT/single" || fail "default single-source executable was not published"
+grep -Fq 'Output ./single' "$ROOT/managed.out" || fail "default output path was not reported"
+grep -Fxq 'single-build' < <(cd "$ROOT" && ./single) || fail "default single-source artifact is not runnable"
 OUT="$ROOT/out/single-artifact"
+mkdir -p "$ROOT/out"
 "$VIX_BIN" build "$ROOT/single.cpp" --out "$OUT" >/dev/null || fail "explicit single-source export failed"
 test -x "$OUT" || fail "single-source build did not export --out executable"
 grep -Fxq 'single-build' < <("$OUT") || fail "single-source artifact is not runnable"

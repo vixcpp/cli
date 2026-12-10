@@ -64,6 +64,7 @@
 
 #include <vix/cli/cmake/CMakeBuild.hpp>
 #include <vix/cli/cmake/Toolchain.hpp>
+#include <vix/cli/build/StandaloneArtifactPublication.hpp>
 #include <vix/cli/project/ProjectDiscovery.hpp>
 #include <vix/cli/project/NativeProjectCommandDispatch.hpp>
 #include <vix/cli/project/TargetSelection.hpp>
@@ -5765,6 +5766,7 @@ namespace vix::commands::BuildCommand
 
   int BuildCommand::run_single_cpp_build()
   {
+    const auto started = std::chrono::steady_clock::now();
     if (opt_.cppFile.empty())
     {
       error("No C++ source file provided.");
@@ -5811,7 +5813,9 @@ namespace vix::commands::BuildCommand
     runOpt.compilerArgs = opt_.compilerArgs;
     runOpt.linkerArgs = opt_.linkerArgs;
     fs::path exePath;
-    const int code = run_detail::build_script_executable(runOpt, exePath);
+    run_detail::ScriptBuildObservation observation;
+    const int code = run_detail::build_script_executable(
+        runOpt, exePath, nullptr, &observation);
     if (code != 0)
       return code;
 
@@ -5821,14 +5825,46 @@ namespace vix::commands::BuildCommand
       return 1;
     }
 
-    if (!opt_.exportBin && opt_.outPath.empty())
-      return 0;
-
-    const fs::path dest = opt_.exportBin
-        ? fs::current_path() / exePath.filename()
-        : fs::absolute(fs::path(opt_.outPath));
-
-    return export_built_binary(exePath, dest, opt_.quiet) ? 0 : 1;
+    fs::path destination;
+    if (!opt_.outPath.empty())
+      destination = fs::path(opt_.outPath);
+    else
+    {
+      destination = fs::current_path() / sourceForCompilation.stem();
+#ifdef _WIN32
+      destination += ".exe";
+#endif
+    }
+    const auto published = build::publish_standalone_artifact(
+        exePath, sourceForCompilation, destination);
+    if (!published.succeeded)
+    {
+      error(published.diagnostic, vix::cli::diagnostics::Category::build);
+      return 1;
+    }
+    write_last_binary(published.output);
+    if (!opt_.quiet)
+    {
+      if (observation.direct && !observation.compileStarted && published.unchanged)
+        info("Up to date " + sourceForCompilation.stem().string());
+      else
+      {
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        std::ostringstream summary;
+        summary << "Finished " << (opt_.preset == "release" ? "release" : "debug")
+                << " build in " << std::fixed << std::setprecision(2)
+                << std::chrono::duration<double>(elapsed).count() << 's';
+        info(summary.str());
+      }
+      std::error_code pathError;
+      const auto relative = fs::relative(published.output, fs::current_path(), pathError);
+      const bool withinWorkingDirectory =
+          !pathError && !relative.empty() && *relative.begin() != "..";
+      info("Output " + (withinWorkingDirectory
+                            ? "./" + relative.generic_string()
+                            : published.output.string()));
+    }
+    return 0;
   }
 
   int BuildCommand::run_watch()

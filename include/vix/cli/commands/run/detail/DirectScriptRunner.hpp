@@ -47,7 +47,8 @@ namespace vix::commands::RunCommand::detail
   bool persist_direct_script_cache_metadata(const DirectScriptPlan &plan);
 
   /** Compile or reuse the authoritative direct-source artifact. */
-  int build_direct_script_artifact(const Options &opt, const DirectScriptPlan &plan);
+  int build_direct_script_artifact(const Options &opt, const DirectScriptPlan &plan,
+                                   bool *compileStarted = nullptr);
 
   /**
    * @brief Build a direct compile plan for a probed script.

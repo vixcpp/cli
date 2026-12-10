@@ -31,8 +31,9 @@ int main(int argc, char **argv) {
   std::cout << "SINGLE=" << I2_ORDER << " ARG=" << (argc > 1 ? argv[1] : "") << '\n';
 }
 CPP
-"$VIX_BIN" build "$ROOT/single.cpp" --compiler-arg=-DI2_ORDER=0 >"$ROOT/managed-build.out" 2>"$ROOT/managed-build.err" || fail "single-source managed build failed"
-test ! -e "$ROOT/single" || fail "single-source build exported an executable without --out"
+(cd "$ROOT" && "$VIX_BIN" build single.cpp --compiler-arg=-DI2_ORDER=0) >"$ROOT/managed-build.out" 2>"$ROOT/managed-build.err" || fail "single-source managed build failed"
+test -x "$ROOT/single" || fail "single-source build did not publish its default executable"
+grep -Fq 'SINGLE=0 ARG=' <<<"$("$ROOT/single")" || fail "default executable is incorrect"
 MAP_FILE="$ROOT/link-map.txt"
 "$VIX_BIN" build "$ROOT/single.cpp" --out "$ROOT/single-built" \
   --compiler-arg=-UI2_ORDER --compiler-arg=-DI2_ORDER=1 \

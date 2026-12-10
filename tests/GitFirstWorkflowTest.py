@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -104,8 +105,14 @@ def main():
 
     def run(label, *command, ok=True, cwd=None, environment=None):
         start = time.perf_counter()
+        argv = [str(cli), *command]
+        if label == "sdk-package-build" and args.trace:
+            tracer = shutil.which("strace")
+            assert tracer, "installed trace requires strace"
+            argv = [tracer, "-f", "-s", "4096", "-e", "trace=execve",
+                    "-o", str(root / "sdk-package-build.execve"), *argv]
         result = subprocess.run(
-            [str(cli), *command],
+            argv,
             cwd=cwd or project,
             env=environment or env,
             capture_output=True,
@@ -198,6 +205,80 @@ def main():
         assert (
             b"32" in run("run-diamond", "run", "--diagnostics=off").stdout.splitlines()
         )
+        if os.environ.get("VIX_TEST_SDK_PREFIX"):
+            sdk_prefix = Path(os.environ["VIX_TEST_SDK_PREFIX"]).resolve(strict=True)
+            sdk_repo = root / "repos/sdkdep"
+            create(sdk_repo, "sdkdep")
+            (sdk_repo / "vix.toml").write_text(
+                (sdk_repo / "vix.toml").read_text()
+                + '[targets.sdk]\npublic=["Network"]\nprivate=["Files"]\n'
+            )
+            (sdk_repo / "src/core.cpp").write_text(
+                '#include <sdkdep.hpp>\n#include <vix/files/Files.hpp>\n'
+                'int sdkdep_helper();\n'
+                'int sdkdep() {\n'
+                '  auto path = vix::files::Path::from_utf8("sdk-package-file.txt");\n'
+                '  if (!path || !vix::files::write_utf8(path.value(), "works", '
+                'vix::files::WriteOptions::create_or_replace()) ||\n'
+                '      !vix::files::remove_file(path.value())) return -1;\n'
+                '  return sdkdep_helper();\n}\n'
+            )
+            commit(sdk_repo)
+            sdk_project = root / "sdkapp"
+            run("sdk-package-new", "new", str(sdk_project), cwd=root)
+            (sdk_project / "src/main.cpp").write_text(
+                '#include <sdkdep.hpp>\n#include <vix/network/Address.hpp>\n'
+                '#include <cstdio>\n'
+                'int main() {\n'
+                '  auto address = vix::network::Address::parse("127.0.0.1");\n'
+                '  if (!address) return 2;\n'
+                '  std::printf("%d\\n", sdkdep() + 32);\n}\n'
+            )
+            run("sdk-package-add", "add", sdk_repo.as_uri(), cwd=sdk_project)
+            sdk_manifest = sdk_project / "vix.toml"
+            sdk_manifest.write_text(
+                sdk_manifest.read_text()
+                + '\n[[targets.package-uses]]\npackage="git-sdkdep"\n'
+                  'target="api"\nvisibility="private"\n'
+            )
+            run("sdk-package-install", "install", cwd=sdk_project)
+            sdk_native = dict(native_engine, VIX_SELECTED_SDK_PREFIX=str(sdk_prefix))
+            run("sdk-package-build", "build", cwd=sdk_project,
+                environment=sdk_native)
+            if args.trace:
+                execution = (root / "sdk-package-build.execve").read_text()
+                assert re.search(r'execve\("[^"]*/(?:cmake|ninja)"', execution) is None
+                assert 'g++' in execution and '/ld"' in execution
+                assert 'libvix_files.a' in execution and 'libvix_network.a' in execution
+                assert 'libssl' not in execution and 'libcrypto' not in execution
+            sdk_output = run("sdk-package-run", "run", "--diagnostics=off",
+                             cwd=sdk_project, environment=sdk_native)
+            assert b"33" in sdk_output.stdout.splitlines(), sdk_output.stdout
+            assert not (sdk_project / "sdk-package-file.txt").exists()
+            sdk_artifacts = [
+                path for path in (sdk_project / ".vix/build").rglob("sdkapp")
+                if path.is_file() and path.parent.name == "backend"
+            ]
+            assert len(sdk_artifacts) == 1, sdk_artifacts
+            needed = subprocess.check_output(["readelf", "-d", str(sdk_artifacts[0])],
+                                             env=env)
+            assert b"libssl" not in needed and b"libcrypto" not in needed
+            deployment = root / "sdk package deployment with spaces"
+            deployment.mkdir()
+            deployed = deployment / "sdkapp"
+            shutil.copy2(sdk_artifacts[0], deployed)
+            started = time.perf_counter()
+            direct = subprocess.run(
+                [str(deployed)], cwd=deployment,
+                env={"HOME": str(root / "home"), "PATH": "/nonexistent"},
+                capture_output=True, timeout=20,
+            )
+            samples.append(dict(case="sdk-package-deployed",
+                                seconds=time.perf_counter() - started,
+                                status=direct.returncode))
+            (root / f"{len(samples):02d}-sdk-package-deployed.stdout").write_bytes(direct.stdout)
+            (root / f"{len(samples):02d}-sdk-package-deployed.stderr").write_bytes(direct.stderr)
+            assert direct.returncode == 0 and direct.stdout.strip() == b"33", direct.stderr
         for i in range(3):
             run(f"warm-{i}", "install")
         # Prove reproduction from manifest/lock in a separate consumer, not a Vix checkout.

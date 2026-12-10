@@ -36,6 +36,9 @@
 
 #if defined(__linux__)
 #include <features.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 #endif
 
 namespace vix::cli::project::native
@@ -43,6 +46,44 @@ namespace vix::cli::project::native
   namespace fs = std::filesystem;
   namespace
   {
+#if defined(__linux__)
+    // Keep planning, Engine execution, cache receipts and artifact publication
+    // in one transaction across Vix processes. The build-state root survives
+    // context clean operations, unlike a lock inside the selected context.
+    class NativeEngineBuildLock
+    {
+    public:
+      explicit NativeEngineBuildLock(const fs::path &projectRoot)
+      {
+        std::error_code ec;
+        const auto directory = native_build_state_root(projectRoot);
+        fs::create_directories(directory, ec);
+        if (ec) return;
+        descriptor_ = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY |
+                             O_CLOEXEC | O_NOFOLLOW);
+        if (descriptor_ >= 0 && ::flock(descriptor_, LOCK_EX) != 0)
+        {
+          ::close(descriptor_);
+          descriptor_ = -1;
+        }
+      }
+      NativeEngineBuildLock(const NativeEngineBuildLock &) = delete;
+      NativeEngineBuildLock &operator=(const NativeEngineBuildLock &) = delete;
+      ~NativeEngineBuildLock()
+      {
+        if (descriptor_ >= 0)
+        {
+          (void)::flock(descriptor_, LOCK_UN);
+          (void)::close(descriptor_);
+        }
+      }
+      bool valid() const { return descriptor_ >= 0; }
+
+    private:
+      int descriptor_{-1};
+    };
+#endif
+
     struct PreparedNativeBuild
     {
       NativeProject project;
@@ -1057,6 +1098,12 @@ namespace vix::cli::project::native
       const auto preset = vix::engine::resolve_builtin_preset(std::string{presetName});
       if (!preset)
         return failure("unknown native build preset", 2);
+#if defined(__linux__)
+      NativeEngineBuildLock buildLock(root);
+      if (!buildLock.valid())
+        return failure("cannot lock native Engine build-state root", 1,
+                       NativeDevelopmentErrorCode::build_failure);
+#endif
       const auto toolchain = native_toolchain_identity(root);
       if (toolchain.compilerFamily != "gcc" && toolchain.compilerFamily != "clang")
         return failure("native Engine planner currently supports qualified GCC and Clang only", 2,

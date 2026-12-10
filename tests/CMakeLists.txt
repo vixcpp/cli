@@ -759,9 +759,13 @@ add_test(NAME vix_cli_native_build_state_clean
 add_test(NAME vix_cli_native_run_fast_path
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeRunFastPathCliTest.sh ${CMAKE_BINARY_DIR}/vix)
 if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
   add_test(NAME vix_cli_native_engine_planner
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeEnginePlannerCliTest.sh ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_engine_planner PROPERTIES TIMEOUT 120)
+  add_test(NAME vix_cli_native_engine_concurrent_build
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeEngineConcurrentBuildCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_native_engine_concurrent_build PROPERTIES TIMEOUT 90)
 endif()
 if (UNIX)
   add_test(NAME vix_cli_native_dev_lifecycle

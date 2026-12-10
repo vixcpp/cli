@@ -766,6 +766,9 @@ if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_native_engine_concurrent_build
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeEngineConcurrentBuildCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_engine_concurrent_build PROPERTIES TIMEOUT 90)
+  add_test(NAME vix_cli_native_engine_system_header
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeEngineSystemHeaderCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_native_engine_system_header PROPERTIES TIMEOUT 60)
 endif()
 if (UNIX)
   add_test(NAME vix_cli_native_dev_lifecycle

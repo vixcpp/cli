@@ -652,7 +652,7 @@ namespace vix::commands::RunCommand::detail
       const std::string compiler = resolve_executable_path(choose_cxx_compiler());
 
       DirectBuildFingerprint fp{};
-      fp.formatVersion = "2";
+      fp.formatVersion = "4";
       fp.vixVersion = vix_version_string();
 
       fp.compilerPath = compiler;
@@ -1204,6 +1204,10 @@ namespace vix::commands::RunCommand::detail
       if (plan.probe.sdkUsage)
       {
         const auto &usage = *plan.probe.sdkUsage;
+#if defined(__linux__)
+        if (!usage.managedLibraries.empty())
+          argv.push_back("-Wl,-rpath,$ORIGIN/.vix-runtime/" + usage.fingerprint);
+#endif
         argv.push_back("-Wl,--start-group");
         bool needsThreads = false;
         std::vector<std::string> managed;

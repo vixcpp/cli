@@ -379,6 +379,7 @@ namespace vix::commands::RunCommand::detail
   {
     bool direct = false;
     bool compileStarted = false;
+    std::optional<vix::cli::project::native::NativeSdkUsage> sdkUsage;
   };
 
   using LiveOutputObserver =

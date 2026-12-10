@@ -2,6 +2,7 @@
 #define VIX_CLI_BUILD_STANDALONE_ARTIFACT_PUBLICATION_HPP
 
 #include <filesystem>
+#include <map>
 #include <string>
 
 namespace vix::cli::build
@@ -14,12 +15,19 @@ namespace vix::cli::build
     std::string diagnostic;
   };
 
+  struct StandaloneRuntimeBundle
+  {
+    std::string sdkFingerprint;
+    std::map<std::string, std::filesystem::path> libraries;
+  };
+
   // A receipt next to the output binds its source path and permitted content
   // digests. Only a matching, previously published executable may be replaced.
   StandalonePublication publish_standalone_artifact(
       const std::filesystem::path &cachedBinary,
       const std::filesystem::path &source,
-      const std::filesystem::path &destination);
+      const std::filesystem::path &destination,
+      const StandaloneRuntimeBundle *runtime = nullptr);
 }
 
 #endif

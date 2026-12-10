@@ -65,6 +65,7 @@
 #include <vix/cli/cmake/CMakeBuild.hpp>
 #include <vix/cli/cmake/Toolchain.hpp>
 #include <vix/cli/build/StandaloneArtifactPublication.hpp>
+#include <vix/cli/build/ElfDynamicInfo.hpp>
 #include <vix/cli/project/ProjectDiscovery.hpp>
 #include <vix/cli/project/NativeProjectCommandDispatch.hpp>
 #include <vix/cli/project/TargetSelection.hpp>
@@ -5835,8 +5836,56 @@ namespace vix::commands::BuildCommand
       destination += ".exe";
 #endif
     }
+    std::optional<build::StandaloneRuntimeBundle> runtimeBundle;
+#if defined(__linux__)
+    if (observation.sdkUsage && !observation.sdkUsage->managedLibraries.empty())
+    {
+      std::string inspectionError;
+      const auto dynamic = build::inspect_elf_dynamic(exePath, inspectionError);
+      if (!dynamic)
+      {
+        error(inspectionError, vix::cli::diagnostics::Category::build);
+        return 1;
+      }
+      bool needsManagedRuntime = false;
+      for (const auto &[name, library] : observation.sdkUsage->managedLibraries)
+      {
+        (void)name;
+        if (std::find(dynamic->needed.begin(), dynamic->needed.end(),
+                      library.filename().string()) != dynamic->needed.end())
+          needsManagedRuntime = true;
+      }
+      if (needsManagedRuntime)
+      {
+        const auto required = "$ORIGIN/.vix-runtime/" +
+                              observation.sdkUsage->fingerprint;
+        bool found = false;
+        for (const auto &path : dynamic->searchPaths)
+        {
+          std::istringstream entries(path);
+          std::string entry;
+          while (std::getline(entries, entry, ':'))
+            found = found || entry == required;
+        }
+        if (!found)
+        {
+          error("built executable lacks its relative SDK runtime search path",
+                vix::cli::diagnostics::Category::build);
+          return 1;
+        }
+        runtimeBundle.emplace();
+        runtimeBundle->sdkFingerprint = observation.sdkUsage->fingerprint;
+        for (const auto &[name, library] : observation.sdkUsage->managedLibraries)
+        {
+          (void)name;
+          runtimeBundle->libraries.emplace(library.filename().string(), library);
+        }
+      }
+    }
+#endif
     const auto published = build::publish_standalone_artifact(
-        exePath, sourceForCompilation, destination);
+        exePath, sourceForCompilation, destination,
+        runtimeBundle ? &*runtimeBundle : nullptr);
     if (!published.succeeded)
     {
       error(published.diagnostic, vix::cli::diagnostics::Category::build);

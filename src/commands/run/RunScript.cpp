@@ -1582,7 +1582,11 @@ namespace vix::commands::RunCommand::detail
 
       if (script_can_use_direct_compile(probe))
       {
-        if (observation) observation->direct = true;
+        if (observation)
+        {
+          observation->direct = true;
+          observation->sdkUsage = probe.sdkUsage;
+        }
         const DirectScriptPlan directPlan = make_direct_script_plan(o, probe);
 
         if (watchInputs)

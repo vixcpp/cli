@@ -9,8 +9,10 @@
 #include <chrono>
 #include <cstdint>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <system_error>
 #include <vector>
 
@@ -223,6 +225,171 @@ namespace vix::cli::build
       return (permissions & executable) != fs::perms::none;
     }
 
+    bool ensure_runtime_directory(const fs::path &path, bool &created,
+                                  std::string &diagnostic)
+    {
+      std::error_code ec;
+      const auto before = status_without_following(path, ec);
+      if (ec || (fs::exists(before) && !fs::is_directory(before)))
+      {
+        diagnostic = "standalone runtime directory is obstructed: " + path.string();
+        return false;
+      }
+      created = !fs::exists(before);
+      if (created && !fs::create_directory(path, ec))
+      {
+        diagnostic = "cannot create standalone runtime directory: " + path.string();
+        return false;
+      }
+      const auto after = status_without_following(path, ec);
+      if (ec || !fs::is_directory(after))
+      {
+        diagnostic = "standalone runtime directory changed: " + path.string();
+        return false;
+      }
+      return true;
+    }
+
+    bool publish_runtime_bundle(const fs::path &parent,
+                                const StandaloneRuntimeBundle &bundle,
+                                std::string &diagnostic)
+    {
+      if (bundle.sdkFingerprint.size() != 64 ||
+          !std::all_of(bundle.sdkFingerprint.begin(), bundle.sdkFingerprint.end(),
+                       [](char ch) { return (ch >= '0' && ch <= '9') ||
+                                            (ch >= 'a' && ch <= 'f'); }))
+      {
+        diagnostic = "standalone runtime SDK fingerprint is invalid";
+        return false;
+      }
+      std::map<std::string, std::string> digests;
+      for (const auto &[name, source] : bundle.libraries)
+      {
+        if (name.empty() || fs::path(name).filename() != name ||
+            source.filename() != name)
+        {
+          diagnostic = "standalone runtime library name is invalid";
+          return false;
+        }
+        const auto digest = util::sha256_file(source);
+        if (!digest)
+        {
+          diagnostic = "SDK-managed runtime library is unavailable: " + source.string();
+          return false;
+        }
+        digests.emplace(name, *digest);
+      }
+      if (digests.empty()) return true;
+      bool createdTop = false;
+      const fs::path top = parent / ".vix-runtime";
+      if (!ensure_runtime_directory(top, createdTop, diagnostic)) return false;
+      bool createdBundle = false;
+      const fs::path directory = top / bundle.sdkFingerprint;
+      if (!ensure_runtime_directory(directory, createdBundle, diagnostic)) return false;
+      const fs::path receipt = directory / ".vix-runtime-receipt.json";
+      std::error_code ec;
+      const auto receiptStatus = status_without_following(receipt, ec);
+      if (ec || (fs::exists(receiptStatus) && !fs::is_regular_file(receiptStatus)))
+      {
+        diagnostic = "standalone runtime receipt is obstructed";
+        return false;
+      }
+      const bool receiptExists = fs::exists(receiptStatus);
+      const nlohmann::json expected{{"format", 1},
+                                    {"sdk_fingerprint", bundle.sdkFingerprint},
+                                    {"libraries", digests}};
+      if (receiptExists)
+      {
+        try
+        {
+          if (fs::file_size(receipt) > 8192)
+            throw std::runtime_error("oversized receipt");
+          std::ifstream input(receipt, std::ios::binary);
+          if (!input || nlohmann::json::parse(input) != expected)
+            throw std::runtime_error("receipt mismatch");
+        }
+        catch (const std::exception &)
+        {
+          diagnostic = "standalone runtime bundle has an invalid ownership receipt";
+          return false;
+        }
+      }
+      else
+      {
+        if (!createdBundle)
+        {
+          diagnostic = "standalone runtime bundle already exists without a Vix receipt";
+          return false;
+        }
+        TemporaryFiles temporary;
+        const fs::path pending = temporary_path(directory);
+        temporary.paths.push_back(pending);
+        {
+          std::ofstream output(pending, std::ios::binary);
+          output << expected.dump() << '\n';
+          output.flush();
+          if (!output)
+          {
+            diagnostic = "cannot write standalone runtime ownership receipt";
+            return false;
+          }
+        }
+        fs::permissions(pending, fs::perms::owner_read | fs::perms::owner_write,
+                        fs::perm_options::replace, ec);
+        if (ec || !install_without_replace(pending, receipt, ec))
+        {
+          diagnostic = "cannot publish standalone runtime ownership receipt";
+          return false;
+        }
+      }
+      for (const auto &[name, source] : bundle.libraries)
+      {
+        const fs::path target = directory / name;
+        ec.clear();
+        const auto status = status_without_following(target, ec);
+        if (ec || (fs::exists(status) && !fs::is_regular_file(status)))
+        {
+          diagnostic = "standalone runtime library destination is obstructed: " +
+                       target.string();
+          return false;
+        }
+        if (fs::exists(status))
+        {
+          if (util::sha256_file(target) != std::optional<std::string>{digests.at(name)})
+          {
+            diagnostic = "standalone runtime library changed outside Vix: " +
+                         target.string();
+            return false;
+          }
+          continue;
+        }
+        TemporaryFiles temporary;
+        const fs::path pending = temporary_path(directory);
+        temporary.paths.push_back(pending);
+        const bool copied = fs::copy_file(source, pending,
+                                          fs::copy_options::none, ec);
+        if (!ec && copied)
+        {
+          const auto permissions = fs::status(source, ec).permissions();
+          if (!ec)
+            fs::permissions(pending, permissions, fs::perm_options::replace, ec);
+        }
+        if (ec || !copied ||
+            util::sha256_file(pending) != std::optional<std::string>{digests.at(name)})
+        {
+          diagnostic = "cannot stage SDK-managed runtime library: " + name;
+          return false;
+        }
+        if (!install_without_replace(pending, target, ec))
+        {
+          diagnostic = "cannot publish SDK-managed runtime library: " + name;
+          return false;
+        }
+      }
+      (void)createdTop;
+      return true;
+    }
+
     bool exchange_existing(const fs::path &pending, const fs::path &destination,
                            const std::string &expectedOld,
                            std::string &diagnostic,
@@ -271,7 +438,8 @@ namespace vix::cli::build
 
   StandalonePublication publish_standalone_artifact(
       const fs::path &cachedBinary, const fs::path &source,
-      const fs::path &destination)
+      const fs::path &destination,
+      const StandaloneRuntimeBundle *runtime)
   {
     StandalonePublication result;
     std::error_code ec;
@@ -367,12 +535,15 @@ namespace vix::cli::build
         return result;
       }
       oldDigest = *observed;
-      if (oldDigest == *digest && executable_permissions(final))
-      {
-        result.succeeded = true;
-        result.unchanged = true;
-        return result;
-      }
+    }
+
+    if (runtime && !publish_runtime_bundle(parent, *runtime, result.diagnostic))
+      return result;
+    if (exists && oldDigest == *digest && executable_permissions(final))
+    {
+      result.succeeded = true;
+      result.unchanged = true;
+      return result;
     }
 
     TemporaryFiles temporary;

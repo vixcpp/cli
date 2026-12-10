@@ -131,6 +131,7 @@ def qualify(cli, root):
     records = []
     binaries = {}
     test_working_directories = {}
+    sanitized_artifacts = {}
     for backend in ('production', 'private'):
         project = root / backend / 'project with spaces'
         write_project(project)
@@ -197,10 +198,32 @@ def qualify(cli, root):
         require(len(markers) == 1, f"{backend}: test marker location is ambiguous")
         test_working_directories[backend] = str(markers[0].relative_to(project))
         binaries[backend] = inspect_artifacts(project, backend, records, environment)
+        command('automatic_sanitizer_run', ['run', 'app'], 'EQUIV=46')
+        warm = command('automatic_sanitizer_warm_run', ['run', 'app'], 'EQUIV=46')
+        require('Compiling ' not in warm['stderr'] and 'Linking ' not in warm['stderr'],
+                f'{backend}: warm sanitizer Run rebuilt an unchanged target')
+        command('automatic_sanitizer_test', ['test', 'smoke'])
+        after_test = command('automatic_sanitizer_run_after_test',
+                             ['run', 'app'], 'EQUIV=46')
+        require('Compiling ' not in after_test['stderr'] and
+                'Linking ' not in after_test['stderr'],
+                f'{backend}: Test invalidated an unchanged sanitized Run artifact')
+        instrumented = []
+        for executable in (project / '.vix/build').rglob('app'):
+            if not executable.is_file() or not os.access(executable, os.X_OK):
+                continue
+            dynamic = subprocess.run(['readelf', '-d', str(executable)],
+                                     text=True, capture_output=True, check=True).stdout
+            if 'libasan.so' in dynamic and 'libubsan.so' in dynamic:
+                instrumented.append(str(executable))
+        require(len(instrumented) == 1,
+                f'{backend}: automatic ASan+UBSan artifact is missing or ambiguous')
+        sanitized_artifacts[backend] = instrumented[0]
 
     (root / 'observations.json').write_text(json.dumps(
         dict(cli=str(cli), commands=records, artifacts=binaries,
-             test_working_directories=test_working_directories), indent=2))
+             test_working_directories=test_working_directories,
+             sanitized_artifacts=sanitized_artifacts), indent=2))
     print(json.dumps(dict(result='PASS', commands=len(records),
                           backends=list(binaries), evidence=str(root / 'observations.json'))))
 

@@ -430,7 +430,7 @@ namespace
     const auto nativeTests = vix::cli::project::dispatch_native_tests(
       discovered, opt.exactTestName, opt.list, opt.ctestArgs, opt.testPattern,
       resolve_preset_name(),
-      [diagnosticMode = opt.diagnosticMode, quiet = opt.quiet](const vix::cli::project::ProjectLocation &location,
+      [diagnosticMode = opt.diagnosticMode, quiet = opt.quiet, failFast = opt.failFast](const vix::cli::project::ProjectLocation &location,
          const std::optional<std::string> &testName, bool listOnly,
          const std::vector<std::string> &ctestArguments, std::string_view testPattern,
          std::string_view preset)
@@ -454,7 +454,8 @@ namespace
         };
         return vix::cli::project::native::test_native_project(
             location.root, testName, listOnly, ctestArguments, literalFilter, preset,
-            vix::cli::project::native::AcquisitionMode::online, &hooks, diagnosticMode);
+            vix::cli::project::native::AcquisitionMode::online, &hooks, diagnosticMode,
+            failFast);
       });
     if (nativeTests)
     {

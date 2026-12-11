@@ -167,6 +167,9 @@ def main():
         )
         run("install-cold", "install")
         run("build-diamond", "build")
+        assert b"32" in run(
+            "production-run-diamond", "run", "--diagnostics=off"
+        ).stdout.splitlines()
         compiler_tools = root / "compiler-tools"
         compiler_tools.mkdir()
         for name in ("as", "ld"):
@@ -224,9 +227,6 @@ def main():
         (root / f"{len(samples):02d}-engine-shared-package-deployed.stdout").write_bytes(shared_direct.stdout)
         (root / f"{len(samples):02d}-engine-shared-package-deployed.stderr").write_bytes(shared_direct.stderr)
         assert shared_direct.returncode == 0 and shared_direct.stdout.strip() == b"32", shared_direct.stderr
-        assert (
-            b"32" in run("run-diamond", "run", "--diagnostics=off").stdout.splitlines()
-        )
         if os.environ.get("VIX_TEST_SDK_PREFIX"):
             sdk_prefix = Path(os.environ["VIX_TEST_SDK_PREFIX"]).resolve(strict=True)
             sdk_repo = root / "repos/sdkdep"
@@ -264,6 +264,12 @@ def main():
                   'target="api"\nvisibility="private"\n'
             )
             run("sdk-package-install", "install", cwd=sdk_project)
+            run("sdk-package-production-build", "build", cwd=sdk_project)
+            production_sdk_output = run(
+                "sdk-package-production-run", "run", "--diagnostics=off",
+                cwd=sdk_project,
+            )
+            assert b"33" in production_sdk_output.stdout.splitlines()
             sdk_native = dict(native_engine, VIX_SELECTED_SDK_PREFIX=str(sdk_prefix))
             run("sdk-package-build", "build", cwd=sdk_project,
                 environment=sdk_native)
@@ -280,6 +286,7 @@ def main():
             sdk_artifacts = [
                 path for path in (sdk_project / ".vix/build").rglob("sdkapp")
                 if path.is_file() and path.parent.name == "backend"
+                and not (path.parent / "CMakeCache.txt").exists()
             ]
             assert len(sdk_artifacts) == 1, sdk_artifacts
             needed = subprocess.check_output(["readelf", "-d", str(sdk_artifacts[0])],
@@ -332,6 +339,12 @@ def main():
                 'std::puts("TLS_PACKAGE_OK"); }\n'
             )
             run("tls-shared-package-install", "install", cwd=tls_project)
+            run("tls-shared-package-production-build", "build", cwd=tls_project)
+            production_tls_output = run(
+                "tls-shared-package-production-run", "run", "--diagnostics=off",
+                cwd=tls_project,
+            )
+            assert production_tls_output.stdout.strip() == b"TLS_PACKAGE_OK"
             run("tls-shared-package-build", "build", cwd=tls_project,
                 environment=sdk_native)
             if args.trace:
@@ -343,6 +356,7 @@ def main():
             tls_artifacts = [
                 path for path in (tls_project / ".vix/build").rglob("tlspkgconsumer")
                 if path.is_file() and path.parent.name == "backend"
+                and not (path.parent / "CMakeCache.txt").exists()
             ]
             assert len(tls_artifacts) == 1, tls_artifacts
             tls_backend = tls_artifacts[0].parent
@@ -400,6 +414,7 @@ def main():
         offline = dict(env, PATH=str(sentinel) + os.pathsep + env["PATH"])
         for i in range(3):
             run(f"offline-{i}", "install", "--offline", environment=offline)
+        run("production-cached-offline", "build", environment=offline)
         run("engine-cached-offline", "build", environment=native_engine)
         if args.trace:
             trace = root / "offline.strace"

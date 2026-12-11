@@ -154,8 +154,15 @@ def qualify(cli, root):
         command('warm_build', ['build', 'app'], 'Up to date app')
         command('run', ['run', 'app', '--diagnostics=off'], 'EQUIV=42')
         command('test_list', ['test', '--list', '--diagnostics=off'], 'smoke')
+        filtered = command('test_filter_list',
+                           ['test', 'mok', '--list', '--diagnostics=off'], 'smoke')
+        require(filtered['stdout'].strip() == 'smoke',
+                f'{backend}: literal Test filter selected unexpected registrations')
         command('test', ['test', 'smoke', '--diagnostics=off'])
-        command('all_targets', ['build'], 'Up to date')
+        command('jobs_build', ['build', 'app', '-j', '2'], 'Up to date app')
+        all_targets = command('all_targets', ['build'], 'Up to date')
+        require(all_targets['stdout'].strip() == 'Up to date',
+                f'{backend}: warm all-target Build named an unrequested target')
 
         (project / 'include/value.hpp').write_text(
             '#pragma once\n#if VALUE != 41\n#error public definition missing\n'
@@ -198,6 +205,21 @@ def qualify(cli, root):
         markers = list(project.rglob('cwd-marker.txt'))
         require(len(markers) == 1, f"{backend}: test marker location is ambiguous")
         test_working_directories[backend] = str(markers[0].relative_to(project))
+        with (project / 'vix.toml').open('a') as manifest:
+            manifest.write('[[targets]]\nname="late_probe"\nkind="executable"\n'
+                           'sources=["late_probe.cpp"]\n[[tests]]\n'
+                           'name="late-test"\ntarget="late_probe"\n')
+        (project / 'late_probe.cpp').write_text(
+            '#include <fstream>\nint main() { '
+            'std::ofstream("late-marker.txt") << "RAN"; }\n')
+        command('fail_fast_test',
+                ['test', '--fail-fast', '--diagnostics=off'], success=False)
+        require(not list(project.rglob('late-marker.txt')),
+                f'{backend}: --fail-fast ran a test after the first failure')
+        command('ordinary_failure_continues',
+                ['test', '--diagnostics=off'], success=False)
+        require(len(list(project.rglob('late-marker.txt'))) == 1,
+                f'{backend}: ordinary Test did not continue after a failure')
         binaries[backend] = inspect_artifacts(project, backend, records, environment)
         command('automatic_sanitizer_run', ['run', 'app'], 'EQUIV=46')
         warm = command('automatic_sanitizer_warm_run', ['run', 'app'], 'EQUIV=46')
@@ -220,6 +242,21 @@ def qualify(cli, root):
         require(len(instrumented) == 1,
                 f'{backend}: automatic ASan+UBSan artifact is missing or ambiguous')
         sanitized_artifacts[backend] = instrumented[0]
+        for mode, library in (('--asan', 'libasan.so'), ('--ubsan', 'libubsan.so')):
+            label = mode[2:]
+            command(label + '_build', ['build', 'app', mode], 'Finished debug build')
+            command(label + '_run', ['run', 'app', mode], 'EQUIV=46')
+            matching = []
+            for executable in (project / '.vix/build').rglob('app'):
+                if not executable.is_file() or not os.access(executable, os.X_OK):
+                    continue
+                dynamic = subprocess.run(['readelf', '-d', str(executable)],
+                                         text=True, capture_output=True, check=True).stdout
+                if library in dynamic and not all(
+                        other in dynamic for other in ('libasan.so', 'libubsan.so')):
+                    matching.append(str(executable))
+            require(len(matching) == 1,
+                    f'{backend}: explicit {label} artifact is missing or ambiguous')
 
     (root / 'observations.json').write_text(json.dumps(
         dict(cli=str(cli), commands=records, artifacts=binaries,

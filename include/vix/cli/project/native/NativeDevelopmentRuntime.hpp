@@ -149,7 +149,8 @@ namespace vix::cli::project::native
     std::string_view preset = "dev",
     AcquisitionMode mode = AcquisitionMode::online,
     const NativeDevelopmentHooks *hooks = nullptr,
-    vix::engine::SanitizerMode diagnosticMode = vix::engine::SanitizerMode::None);
+    vix::engine::SanitizerMode diagnosticMode = vix::engine::SanitizerMode::None,
+    bool failFast = false);
 } // namespace vix::cli::project::native
 
 #endif

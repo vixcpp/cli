@@ -774,6 +774,10 @@ if (UNIX)
   add_test(NAME vix_cli_native_dev_lifecycle
     COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeDevLifecycleCliTest.sh ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_dev_lifecycle PROPERTIES TIMEOUT 120)
+  add_test(NAME vix_cli_native_engine_dev_lifecycle
+    COMMAND ${CMAKE_COMMAND} -E env VIX_NATIVE_ENGINE_PLANNER=1
+      bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeDevLifecycleCliTest.sh ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_native_engine_dev_lifecycle PROPERTIES TIMEOUT 120)
 endif()
 add_test(NAME vix_cli_run_advanced_options_contract
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/contracts/run/RunAdvancedOptionsContractTest.sh ${CMAKE_BINARY_DIR}/vix)

@@ -1266,7 +1266,7 @@ namespace vix::cli::project::native
       }
       auto result = success(output.str());
       if (plan.tasks.empty())
-        result.upToDateTarget = target ? *target : parsed.value->name;
+        result.upToDateTarget = target.value_or(std::string{});
       result.buildConfiguration = plan.configurationIdentity;
       if (target)
       {
@@ -1474,7 +1474,8 @@ namespace vix::cli::project::native
                                               const std::vector<std::string> &extraCtestArguments, std::string_view testPattern,
                                               std::string_view preset, AcquisitionMode mode,
                                               const NativeDevelopmentHooks *hooks,
-                                              vix::engine::SanitizerMode diagnosticMode)
+                                              vix::engine::SanitizerMode diagnosticMode,
+                                              bool failFast)
   {
     if (native_engine_planner_enabled())
     {
@@ -1485,7 +1486,9 @@ namespace vix::cli::project::native
       NativeDevelopmentErrorCode lockError{NativeDevelopmentErrorCode::project_error};
       if (!read_lock(root, *parsed.value, lockDiagnostic, lockError))
         return failure(std::move(lockDiagnostic), 1, lockError);
-      if (!extraCtestArguments.empty())
+      const bool internalFailFastArguments = extraCtestArguments ==
+        std::vector<std::string>{"--stop-on-failure", "--parallel", "1"};
+      if (!extraCtestArguments.empty() && (!failFast || !internalFailFastArguments))
         return failure("CTest-specific arguments are unavailable in the private native Engine path", 2);
 
       std::optional<std::regex> selectedPattern;
@@ -1515,6 +1518,7 @@ namespace vix::cli::project::native
                                      success("No tests matched the selected filter.\n");
 
       std::string output;
+      std::optional<NativeDevelopmentResult> firstFailure;
       for (const auto *test : selectedTests)
       {
         auto built = build_native_with_engine(root, test->target, 0, preset,
@@ -1529,11 +1533,19 @@ namespace vix::cli::project::native
           auto failed = failure(execution.errorMessage.empty() ? execution.output : execution.errorMessage,
                                 execution.exitCode == 0 ? 1 : execution.exitCode,
                                 NativeDevelopmentErrorCode::process_execution_failure,
-                                std::nullopt, std::move(output) + execution.output);
+                                std::nullopt, output + execution.output);
           failed.testRunner = NativeTestRunner::executable;
-          return failed;
+          if (failFast) return failed;
+          if (!firstFailure) firstFailure = std::move(failed);
+          output += execution.output;
+          continue;
         }
         output += execution.output;
+      }
+      if (firstFailure)
+      {
+        firstFailure->output = std::move(output);
+        return std::move(*firstFailure);
       }
       auto completed = success(std::move(output));
       completed.testRunner = NativeTestRunner::executable;

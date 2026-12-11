@@ -246,7 +246,7 @@ with tempfile.TemporaryDirectory(prefix="vix signed distribution plugin upgrade 
     assert plugin_executable.stat().st_mtime_ns == plugin_mtime_before
     assert tomllib.loads(receipt_path.read_text())["commit"] == source_revision
     already = run("upgrade")
-    assert b"already up to date" in already.stdout
+    assert b"Up to date Vix" in already.stdout
     assert digest_one != digest_two
     print("Signed distribution bootstrap/upgrade and real plugin preservation: PASS")
     server.shutdown()

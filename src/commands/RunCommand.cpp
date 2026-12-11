@@ -29,6 +29,7 @@
 #include <vix/engine/Watch.hpp>
 #include <vix/engine/SanitizerMode.hpp>
 #include <vix/cli/Style.hpp>
+#include <vix/cli/util/OperationProgress.hpp>
 #include <vix/env/Legacy.hpp>
 
 #include <chrono>
@@ -603,13 +604,21 @@ namespace vix::commands::RunCommand
 
         vix::cli::project::native::NativeDevelopmentHooks buildHooks;
         buildHooks.showInternalTaskIdentities = opt.verbose;
-        if (!opt.quiet)
+        vix::cli::util::OperationProgress buildProgress{"Building", std::cerr, opt.quiet, opt.verbose};
+        if (!opt.quiet && !opt.verbose)
+        {
+          buildHooks.planReady = [&](std::size_t total) { buildProgress.set_total(total); };
+          buildHooks.transferBytes = [&](std::size_t count) { buildProgress.transferred(count); };
+          buildHooks.engineEvent = [&](const vix::engine::Event &event) { buildProgress.observe(event); };
+        }
+        else if (!opt.quiet)
           buildHooks.engineEvent = [](const vix::engine::Event &event)
           { present_native_engine_event(event, std::cerr); };
         const auto built = vix::cli::project::native::build_native_runnable_project(
             projectRoot, target, opt.preset,
             vix::cli::project::native::AcquisitionMode::online, &buildHooks,
             opt.diagnosticMode);
+        buildProgress.finish();
         if (built.cancelled)
         {
           watcher.stop();
@@ -969,9 +978,11 @@ namespace vix::commands::RunCommand
         {
           vix::cli::project::native::NativeDevelopmentHooks hooks;
           hooks.showInternalTaskIdentities = opt.verbose;
-          hooks.launch = [&opt](const std::vector<std::string> &argv,
+          vix::cli::util::OperationProgress buildProgress{"Building", std::cerr, opt.quiet, opt.verbose};
+          hooks.launch = [&opt, &buildProgress](const std::vector<std::string> &argv,
                                 const fs::path &childDirectory, vix::engine::SanitizerMode mode)
           {
+            buildProgress.finish();
             using namespace vix::commands::RunCommand::detail;
             RuntimeLaunch launch;
             launch.arguments = argv;
@@ -995,7 +1006,13 @@ namespace vix::commands::RunCommand
             result.captureComplete = observed.evidenceComplete;
             return result;
           };
-          if (!opt.quiet)
+          if (!opt.quiet && !opt.verbose)
+          {
+            hooks.planReady = [&](std::size_t total) { buildProgress.set_total(total); };
+            hooks.transferBytes = [&](std::size_t count) { buildProgress.transferred(count); };
+            hooks.engineEvent = [&](const vix::engine::Event &event) { buildProgress.observe(event); };
+          }
+          else if (!opt.quiet)
             hooks.engineEvent = [](const vix::engine::Event &event)
             { present_native_engine_event(event, std::cerr); };
           return vix::cli::project::native::run_native_project(

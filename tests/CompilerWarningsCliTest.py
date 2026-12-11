@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Real GCC/Clang warning presentation through standalone and native builds."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cli", type=Path, required=True)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="vix-warnings-") as temp:
+        root = Path(temp)
+        for compiler_name in ("g++", "clang++"):
+            compiler = shutil.which(compiler_name)
+            if not compiler:
+                continue
+            project = root / compiler_name
+            project.mkdir()
+            source = project / "main.cpp"
+            source.write_text(
+                '#warning "unknown fixture warning"\n'
+                'int main() {\n'
+                '  int unused = 1;\n'
+                '  return 0;\n'
+                '}\n'
+            )
+            env = dict(os.environ, CXX=compiler, NO_COLOR="1")
+
+            def run(*command):
+                return subprocess.run([str(args.cli), *command], cwd=project,
+                                      env=env, text=True, capture_output=True,
+                                      timeout=40)
+
+            built = run("build", "main.cpp", "-c=-Wall", "-o", "app")
+            assert built.returncode == 0, (compiler_name, built.stdout, built.stderr)
+            assert (project / "app").is_file()
+            assert built.stderr.count("warning[C0000]") >= 2, built.stderr
+            assert "main.cpp:1:" in built.stderr and "main.cpp:3:" in built.stderr
+            assert "\x1b" not in built.stdout + built.stderr
+
+            promoted = run("build", "main.cpp", "-c=-Wall", "-c=-Werror", "-o", "app-error")
+            assert promoted.returncode != 0, (compiler_name, promoted.stdout, promoted.stderr)
+            assert "error[C0000]" in promoted.stderr and "main.cpp:" in promoted.stderr
+
+            (project / "vix.toml").write_text(
+                'format=1\n[project]\nname="warnings"\n'
+                '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n'
+            )
+            native = run("build")
+            assert native.returncode == 0, (compiler_name, native.stdout, native.stderr)
+            assert "warning[C0000]" in native.stderr and "main.cpp:1:" in native.stderr
+            assert "\x1b" not in native.stdout + native.stderr
+
+
+if __name__ == "__main__":
+    main()

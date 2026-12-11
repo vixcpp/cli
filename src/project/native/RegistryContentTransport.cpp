@@ -395,7 +395,11 @@ namespace vix::cli::project::native
         head.contentEncoding = headers.get("Content-Encoding");
         headSink(head);
       };
-      options.body_sink = [&](std::span<const std::byte> bytes) { bodySink(bytes); };
+      options.body_sink = [&](std::span<const std::byte> bytes)
+      {
+        bodySink(bytes);
+        if (onBytes_) onBytes_(bytes.size());
+      };
       vix::requests::Client client;
       static_cast<void>(client.get(url, std::move(options)));
       return {true, {}};

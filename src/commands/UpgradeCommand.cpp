@@ -11,6 +11,7 @@
 #include <optional>
 #include <string_view>
 #include <vix/cli/Style.hpp>
+#include <vix/cli/util/OperationProgress.hpp>
 #include <vix/cli/diagnostics/IssueAdapters.hpp>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -279,7 +280,9 @@ namespace vix::commands
       { auto finding = vix::cli::diagnostics::from_distribution_error(*host.error); finding.notes.push_back("vix: upgrade failed: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
       return 1;
     }
+    vix::cli::util::OperationProgress progress{"Checking for Vix updates"};
     const auto result = runtime.run(receiptPath, trustPath, *host.value);
+    progress.finish();
     if (!result.valid())
     {
       { auto finding = vix::cli::diagnostics::from_distribution_error(*result.error); finding.notes.push_back("vix: upgrade failed: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
@@ -288,11 +291,12 @@ namespace vix::commands
     switch (result.value->kind)
     {
     case RuntimeOutcomeKind::already_current:
-      std::cout << "Vix " << result.value->version.value_or("current") << " is already up to date.\n";
+      vix::cli::style::message(std::cout, vix::cli::style::MessageKind::success,
+        "Up to date Vix " + result.value->version.value_or("current"));
       return 0;
     case RuntimeOutcomeKind::upgraded:
-      std::cout << "Vix upgraded from " << previousVersion << " to "
-                << result.value->version.value_or("the new version") << ".\n";
+      vix::cli::style::message(std::cout, vix::cli::style::MessageKind::success,
+        "Updated Vix " + previousVersion + " -> " + result.value->version.value_or("the new version"));
       return 0;
     case RuntimeOutcomeKind::externally_managed:
       vix::cli::style::error(std::string("This Vix installation is managed externally") + (result.value->externalOwner ? " by " + *result.value->externalOwner : std::string{}) + ". Use that package manager to upgrade it.", vix::cli::diagnostics::Category::toolchain);

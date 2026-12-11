@@ -492,7 +492,7 @@ def run_reference_e2e(cli: pathlib.Path, signer: pathlib.Path) -> None:
                                     capture_output=True, timeout=40)
             if result.returncode != 0:
                 raise AssertionError("vix publish failed: " + result.stdout + result.stderr)
-            assert result.stdout.startswith("Published acme/answer@1.0.0 (")
+            assert result.stdout == "Published acme/answer@1.0.0\n"
             assert len(authority.releases[("acme", "answer")]) == 1
             release = authority.releases[("acme", "answer")][0]
             object_path = authority.root / f"objects/sha256/{release['content_id'][7:9]}/{release['content_id'][9:]}"
@@ -506,7 +506,11 @@ def run_reference_e2e(cli: pathlib.Path, signer: pathlib.Path) -> None:
             retry = subprocess.run([str(cli), "publish"], cwd=publisher, env=env, text=True,
                                    capture_output=True, timeout=40)
             assert retry.returncode == 0
-            assert retry.stdout.startswith("Up to date acme/answer@1.0.0 (")
+            assert retry.stdout == "Up to date acme/answer@1.0.0\n"
+            verbose_retry = subprocess.run([str(cli), "--verbose", "publish"], cwd=publisher,
+                                           env=env, text=True, capture_output=True, timeout=40)
+            assert verbose_retry.returncode == 0
+            assert release["content_id"] in verbose_retry.stdout
             quiet_retry = subprocess.run([str(cli), "--quiet", "publish"], cwd=publisher,
                                          env=env, text=True, capture_output=True, timeout=40)
             assert quiet_retry.returncode == 0 and quiet_retry.stdout == ""
@@ -562,6 +566,14 @@ def run_reference_e2e(cli: pathlib.Path, signer: pathlib.Path) -> None:
                 raise AssertionError("vix add failed: " + result.stdout + result.stderr)
             lockfile = (consumer / "vix.lock").read_text()
             assert f'registry = "{registry}"' in lockfile and release["content_id"] in lockfile
+            manifest_before_repeat = (consumer / "vix.toml").read_bytes()
+            lock_before_repeat = (consumer / "vix.lock").read_bytes()
+            repeated_add = subprocess.run(add_args, cwd=consumer, env=env, text=True,
+                                          capture_output=True, timeout=40)
+            assert repeated_add.returncode == 0
+            assert repeated_add.stdout.startswith("Already added acme/answer@1.0.0")
+            assert (consumer / "vix.toml").read_bytes() == manifest_before_repeat
+            assert (consumer / "vix.lock").read_bytes() == lock_before_repeat
             saved_object = object_path.read_bytes()
             object_path.unlink()
             missing_object = subprocess.run([str(cli), "install"], cwd=consumer, env=env, text=True,

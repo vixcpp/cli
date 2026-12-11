@@ -2,6 +2,7 @@
 #include <vix/env/Legacy.hpp>
 #include <vix/cli/util/ProjectMutation.hpp>
 #include <vix/cli/util/Ui.hpp>
+#include <vix/cli/util/OperationProgress.hpp>
 
 #include <vix/cli/project/native/GitPackageContentSource.hpp>
 #include <vix/cli/project/native/PackageCommandRuntime.hpp>
@@ -195,6 +196,7 @@ namespace vix::cli::project::native
     }
     try
     {
+      util::OperationProgress progress{"Installing packages"};
       FilesystemPackageContentStore store{storePath};
       NativePackageInstallResult result;
       if (parsedArguments.offline)
@@ -207,7 +209,8 @@ namespace vix::cli::project::native
       }
       else
       {
-        RequestsRegistryHttpsRequestExecutor httpsExecutor;
+        RequestsRegistryHttpsRequestExecutor httpsExecutor{
+          [&](std::size_t count) { progress.transferred(count); }};
         SchemeRegistryContentTransport transport{httpsExecutor};
         TransportRegistryPackageContentSource registrySource{transport};
         NativeGitCommandRunner gitRunner;
@@ -216,6 +219,7 @@ namespace vix::cli::project::native
           *registryBuild.value, registrySource, gitSource, store,
           package_materialization_root(workingDirectory));
       }
+      progress.finish();
       if (!result.valid())
       {
         const auto &issue = result.issues.front();
@@ -231,15 +235,19 @@ namespace vix::cli::project::native
         const auto reused = std::count_if(
             result.materializations.begin(), result.materializations.end(),
             [](const auto &entry) { return entry.state == PackageMaterializationState::reused; });
+        const auto count = result.materializations.size();
+        const auto noun = count == 1 ? " package" : " packages";
         if (acquired == 0 && static_cast<std::size_t>(reused) == result.materializations.size())
-          std::cout << "Up to date " << result.materializations.size() << " packages"
-                    << (acquisitionMode == AcquisitionMode::offline ? " (offline)" : "") << ".\n";
+          style::message(std::cout, style::MessageKind::success,
+            "Up to date " + std::to_string(count) + noun +
+            (acquisitionMode == AcquisitionMode::offline ? " (offline)" : ""));
         else
-          std::cout << "Installed " << result.materializations.size() << " packages ("
-                    << acquired << " acquired, "
-                    << result.content.size() - static_cast<std::size_t>(acquired)
-                    << " reused)"
-                    << (acquisitionMode == AcquisitionMode::offline ? " (offline)" : "") << ".\n";
+          style::message(std::cout, style::MessageKind::success,
+            "Installed " + std::to_string(count) + noun + " (" +
+            std::to_string(acquired) + " acquired, " +
+            std::to_string(result.content.size() - static_cast<std::size_t>(acquired)) +
+            " reused)" +
+            (acquisitionMode == AcquisitionMode::offline ? " (offline)" : ""));
       }
       return 0;
     }

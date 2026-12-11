@@ -13,6 +13,7 @@
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/util/ProjectMutation.hpp>
 #include <vix/cli/util/Ui.hpp>
+#include <vix/cli/util/OperationProgress.hpp>
 #include <vix/engine/Process.hpp>
 #include <toml.hpp>
 #include <algorithm>
@@ -467,7 +468,9 @@ endforeach()
         identity = {requirement.normalizedRepository, true};
         revision = requirement.revision;
       }
+      util::OperationProgress fetchProgress{"Fetching plugin"};
       auto acquired = git.acquire_source_tree(identity, revision);
+      fetchProgress.finish();
       if (acquired.status != n::GitQueryStatus::found || !acquired.tree)
         throw std::runtime_error("Could not acquire immutable Git source: " + acquired.diagnostic);
       for (const auto &entry : acquired.tree->entries)
@@ -536,8 +539,13 @@ endforeach()
               check_native_closure(entry.path().parent_path());
         n::NativeDevelopmentHooks hooks;
         hooks.forwardInterrupts = true;
+        util::OperationProgress buildProgress{"Building plugin"};
+        hooks.planReady = [&](std::size_t total) { buildProgress.set_total(total); };
+        hooks.transferBytes = [&](std::size_t count) { buildProgress.transferred(count); };
+        hooks.engineEvent = [&](const vix::engine::Event &event) { buildProgress.observe(event); };
         const auto built = n::build_native_runnable_project(source, target, "release",
                                                             n::AcquisitionMode::offline, &hooks);
+        buildProgress.finish();
         if (!built.success())
         {
           if (!ErrorHandler::printCompilerOrLinkerErrors(built.output + built.stderrOutput, false))
@@ -590,7 +598,8 @@ endforeach()
         fs::remove_all(generation / "source");
         publish(r, name, snapshot, encode(receipt));
         if (!util::quiet_progress)
-          std::cerr << "Installed " << name << " at " << acquired.commit << '\n';
+          style::message(std::cerr, style::MessageKind::success,
+            "Installed " + name + " at " + acquired.commit);
       }
       catch (...)
       {

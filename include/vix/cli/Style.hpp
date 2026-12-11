@@ -17,6 +17,7 @@
 #include <string>
 #include <initializer_list>
 #include <cstdlib>
+#include <string_view>
 #include <vix/cli/diagnostics/Presentation.hpp>
 
 #ifdef _WIN32
@@ -38,6 +39,7 @@ namespace vix::cli::style
   inline constexpr const char *ERROR_TEXT = "\033[1;91m";
   inline constexpr const char *WARNING = "\033[1;93m";
   inline constexpr const char *SUCCESS = "\033[1;92m";
+  inline constexpr const char *PROGRESS = "\033[1;94m";
   inline constexpr const char *ACCENT = "\033[1;96m";
   inline constexpr const char *MUTED = RESET;
   inline constexpr const char *PATH = ACCENT;
@@ -55,6 +57,8 @@ namespace vix::cli::style
   inline constexpr const char *MAGENTA = "\033[1;95m";
   inline constexpr const char *PAD = "  ";
 
+  enum class MessageKind { success, progress, warning, error, note, help };
+
   inline bool color_enabled(const std::ostream &out) noexcept
   {
     if (std::getenv("NO_COLOR") != nullptr)
@@ -67,6 +71,26 @@ namespace vix::cli::style
     if (&out == &std::cerr) return ::isatty(STDERR_FILENO) != 0;
 #endif
     return false;
+  }
+
+  inline void message(std::ostream &out, MessageKind kind, std::string_view value)
+  {
+    const char *color = nullptr;
+    switch (kind)
+    {
+    case MessageKind::success: color = SUCCESS; break;
+    case MessageKind::progress: color = PROGRESS; break;
+    case MessageKind::warning: color = WARNING; break;
+    case MessageKind::error: color = ERROR_TEXT; break;
+    case MessageKind::note: color = "\033[2m"; break;
+    case MessageKind::help: color = ACCENT; break;
+    }
+    const auto split = value.find(' ');
+    if (color_enabled(out) && !value.empty()) out << color;
+    out << value.substr(0, split);
+    if (color_enabled(out) && !value.empty()) out << RESET;
+    if (split != std::string_view::npos) out << value.substr(split);
+    out << '\n';
   }
 
   // Compatibility for string-only operational callers. Structured issues use
@@ -85,16 +109,12 @@ namespace vix::cli::style
 
   inline void success(const std::string &msg)
   {
-    std::cout << PAD;
-    if (color_enabled(std::cout)) std::cout << SUCCESS;
-    std::cout << "✔";
-    if (color_enabled(std::cout)) std::cout << RESET;
-    std::cout << " " << msg << "\n";
+    message(std::cout, MessageKind::success, msg);
   }
 
   inline void info(std::ostream &out, const std::string &msg)
   {
-    out << PAD << msg << "\n";
+    message(out, MessageKind::progress, msg);
   }
 
   inline void info(const std::string &msg)
@@ -104,25 +124,17 @@ namespace vix::cli::style
 
   inline void hint(const std::string &msg)
   {
-    std::cout << PAD;
-    if (color_enabled(std::cout)) std::cout << WARNING;
-    std::cout << "➜";
-    if (color_enabled(std::cout)) std::cout << RESET;
-    std::cout << " " << msg << "\n";
+    message(std::cout, MessageKind::warning, msg);
   }
 
   inline void step(const std::string &msg)
   {
-    std::cout << PAD << "  • " << msg << "\n";
+    message(std::cout, MessageKind::progress, msg);
   }
 
   inline void section_title(std::ostream &out, const std::string &label)
   {
-    out << PAD;
-    if (color_enabled(out)) out << ACCENT;
-    out << label;
-    if (color_enabled(out)) out << RESET;
-    out << "\n";
+    message(out, MessageKind::help, label);
   }
 
   inline void blank(std::ostream &out = std::cout)

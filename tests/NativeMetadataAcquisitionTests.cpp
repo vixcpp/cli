@@ -451,13 +451,20 @@ namespace
     const auto addedLock = parse_lockfile_file(root / "vix.lock");
     assert(addedManifest.valid() && addedManifest.value->packages.size() == 1);
     assert(addedLock.valid() && addedLock.value->roots.size() == 1);
+    const auto unchangedManifest = read_text(root / "vix.toml");
+    const auto unchangedLock = read_text(root / "vix.lock");
     const auto duplicate = service.add(compatible("a", {"vix", "example", "a"}, {1, 0, 0, std::nullopt}));
-    assert(!duplicate.valid() && duplicate.issues.front().code == NativeDependencyMutationCode::requirement_already_exists);
+    assert(duplicate.valid() && duplicate.action == NativeDependencyMutationAction::already_added);
+    assert(read_text(root / "vix.toml") == unchangedManifest && read_text(root / "vix.lock") == unchangedLock);
+    const auto aliasConflict = service.add(compatible("a", {"vix", "example", "a"}, {2, 0, 0, std::nullopt}));
+    assert(!aliasConflict.valid() && aliasConflict.issues.front().code == NativeDependencyMutationCode::requirement_already_exists);
 
     const std::string gitRepository{"https://example.invalid/org/git-dependency.git"};
     source.gitRecords.push_back({gitRepository, TagRevision{"v1.0"}, commit_a, digest_b, git_contract()});
     const auto addedGit = service.add(git_req("git-dependency", gitRepository, TagRevision{"v1.0"}));
     assert(addedGit.valid());
+    const auto duplicateGit = service.add(git_req("git-dependency", gitRepository, TagRevision{"v1.0"}));
+    assert(duplicateGit.valid() && duplicateGit.action == NativeDependencyMutationAction::already_added);
     const auto bothLock = parse_lockfile_file(root / "vix.lock");
     assert(bothLock.valid() && bothLock.value->roots.size() == 2 && bothLock.value->nodes.size() == 2);
 

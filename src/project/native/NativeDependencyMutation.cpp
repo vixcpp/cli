@@ -8,6 +8,7 @@
 #include <atomic>
 #include <fstream>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 
 namespace vix::cli::project::native
@@ -86,6 +87,45 @@ namespace vix::cli::project::native
       if (const auto *registry = std::get_if<RegistryLockNode>(&node))
         return version_text(registry->version);
       return std::get<GitLockNode>(node).commit;
+    }
+
+    bool same_requirement(const PackageRequirement &left, const PackageRequirement &right)
+    {
+      if (left.alias != right.alias || left.source.index() != right.source.index()) return false;
+      if (const auto *a = std::get_if<RegistryRequirement>(&left.source))
+      {
+        const auto &b = std::get<RegistryRequirement>(right.source);
+        if (a->identity != b.identity || a->version.index() != b.version.index()) return false;
+        return std::visit([](const auto &x, const auto &y)
+        {
+          using X = std::decay_t<decltype(x)>;
+          using Y = std::decay_t<decltype(y)>;
+          if constexpr (std::is_same_v<X, Y>) return x.version == y.version;
+          else return false;
+        }, a->version, b.version);
+      }
+      const auto &a = std::get<GitRequirement>(left.source);
+      const auto &b = std::get<GitRequirement>(right.source);
+      if (a.normalizedRepository != b.normalizedRepository || a.repositoryRoot != b.repositoryRoot ||
+          a.revision.index() != b.revision.index()) return false;
+      return std::visit([](const auto &x, const auto &y)
+      {
+        using X = std::decay_t<decltype(x)>;
+        using Y = std::decay_t<decltype(y)>;
+        if constexpr (std::is_same_v<X, Y>) return x.value == y.value;
+        else return false;
+      }, a.revision, b.revision);
+    }
+
+    std::string package_name(const PackageRequirement &requirement)
+    {
+      if (const auto *registry = std::get_if<RegistryRequirement>(&requirement.source))
+        return registry->identity.publisher + "/" + registry->identity.name;
+      const auto &repository = std::get<GitRequirement>(requirement.source).normalizedRepository;
+      const auto last = repository.find_last_of("/:");
+      auto name = repository.substr(last == std::string::npos ? 0 : last + 1);
+      if (name.ends_with(".git")) name.resize(name.size() - 4);
+      return name.empty() ? requirement.alias : name;
     }
 
     const LockNode *node_for_id(const Lockfile &lock, std::string_view id)
@@ -359,12 +399,47 @@ namespace vix::cli::project::native
         parsed.issues.empty() ? "native project manifest is unavailable" : parsed.issues.front().message);
     auto candidate = std::move(*parsed.value);
     const auto alias = requirement.alias;
+    const auto existing = std::find_if(candidate.packages.begin(), candidate.packages.end(),
+      [&](const PackageRequirement &item) { return item.alias == alias; });
+    if (existing != candidate.packages.end())
+    {
+      if (!same_requirement(*existing, requirement))
+        return mutation_failure(NativeDependencyMutationCode::requirement_already_exists, alias,
+          "package alias conflict: this alias names a different requirement");
+      NativeDependencyMutationResult result;
+      result.succeeded = true;
+      result.action = NativeDependencyMutationAction::already_added;
+      result.alias = alias;
+      result.packageName = package_name(requirement);
+      const auto lock = parse_lockfile_file(root_ / "vix.lock");
+      if (lock.valid())
+      {
+        const auto root = std::find_if(lock.value->roots.begin(), lock.value->roots.end(),
+          [&](const auto &item) { return item.alias == alias; });
+        if (root != lock.value->roots.end())
+          if (const auto *node = node_for_id(*lock.value, root->node))
+            result.resolved = node_revision(*node);
+      }
+      if (result.resolved.empty())
+      {
+        if (const auto *registry = std::get_if<RegistryRequirement>(&requirement.source))
+          result.resolved = version_text(std::visit([](const auto &value) -> const Version &
+            { return value.version; }, registry->version));
+        else
+          result.resolved = std::visit([](const auto &value) { return value.value; },
+            std::get<GitRequirement>(requirement.source).revision);
+      }
+      return result;
+    }
     const auto mutation = add_root_package_requirement(candidate, std::move(requirement));
     if (!mutation.valid())
       return mutation_failure(mutation.issues.front().code == NativeProjectMutationErrorCode::duplicate_requirement_alias
         ? NativeDependencyMutationCode::requirement_already_exists : NativeDependencyMutationCode::invalid_requirement,
         mutation.issues.front().subject, mutation.issues.front().message);
-    return resolve_and_commit(std::move(candidate), true, alias);
+    const auto displayName = package_name(candidate.packages.back());
+    auto result = resolve_and_commit(std::move(candidate), true, alias);
+    if (result.valid()) result.packageName = displayName;
+    return result;
   }
 
   NativeDependencyMutationResult NativeDependencyMutationService::remove(std::string_view rootAlias)
@@ -380,6 +455,9 @@ namespace vix::cli::project::native
         NativeDependencyMutationCode::project_not_found, manifestPath.string(),
         parsed.issues.empty() ? "native project manifest is unavailable" : parsed.issues.front().message);
     auto candidate = std::move(*parsed.value);
+    const auto removed = std::find_if(candidate.packages.begin(), candidate.packages.end(),
+      [&](const PackageRequirement &item) { return item.alias == rootAlias; });
+    const auto displayName = removed == candidate.packages.end() ? std::string{rootAlias} : package_name(*removed);
     detach_simple_executable_use(candidate, rootAlias);
     const auto mutation = remove_root_package_requirement(candidate, rootAlias);
     if (!mutation.valid())
@@ -388,7 +466,7 @@ namespace vix::cli::project::native
         mutation.issues.front().subject, mutation.issues.front().message);
     auto result = candidate.packages.empty() ? commit_empty(std::move(candidate)) :
       resolve_and_commit(std::move(candidate), true);
-    if (result.valid()) { result.action = NativeDependencyMutationAction::removed; result.alias = std::string{rootAlias}; }
+    if (result.valid()) { result.action = NativeDependencyMutationAction::removed; result.alias = std::string{rootAlias}; result.packageName = displayName; }
     return result;
   }
 
@@ -421,6 +499,7 @@ namespace vix::cli::project::native
       return mutation_failure(NativeDependencyMutationCode::requirement_not_found, "root requirement",
         "the requested package identity is not a root requirement");
     const auto alias = found->alias;
+    const auto displayName = package_name(*found);
     auto candidate = std::move(*parsed.value);
     detach_simple_executable_use(candidate, alias);
     const auto mutation = remove_root_package_requirement(candidate, alias);
@@ -429,7 +508,7 @@ namespace vix::cli::project::native
                               mutation.issues.front().message);
     auto result = candidate.packages.empty() ? commit_empty(std::move(candidate)) :
       resolve_and_commit(std::move(candidate), true);
-    if (result.valid()) { result.action = NativeDependencyMutationAction::removed; result.alias = alias; }
+    if (result.valid()) { result.action = NativeDependencyMutationAction::removed; result.alias = alias; result.packageName = displayName; }
     return result;
   }
 

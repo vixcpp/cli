@@ -396,7 +396,7 @@ namespace vix
     // Plugin argv is opaque to Vix, including help, separators and verbosity.
     if (!directRun && !dispatcher.has(cmd) && cmd != "help")
     {
-      const vix::cli::util::ProgressScope progress(globalQuiet);
+      const vix::cli::util::ProgressScope progress(globalQuiet, globalVerbose);
       if (auto status = vix::cli::plugins::dispatch(cmd, args))
         return *status;
     }
@@ -447,7 +447,7 @@ namespace vix
 
     try
     {
-      const vix::cli::util::ProgressScope progress(globalQuiet);
+      const vix::cli::util::ProgressScope progress(globalQuiet, globalVerbose);
       return dispatcher.run(cmd, args);
     }
     catch (const std::exception &ex)

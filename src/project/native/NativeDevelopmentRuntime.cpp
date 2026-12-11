@@ -775,7 +775,8 @@ namespace vix::cli::project::native
             diagnostic = "Registry package-content routing configuration is invalid";
             return std::nullopt;
           }
-          RequestsRegistryHttpsRequestExecutor executor;
+          RequestsRegistryHttpsRequestExecutor executor{
+            hooks ? hooks->transferBytes : std::function<void(std::size_t)>{}};
           SchemeRegistryContentTransport transport{executor};
           TransportRegistryPackageContentSource registrySource{transport};
           NativeGitCommandRunner runner;
@@ -1320,6 +1321,7 @@ namespace vix::cli::project::native
       if (!plan.valid())
         return failure(plan.issues.empty() ? "native Engine planning failed" : plan.issues.front(),
                        2, NativeDevelopmentErrorCode::build_failure);
+      if (hooks && hooks->planReady) hooks->planReady(plan.tasks.size());
 
       vix::engine::ExecutionResult executed;
       if (plan.tasks.empty())
@@ -1465,20 +1467,35 @@ namespace vix::cli::project::native
   {
     const auto backend = select_native_backend(root, mode, hooks);
     if (backend.error) return *backend.error;
+    std::optional<std::string> selectedName = target;
+    if (!selectedName)
+    {
+      const auto parsedRoot = backend.verified ? ParseResult<NativeProject>{} :
+          parse_native_manifest_file(root / "vix.toml");
+      const auto *rootProject = backend.verified ? &backend.verified->project :
+          parsedRoot.value ? &*parsedRoot.value : nullptr;
+      if (!rootProject)
+        return failure("native root manifest is invalid", 2,
+                       NativeDevelopmentErrorCode::project_error);
+      std::vector<std::string> rootExecutables;
+      for (const auto &candidate : rootProject->targets)
+        if (candidate.kind == TargetKind::executable)
+          rootExecutables.push_back(candidate.name);
+      if (rootExecutables.size() != 1)
+        return failure("native Run requires one unambiguous root executable target", 2,
+            rootExecutables.empty() ? NativeDevelopmentErrorCode::target_not_runnable :
+                                      NativeDevelopmentErrorCode::target_ambiguous);
+      selectedName = rootExecutables.front();
+    }
     if (backend.engine)
     {
       std::vector<std::string> runnable;
       for (const auto &candidate : backend.verified->project.targets)
         if (candidate.kind == TargetKind::executable) runnable.push_back(candidate.name);
-      std::optional<std::string> selected = target;
+      std::optional<std::string> selected = selectedName;
       if (!selected)
-      {
-        if (runnable.size() != 1)
-          return failure("native Engine Run requires one unambiguous executable target", 2,
-              runnable.empty() ? NativeDevelopmentErrorCode::target_not_runnable :
-                                 NativeDevelopmentErrorCode::target_ambiguous);
-        selected = runnable.front();
-      }
+        return failure("native Run target is unavailable", 2,
+                       NativeDevelopmentErrorCode::target_not_runnable);
       if (std::find(runnable.begin(), runnable.end(), *selected) == runnable.end())
         return failure("selected native target is not an executable: " + *selected, 2,
                        NativeDevelopmentErrorCode::target_not_runnable);
@@ -1495,7 +1512,7 @@ namespace vix::cli::project::native
       result.compatibilityReason = backend.compatibilityReason;
       return result;
     }
-    auto selected = target ? project::select_runnable_target_by_name(*prepared->snapshot, *target)
+    auto selected = selectedName ? project::select_runnable_target_by_name(*prepared->snapshot, *selectedName)
                            : project::select_default_runnable_target(*prepared->snapshot);
     if (!selected.success())
       return failure("run target selection failed: " + std::string{project::to_string(*selected.error)}, 2,
@@ -1517,7 +1534,7 @@ namespace vix::cli::project::native
         prepared->snapshot = *refreshed.snapshot;
         prepared->snapshot->project.root = prepared->projectRoot;
         prepared->snapshotFromCache = false;
-        selected = target ? project::select_runnable_target_by_name(*prepared->snapshot, *target)
+        selected = selectedName ? project::select_runnable_target_by_name(*prepared->snapshot, *selectedName)
                           : project::select_default_runnable_target(*prepared->snapshot);
         if (!selected.success())
           return failure("run target selection failed after refreshing configured metadata", 2,
@@ -1746,6 +1763,22 @@ namespace vix::cli::project::native
       task.environment = std::move(command.environment);
       task.workingDirectory = options.projectDir;
       options.tasks.push_back(std::move(task));
+    }
+    if (hooks && hooks->testPlanReady) hooks->testPlanReady(selected.size());
+    if (hooks && hooks->engineEvent)
+    {
+      std::map<std::string, std::string> names;
+      if (!hooks->showInternalTaskIdentities)
+        for (std::size_t index = 0; index < selected.size(); ++index)
+          names.emplace(taskIds[index], selected[index]->name);
+      options.onEvent = [callback = hooks->engineEvent, names = std::move(names)](
+          const vix::engine::Event &event)
+      {
+        auto shown = event;
+        if (const auto found = names.find(shown.taskId); found != names.end())
+          shown.taskId = "test:" + found->second;
+        callback(shown);
+      };
     }
     if (hooks && hooks->execute)
     {

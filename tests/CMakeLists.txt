@@ -61,6 +61,24 @@ add_test(NAME vix_cli_style_windows_macro_compile_test
   COMMAND vix_cli_style_windows_macro_compile_test
 )
 
+add_executable(vix_cli_operation_progress_tests OperationProgressTests.cpp)
+target_include_directories(vix_cli_operation_progress_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(vix_cli_operation_progress_tests PRIVATE vix::engine)
+add_test(NAME vix_cli_operation_progress_tests COMMAND vix_cli_operation_progress_tests)
+
+if(Python3_EXECUTABLE)
+  add_test(NAME vix_cli_compiler_warnings_workflow
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerWarningsCliTest.py
+      --cli $<TARGET_FILE:vix_cli>)
+  set_tests_properties(vix_cli_compiler_warnings_workflow PROPERTIES TIMEOUT 120)
+  if(UNIX)
+    add_test(NAME vix_cli_interactive_progress
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ProgressInteractiveCliTest.py
+        --cli $<TARGET_FILE:vix_cli>)
+    set_tests_properties(vix_cli_interactive_progress PROPERTIES TIMEOUT 30)
+  endif()
+endif()
+
 add_executable(vix_cli_clang_gcc_parser_tests
   ClangGccParserTests.cpp
   ../src/errors/ClangGccParser.cpp
@@ -1156,6 +1174,7 @@ add_executable(vix_cli_native_package_publication_tests
 target_include_directories(vix_cli_native_package_publication_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
+target_link_libraries(vix_cli_native_package_publication_tests PRIVATE vix::engine)
 target_include_directories(vix_cli_native_package_publication_tests SYSTEM PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )

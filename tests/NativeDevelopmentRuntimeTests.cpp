@@ -365,9 +365,9 @@ namespace
 
     auto noRunnable = hooks_for(artifact, {{"utility", {true, false}}}, configureCalls, buildCalls, executed);
     executed.clear();
-    set_test_phase("run with zero runnable targets");
+    set_test_phase("root runnable missing from injected snapshot");
     const auto noRun = run_native_project(root.path, std::nullopt, {}, "dev", AcquisitionMode::online, &noRunnable);
-    CHECK(!noRun.success() && noRun.code == NativeDevelopmentErrorCode::target_not_runnable);
+    CHECK(!noRun.success() && noRun.code == NativeDevelopmentErrorCode::target_not_found);
     CHECK(executed.empty());
     set_test_phase("run explicitly selected non-runnable target");
     const auto selectedNonRunnable = run_native_project(root.path, std::string{"utility"}, {}, "dev",
@@ -383,11 +383,11 @@ namespace
     CHECK(!buildRejected.success() && buildRejected.code == NativeDevelopmentErrorCode::target_not_buildable);
     CHECK(buildCalls == buildsBeforeRejectedTarget && read(root.path / "vix.toml") == before);
 
-    auto ambiguous = hooks_for(artifact, {{"a", {true, true}}, {"b", {true, true}}}, configureCalls, buildCalls, executed);
+    auto unrelatedExecutables = hooks_for(artifact, {{"a", {true, true}}, {"b", {true, true}}}, configureCalls, buildCalls, executed);
     executed.clear();
-    set_test_phase("run with ambiguous runnable targets");
-    const auto ambiguousRun = run_native_project(root.path, std::nullopt, {}, "dev", AcquisitionMode::online, &ambiguous);
-    CHECK(!ambiguousRun.success() && ambiguousRun.code == NativeDevelopmentErrorCode::target_ambiguous);
+    set_test_phase("root runnable missing despite unrelated runnable targets");
+    const auto missingRootRun = run_native_project(root.path, std::nullopt, {}, "dev", AcquisitionMode::online, &unrelatedExecutables);
+    CHECK(!missingRootRun.success() && missingRootRun.code == NativeDevelopmentErrorCode::target_not_found);
     CHECK(executed.empty());
     CHECK(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
 

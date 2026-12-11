@@ -92,7 +92,7 @@ namespace vix::cli::project::native
     std::string message;
   };
 
-  enum class NativeDependencyMutationAction { none, added, removed, updated };
+  enum class NativeDependencyMutationAction { none, added, already_added, removed, updated };
 
   struct NativeDependencyChange
   {
@@ -107,6 +107,7 @@ namespace vix::cli::project::native
     std::vector<NativeDependencyMutationIssue> issues;
     NativeDependencyMutationAction action{NativeDependencyMutationAction::none};
     std::string alias;
+    std::string packageName;
     std::string resolved;
     std::vector<std::string> exports;
     std::string associatedTarget;

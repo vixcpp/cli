@@ -26,16 +26,20 @@ namespace vix::cli::util
 
   // Invocation-local progress policy, separate from diagnostic or logger severity.
   inline thread_local bool quiet_progress = false;
+  inline thread_local bool verbose_progress = false;
   struct ProgressScope
   {
     bool previous{quiet_progress};
-    explicit ProgressScope(bool quiet)
+    bool previousVerbose{verbose_progress};
+    explicit ProgressScope(bool quiet, bool verbose = false)
     {
       quiet_progress = quiet;
+      verbose_progress = verbose;
     }
     ~ProgressScope()
     {
       quiet_progress = previous;
+      verbose_progress = previousVerbose;
     }
     ProgressScope(const ProgressScope &) = delete;
     ProgressScope &operator=(const ProgressScope &) = delete;
@@ -68,12 +72,12 @@ namespace vix::cli::util
 
   inline void ok_line(std::ostream &os, std::string_view msg)
   {
-    os << "  " << SUCCESS << "✔" << RESET << " " << msg << "\n";
+    style::message(os, style::MessageKind::success, msg);
   }
 
   inline void warn_line(std::ostream &os, std::string_view msg)
   {
-    os << "  " << WARNING << "!" << RESET << " " << msg << "\n";
+    style::message(os, style::MessageKind::warning, msg);
   }
 
   inline void tip_line(std::ostream &os, std::string_view msg)

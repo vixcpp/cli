@@ -97,6 +97,9 @@ namespace vix::cli::project::native
   {
     // Structured Engine lifecycle events stay separate from application output.
     std::function<void(const vix::engine::Event &)> engineEvent;
+    std::function<void(std::size_t)> planReady;
+    std::function<void(std::size_t)> testPlanReady;
+    std::function<void(std::size_t)> transferBytes;
     bool showInternalTaskIdentities{false};
     // Optional command-owned cancellation for observed test execution.
     std::atomic<bool> *stopRequested{nullptr};

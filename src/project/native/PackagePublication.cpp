@@ -15,6 +15,7 @@
 #include <vix/cli/diagnostics/Presentation.hpp>
 #include <vix/cli/Style.hpp>
 #include <vix/cli/util/Ui.hpp>
+#include <vix/cli/util/OperationProgress.hpp>
 #include <iterator>
 #include <string_view>
 #include <system_error>
@@ -498,12 +499,14 @@ namespace vix::cli::project::native
       return 1;
     }
     RequestsPackagePublicationTransport transport;
+    util::OperationProgress progress{"Publishing package"};
     const auto result = submit_package_publication(packageRoot, *configuration.directory,
       [](std::string_view name) -> std::optional<std::string>
       {
         const std::string key{name};
         return env_value(key.c_str());
       }, transport);
+    progress.finish();
     if (!result.valid())
     {
       diagnostics::Diagnostic finding;
@@ -516,9 +519,15 @@ namespace vix::cli::project::native
     }
     const auto &submission = *result.submission;
     if (!util::quiet_progress)
-      std::cout << (result.alreadyExists ? "Up to date " : "Published ")
-        << submission.identity.publisher << '/' << submission.identity.name << '@'
-        << version_text(submission.version) << " (" << submission.contentId.digest() << ")\n";
+    {
+      style::message(std::cout, style::MessageKind::success,
+        std::string(result.alreadyExists ? "Up to date " : "Published ") +
+        submission.identity.publisher + '/' + submission.identity.name + '@' +
+        version_text(submission.version));
+      if (util::verbose_progress)
+        style::message(std::cout, style::MessageKind::note,
+          "Content " + submission.contentId.digest());
+    }
     return 0;
   }
 }

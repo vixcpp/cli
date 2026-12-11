@@ -76,8 +76,12 @@ namespace vix::cli::project::native
   class RequestsRegistryHttpsRequestExecutor final : public RegistryHttpsRequestExecutor
   {
   public:
+    explicit RequestsRegistryHttpsRequestExecutor(std::function<void(std::size_t)> onBytes = {})
+      : onBytes_(std::move(onBytes)) {}
     [[nodiscard]] RegistryHttpsExecutionResult get(
       std::string_view url, const HeadSink &headSink, const BodySink &bodySink) override;
+  private:
+    std::function<void(std::size_t)> onBytes_;
   };
 
   class HttpsRegistryContentTransport final : public RegistryContentTransport

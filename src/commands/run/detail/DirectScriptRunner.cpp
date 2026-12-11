@@ -14,6 +14,7 @@
  */
 #include <vix/cli/ErrorHandler.hpp>
 #include <vix/cli/Style.hpp>
+#include <vix/cli/util/OperationProgress.hpp>
 #include <vix/cli/commands/helpers/ProcessHelpers.hpp>
 #include <vix/cli/commands/helpers/TextHelpers.hpp>
 #include <vix/cli/commands/run/RunScriptHelpers.hpp>
@@ -1554,7 +1555,7 @@ namespace vix::commands::RunCommand::detail
       fs::remove(pendingDependencies, pendingError);
       const auto compileStart = std::chrono::steady_clock::now();
       vix::engine::BuildTask task;
-      task.id = "compile:" + plan.cacheKey;
+      task.id = "compile:" + plan.scriptPath.stem().string();
       task.kind = vix::engine::BuildTaskKind::Compile;
       task.command = plan.compileArgv;
       task.workingDirectory = plan.workingDir;
@@ -1562,17 +1563,22 @@ namespace vix::commands::RunCommand::detail
       engineOptions.projectDir = plan.workingDir;
       engineOptions.jobs = 1;
       engineOptions.forwardInterrupts = true;
+      vix::cli::util::OperationProgress progress{"Compiling " + plan.scriptPath.stem().string(),
+                                                std::cerr, opt.quiet, opt.verbose};
+      progress.set_total(1);
       engineOptions.onEvent = [&](const vix::engine::Event &event)
       {
+        progress.observe(event);
         if (event.kind == vix::engine::EventKind::TaskStarted)
         {
           if (compileStarted) *compileStarted = true;
-          if (!opt.quiet)
-            vix::cli::style::info(std::cerr, "Compiling " + plan.exeName);
+          if (!opt.quiet && opt.verbose)
+            vix::cli::style::info(std::cerr, "Compiling " + plan.scriptPath.stem().string());
         }
       };
       engineOptions.tasks.push_back(std::move(task));
       const auto executed = vix::engine::Engine{}.execute(engineOptions);
+      progress.finish();
       LiveRunResult build;
       build.exitCode = executed.exitCode;
       if (!executed.taskResults.empty())
@@ -1662,10 +1668,12 @@ namespace vix::commands::RunCommand::detail
         return 1;
       }
 
-      if (!build.stdoutText.empty())
-        std::cerr << build.stdoutText;
-      if (!build.stderrText.empty())
-        std::cerr << build.stderrText;
+      const auto compilerText = build.stdoutText + build.stderrText;
+      if (opt.verbose || !vix::cli::ErrorHandler::printCompilerWarnings(compilerText, false))
+      {
+        if (!build.stdoutText.empty()) std::cerr << build.stdoutText;
+        if (!build.stderrText.empty()) std::cerr << build.stderrText;
+      }
 
       const auto persistenceStart = std::chrono::steady_clock::now();
       if (!persist_direct_script_cache_metadata(plan))

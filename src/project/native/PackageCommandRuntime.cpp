@@ -3,6 +3,7 @@
 #include <vix/cli/diagnostics/Presentation.hpp>
 #include <vix/cli/Style.hpp>
 #include <vix/cli/util/Ui.hpp>
+#include <vix/cli/util/OperationProgress.hpp>
 #include <vix/cli/util/ProjectMutation.hpp>
 #include <vix/env/Legacy.hpp>
 
@@ -169,32 +170,44 @@ namespace vix::cli::project::native
           switch (result.action)
           {
           case NativeDependencyMutationAction::added:
-            std::cout << "  Added " << result.alias << " @ " << result.resolved << '\n';
-            std::cout << "  Exports ";
+          {
+            style::message(std::cout, style::MessageKind::success,
+              "Added " + (result.packageName.empty() ? result.alias : result.packageName) + "@" + result.resolved);
+            std::string exports = "Exports ";
             for (std::size_t i = 0; i < result.exports.size(); ++i)
-              std::cout << (i ? ", " : "") << result.exports[i];
-            std::cout << '\n';
+              exports += (i ? ", " : "") + result.exports[i];
+            style::message(std::cout, style::MessageKind::note, exports);
             if (!result.associatedTarget.empty())
-              std::cout << "  Using " << result.exports.front() << " in " << result.associatedTarget << '\n';
+              style::message(std::cout, style::MessageKind::progress,
+                "Using " + result.exports.front() + " in " + result.associatedTarget);
+            break;
+          }
+          case NativeDependencyMutationAction::already_added:
+            style::message(std::cout, style::MessageKind::success,
+              "Already added " + (result.packageName.empty() ? result.alias : result.packageName) + "@" + result.resolved);
             break;
           case NativeDependencyMutationAction::removed:
-            std::cout << "  Removed " << result.alias << '\n';
+            style::message(std::cout, style::MessageKind::success,
+              "Removed " + (result.packageName.empty() ? result.alias : result.packageName));
             break;
           case NativeDependencyMutationAction::updated:
             for (const auto &change : result.changes)
             {
               if (change.before.empty())
-                std::cout << "  Added " << change.package << " @ " << change.after << '\n';
+                style::message(std::cout, style::MessageKind::success, "Added " + change.package + "@" + change.after);
               else if (change.after.empty())
-                std::cout << "  Removed " << change.package << " @ " << change.before << '\n';
+                style::message(std::cout, style::MessageKind::success, "Removed " + change.package + "@" + change.before);
               else
-                std::cout << "  Updated " << change.package << " " << change.before << " -> " << change.after << '\n';
+                style::message(std::cout, style::MessageKind::success,
+                  "Updated " + change.package + " " + change.before + " -> " + change.after);
             }
-            std::cout << (result.changes.empty() ? "  Up to date" : "  Finished") << " "
-                      << result.changes.size() << " changed, " << result.unchanged << " unchanged\n";
+            style::message(std::cout, style::MessageKind::success,
+              std::string(result.changes.empty() ? "Up to date" : "Finished") + " " +
+              std::to_string(result.changes.size()) + " changed, " +
+              std::to_string(result.unchanged) + " unchanged");
             break;
           case NativeDependencyMutationAction::none:
-            std::cout << "  Up to date dependencies\n";
+            style::message(std::cout, style::MessageKind::success, "Up to date dependencies");
             break;
           }
         }
@@ -651,12 +664,33 @@ namespace vix::cli::project::native
     const auto project = parse_native_manifest_file(manifest);
     if (!project.valid())
     { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }
+    util::OperationProgress progress{"Resolving dependency"};
     std::string inferenceDiagnostic;
-    auto requirement = infer_add_requirement(*parsed.value, source, gitDefaults, inferenceDiagnostic);
+    std::optional<PackageRequirement> requirement;
+    for (const auto &existing : project.value->packages)
+    {
+      if (existing.alias != parsed.value->implicitAlias) continue;
+      if (parsed.value->implicitStableRegistry)
+      {
+        const auto *registry = std::get_if<RegistryRequirement>(&existing.source);
+        if (registry && registry->identity == *parsed.value->implicitStableRegistry)
+          requirement = existing;
+      }
+      if (parsed.value->implicitDefaultBranch)
+      {
+        const auto *git = std::get_if<GitRequirement>(&existing.source);
+        if (git && git->normalizedRepository == parsed.value->implicitDefaultBranch->normalizedRepository)
+          requirement = existing;
+      }
+    }
     if (!requirement)
-    { style::error(inferenceDiagnostic, diagnostics::Category::package); return 1; }
+      requirement = infer_add_requirement(*parsed.value, source, gitDefaults, inferenceDiagnostic);
+    if (!requirement)
+    { progress.finish(); style::error(inferenceDiagnostic, diagnostics::Category::package); return 1; }
     NativeDependencyMutationService service{workingDirectory, source};
-    return report_mutation_result(service.add(std::move(*requirement)));
+    auto result = service.add(std::move(*requirement));
+    progress.finish();
+    return report_mutation_result(result);
   }
 
   int run_native_remove_command_with_source(const std::vector<std::string> &arguments,
@@ -679,7 +713,10 @@ namespace vix::cli::project::native
     if (!project.valid())
     { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }
     NativeDependencyMutationService service{workingDirectory, source};
-    return report_mutation_result(service.remove_identity(parsed.value->identity));
+    util::OperationProgress progress{"Removing dependency"};
+    auto result = service.remove_identity(parsed.value->identity);
+    progress.finish();
+    return report_mutation_result(result);
   }
 
   int run_native_update_command_with_source(const std::vector<std::string> &arguments,
@@ -702,7 +739,10 @@ namespace vix::cli::project::native
     if (!project.valid())
     { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }
     NativeDependencyMutationService service{workingDirectory, source};
-    return report_mutation_result(service.update());
+    util::OperationProgress progress{"Updating dependencies"};
+    auto result = service.update();
+    progress.finish();
+    return report_mutation_result(result);
   }
 
   int run_native_add_command(const std::vector<std::string> &arguments, const fs::path &workingDirectory)

@@ -258,7 +258,8 @@ namespace vix::cli::project::native
                       vix::engine::SanitizerMode diagnostics,
                       const std::optional<std::string> &requestedTarget,
                       const fs::path &sdkPrefix, bool verifiedGraph,
-                      std::string compilerLibstdcxxAbi)
+                      std::string compilerLibstdcxxAbi,
+                      const std::set<std::string> &defaultTargets = {})
   {
     NativeBuildPlan plan;
     plan.projectRoot = fs::absolute(projectRoot).lexically_normal();
@@ -321,7 +322,8 @@ namespace vix::cli::project::native
       select(*requestedTarget);
     else
       for (const auto &target : project.targets)
-        if (target.kind != TargetKind::interface_library)
+        if (target.kind != TargetKind::interface_library &&
+            (defaultTargets.empty() || defaultTargets.contains(target.name)))
           select(target.name);
     if (selected.empty() && plan.issues.empty())
       plan.issues.emplace_back("native project has no buildable targets");
@@ -999,7 +1001,12 @@ namespace vix::cli::project::native
     return plan_native_project_impl(merged, projectRoot, buildRoot,
         std::move(compiler), std::move(compilerIdentity), profile,
         diagnostics, requestedTarget, sdkPrefix, true,
-        std::move(compilerLibstdcxxAbi));
+        std::move(compilerLibstdcxxAbi), [&]
+        {
+          std::set<std::string> names;
+          for (const auto &target : rootProject.targets) names.insert(target.name);
+          return names;
+        }());
   }
 
   bool publish_native_plan_outputs(const NativeBuildPlan &plan,

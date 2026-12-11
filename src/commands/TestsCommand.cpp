@@ -14,6 +14,7 @@
  */
 #include <vix/cli/ErrorHandler.hpp>
 #include <vix/cli/Style.hpp>
+#include <vix/cli/util/OperationProgress.hpp>
 #include <vix/cli/commands/BuildCommand.hpp>
 #include <vix/cli/commands/TestsCommand.hpp>
 #include <vix/cli/commands/tests/TestsDetail.hpp>
@@ -433,7 +434,15 @@ namespace
         vix::cli::project::native::NativeDevelopmentHooks hooks;
         hooks.showInternalTaskIdentities = verbose;
         hooks.stopRequested = &g_stop;
-        if (!quiet) hooks.engineEvent = [](const vix::engine::Event &event)
+        vix::cli::util::OperationProgress buildProgress{"Building tests", std::cerr, quiet, verbose};
+        if (!quiet && !verbose)
+        {
+          hooks.planReady = [&](std::size_t total) { buildProgress.set_total(total); };
+          hooks.testPlanReady = [&](std::size_t total) { buildProgress.set_phase("Testing", total, "tests"); };
+          hooks.transferBytes = [&](std::size_t count) { buildProgress.transferred(count); };
+          hooks.engineEvent = [&](const vix::engine::Event &event) { buildProgress.observe(event); };
+        }
+        else if (!quiet) hooks.engineEvent = [](const vix::engine::Event &event)
         {
           if (event.kind != vix::engine::EventKind::TaskStarted) return;
           if (event.taskId.starts_with("compile:"))

@@ -16,6 +16,7 @@
 #include <vix/cli/errors/ClangGccParser.hpp>
 #include <vix/env/Legacy.hpp>
 #include <vix/cli/Style.hpp>
+#include <vix/cli/util/OperationProgress.hpp>
 #include <vix/cli/cache/ArtifactCache.hpp>
 #include <vix/cli/commands/BuildCommand.hpp>
 #include "AdvancedArgumentGroups.hpp"
@@ -5667,7 +5668,14 @@ namespace vix::commands::BuildCommand
           {
             vix::cli::project::native::NativeDevelopmentHooks hooks;
             hooks.showInternalTaskIdentities = verbose;
-            if (!quiet)
+            vix::cli::util::OperationProgress progress{"Building", std::cout, quiet, verbose};
+            if (!quiet && !verbose)
+            {
+              hooks.planReady = [&](std::size_t total) { progress.set_total(total); };
+              hooks.transferBytes = [&](std::size_t count) { progress.transferred(count); };
+              hooks.engineEvent = [&](const vix::engine::Event &event) { progress.observe(event); };
+            }
+            else if (!quiet)
               hooks.engineEvent = [](const vix::engine::Event &event)
               {
                 if (event.kind != vix::engine::EventKind::TaskStarted) return;

@@ -146,6 +146,10 @@ def main():
         initial = create(leaf, "leaf")
         git(leaf, "tag", "not-a-semver")
         create(a, "a", 10, [("leaf", leaf, "branch", "trunk")])
+        (a / "src/unrelated.cpp").write_text("int main(){return 0;}\n")
+        with (a / "vix.toml").open("a") as package_manifest:
+            package_manifest.write('[[targets]]\nname="unrelated"\nkind="executable"\nsources=["src/unrelated.cpp"]\n')
+        commit(a)
         bcommit = create(b, "b", 20, [("leaf", leaf, "branch", "trunk")], True)
         git(b, "tag", "-a", "release-name", "-m", "annotated")
         create(c, "c", 30, [("leaf", leaf, "tag", "not-a-semver")])
@@ -174,8 +178,14 @@ def main():
             '#include <a.hpp>\n#include <b.hpp>\n#include <cstdio>\nint main(){std::printf("%d\\n",a()+b());}\n'
         )
         added = run("default-add", "add", a.as_uri())
-        assert b"Added git-a @ " in added.stdout and b"Exports api" in added.stdout
+        assert b"Added a@" in added.stdout and b"Exports api" in added.stdout
         assert b"Using api in consumer" in added.stdout
+        manifest_before_repeat = (project / "vix.toml").read_bytes()
+        lock_before_repeat = (project / "vix.lock").read_bytes()
+        repeated = run("default-add-repeated", "add", a.as_uri())
+        assert b"Already added a@" in repeated.stdout
+        assert (project / "vix.toml").read_bytes() == manifest_before_repeat
+        assert (project / "vix.lock").read_bytes() == lock_before_repeat
         run("annotated-tag-add", "add", b.as_uri(), "--tag", "release-name")
         run("same-commit-ref", "add", c.as_uri(), "--branch", "trunk")
         lock = project / "vix.lock"
@@ -211,6 +221,8 @@ def main():
         engine_build = run("engine-build-diamond", "build", environment=native_engine)
         assert b"vix_pkg_" not in engine_build.stdout + engine_build.stderr
         assert re.search(rb"Compiling a@[0-9a-f]{8}/core", engine_build.stdout + engine_build.stderr)
+        assert b"unrelated" not in engine_build.stdout + engine_build.stderr
+        assert not list((project / ".vix/build").rglob("unrelated"))
         assert b"32" in run(
             "engine-run-diamond", "run", "--diagnostics=off", environment=native_engine
         ).stdout.splitlines()
@@ -515,7 +527,7 @@ def main():
             '#include <b.hpp>\n#include <cstdio>\nint main(){std::printf("%d\\n",b());}\n'
         )
         removed = run("remove-a", "remove", a.as_uri())
-        assert b"Removed git-a" in removed.stdout
+        assert b"Removed a" in removed.stdout
         assert "package = 'git-a'" not in manifest.read_text()
         assert "package = 'git-b'" in manifest.read_text()
         run("install-remaining", "install")

@@ -14,6 +14,7 @@
 #include <vix/cli/commands/run/RunScriptHelpers.hpp>
 #include <vix/cli/commands/run/RunDetail.hpp>
 #include <vix/cli/Style.hpp>
+#include <vix/cli/util/OperationProgress.hpp>
 #include <vix/env/Legacy.hpp>
 
 #include <iostream>
@@ -22,6 +23,7 @@
 #include <thread>
 #include <chrono>
 #include <optional>
+#include <memory>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -35,87 +37,27 @@ namespace vix::commands::RunCommand::detail
   {
     struct WatchSpinner
     {
-      std::atomic<bool> running{false};
-      std::thread worker;
+      std::unique_ptr<vix::cli::util::OperationProgress> progress;
 
       void start(std::string label)
       {
         if (label.empty())
           label = "Rebuilding and restarting...";
 
-        bool expected = false;
-        if (!running.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
-          return;
-
-        worker = std::thread(
-            [this, label = std::move(label)]()
-            {
-              constexpr std::size_t width = 28;
-              std::size_t current = 0;
-
-              while (running.load(std::memory_order_relaxed))
-              {
-                std::string bar;
-                bar.reserve(width);
-
-                for (std::size_t i = 0; i < width; ++i)
-                {
-                  if (i <= current)
-                    bar += "=";
-                  else
-                    bar += "-";
-                }
-
-                std::cout << "\r"
-                          << "  "
-                          << CYAN << "build " << RESET
-                          << GRAY << "[" << RESET
-                          << CYAN << bar << RESET
-                          << GRAY << "]" << RESET
-                          << "\n"
-                          << "  "
-                          << CYAN << "› " << RESET
-                          << label
-                          << "\033[1A\r"
-                          << std::flush;
-
-                current = (current + 1) % width;
-                std::this_thread::sleep_for(std::chrono::milliseconds(90));
-              }
-            });
+        if (!progress)
+          progress = std::make_unique<vix::cli::util::OperationProgress>(std::move(label), std::cout);
       }
 
       void stop()
       {
-        bool expected = true;
-        if (!running.compare_exchange_strong(expected, false))
-          return;
-
-        if (worker.joinable())
-          worker.join();
-
-        std::cout << "\r"
-                  << std::string(120, ' ')
-                  << "\n\r"
-                  << std::string(120, ' ')
-                  << "\033[1A\r"
-                  << std::flush;
+        progress.reset();
       }
 
       void finish()
       {
         stop();
 
-        constexpr std::size_t width = 28;
-
-        std::cout << "  "
-                  << CYAN << "build "
-                  << "["
-                  << std::string(width, '=')
-                  << "] done"
-                  << RESET
-                  << "\n"
-                  << std::flush;
+        vix::cli::style::message(std::cout, vix::cli::style::MessageKind::success, "Finished rebuilding");
       }
 
       ~WatchSpinner()
@@ -154,21 +96,10 @@ namespace vix::commands::RunCommand::detail
 
     const std::string file = path.string();
 
-    std::cout << CYAN << BOLD << "Dev" << RESET
-              << " "
-              << CYAN << BOLD << "reload" << RESET
-              << GRAY << " (dev)" << RESET
-              << "\n";
-
-    std::cout << "  "
-              << GRAY << "changed: " << RESET
-              << file
-              << "\n";
-
-    std::cout << "  "
-              << GRAY << "action : " << RESET
-              << label
-              << "\n";
+    vix::cli::style::message(std::cout, vix::cli::style::MessageKind::progress,
+                             "Restarting dev after " + file);
+    vix::cli::style::message(std::cout, vix::cli::style::MessageKind::note,
+                             std::string(label));
 
     watch_spinner_start(std::string(label));
   }

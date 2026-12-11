@@ -2374,24 +2374,12 @@ namespace vix::commands::RunCommand::detail
 
     if (!opt.quiet)
     {
-      std::cout << CYAN << BOLD << "Dev " << RESET
-                << CYAN << BOLD << targetName << RESET
-                << GRAY << " (dev)" << RESET
-                << "\n";
-
-      std::cout << "  "
-                << GRAY << "watching: " << RESET
-                << projectDir.string()
-                << "\n";
-
-      std::cout << "  "
-                << GRAY << "target  : " << RESET
-                << targetName
-                << "\n";
-
-      std::cout << "  "
-                << GRAY << "press Ctrl+C to stop" << RESET
-                << "\n\n";
+      vix::cli::style::message(std::cout, vix::cli::style::MessageKind::progress,
+                               "Watching " + projectDir.string());
+      vix::cli::style::message(std::cout, vix::cli::style::MessageKind::note,
+                               "Target " + targetName);
+      vix::cli::style::message(std::cout, vix::cli::style::MessageKind::help,
+                               "Press Ctrl+C to stop");
     }
 
     while (true)

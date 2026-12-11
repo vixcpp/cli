@@ -48,7 +48,7 @@ CMAKE
       fail "native build progress was lost"
     "$VIX_BIN" build --dir "$project" >"$project/warm-stdout" 2>"$project/warm-stderr" ||
       fail "native warm build failed"
-    grep -Fxq '  Up to date' "$project/warm-stdout" ||
+    grep -Fxq 'Up to date' "$project/warm-stdout" ||
       fail "native no-work evidence was not presented"
     ! grep -Fq 'ninja: no work to do.' "$project/warm-stdout" ||
       fail "native warm build exposed backend output"

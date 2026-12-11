@@ -174,7 +174,7 @@ printf 'int main() { return 0; }\n' >"$NATIVE_FAILURE/main.cpp"
   cat "$ROOT/selected.log" >&2; fail "selected test built an unrelated target";
 }
 for backend in production engine; do
-  if [[ "$backend" == engine ]]; then export VIX_NATIVE_ENGINE_PLANNER=1; fi
+  if [[ "$backend" == production ]]; then export VIX_NATIVE_ENGINE_PLANNER=0; fi
   if "$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off unselected >"$ROOT/compile-$backend.log" 2>&1; then
     fail "$backend native test accepted a failed compilation"
   else

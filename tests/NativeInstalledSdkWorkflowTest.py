@@ -49,9 +49,9 @@ def main():
     archiver = shutil.which("ar")
     if not compiler or not archiver:
         raise RuntimeError("GCC and ar are required for this installed Linux qualification")
-    environment = dict(os.environ, VIX_NATIVE_ENGINE_PLANNER="1",
-                       VIX_SELECTED_SDK_PREFIX=str(sdk), CXX=compiler, AR=archiver,
+    environment = dict(os.environ, VIX_SELECTED_SDK_PREFIX=str(sdk), CXX=compiler, AR=archiver,
                        PATH=str(tools), HOME=str(workspace / "home"))
+    environment.pop("VIX_NATIVE_ENGINE_PLANNER", None)
     (workspace / "home").mkdir()
 
     project = workspace / "consumer with spaces"

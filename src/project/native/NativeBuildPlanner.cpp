@@ -7,6 +7,7 @@
 #include <vix/cli/build/StandaloneArtifactPublication.hpp>
 #include <vix/engine/DependencyFile.hpp>
 #include <vix/engine/ObjectCache.hpp>
+#include <vix/engine/CompileCommands.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -840,6 +841,14 @@ namespace vix::cli::project::native
           linkArgv.push_back(object.string());
         for (const auto &library : linkLibraries)
           linkArgv.push_back(library);
+        // The generated native CMake route passed the caller's LDFLAGS to
+        // executable and shared links. Include them in the structured link
+        // command so the signature invalidates when that environment changes.
+        if (const char *flags = std::getenv("LDFLAGS"); flags && *flags)
+        {
+          const auto arguments = vix::engine::split_compile_command(flags);
+          linkArgv.insert(linkArgv.end(), arguments.begin(), arguments.end());
+        }
         linkArgv.insert(linkArgv.end(), {"-o", targetOutput.string()});
       }
       auto signatureParts = linkArgv;

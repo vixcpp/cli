@@ -755,9 +755,11 @@ target_link_libraries(vix_cli_native_development_runtime_tests PRIVATE Threads::
 add_test(NAME vix_cli_native_development_runtime_tests
   COMMAND vix_cli_native_development_runtime_tests)
 add_test(NAME vix_cli_native_build_state_clean
-  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeBuildStateCleanCliTest.sh ${CMAKE_BINARY_DIR}/vix)
+  COMMAND ${CMAKE_COMMAND} -E env VIX_NATIVE_ENGINE_PLANNER=0
+    bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeBuildStateCleanCliTest.sh ${CMAKE_BINARY_DIR}/vix)
 add_test(NAME vix_cli_native_run_fast_path
-  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeRunFastPathCliTest.sh ${CMAKE_BINARY_DIR}/vix)
+  COMMAND ${CMAKE_COMMAND} -E env VIX_NATIVE_ENGINE_PLANNER=0
+    bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeRunFastPathCliTest.sh ${CMAKE_BINARY_DIR}/vix)
 if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   add_test(NAME vix_cli_native_engine_planner
@@ -769,10 +771,14 @@ if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_native_engine_system_header
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeEngineSystemHeaderCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_engine_system_header PROPERTIES TIMEOUT 60)
+  add_test(NAME vix_cli_native_default_interactive
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeDefaultInteractiveCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_native_default_interactive PROPERTIES TIMEOUT 60)
 endif()
 if (UNIX)
   add_test(NAME vix_cli_native_dev_lifecycle
-    COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeDevLifecycleCliTest.sh ${CMAKE_BINARY_DIR}/vix)
+    COMMAND ${CMAKE_COMMAND} -E env VIX_NATIVE_ENGINE_PLANNER=0
+      bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeDevLifecycleCliTest.sh ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_dev_lifecycle PROPERTIES TIMEOUT 120)
   add_test(NAME vix_cli_native_engine_dev_lifecycle
     COMMAND ${CMAKE_COMMAND} -E env VIX_NATIVE_ENGINE_PLANNER=1
@@ -1280,7 +1286,8 @@ if (UNIX AND TARGET vix_cli AND TARGET vix_cli_distribution_runtime_tests AND TA
   if (_vix_distribution_sdk_build_dir AND Python3_Interpreter_FOUND AND
       VIX_DISTRIBUTION_TEST_OPENSSL)
     add_test(NAME vix_cli_managed_distribution_plugin_upgrade
-      COMMAND ${Python3_EXECUTABLE}
+      COMMAND ${CMAKE_COMMAND} -E env VIX_NATIVE_ENGINE_PLANNER=0
+        ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/ManagedDistributionPluginUpgrade.py
         $<TARGET_FILE:vix_cli>
         $<TARGET_FILE:vix_cli_distribution_runtime_tests>
@@ -1350,7 +1357,8 @@ add_test(NAME vix_cli_install_reconciliation_contract
 add_test(NAME vix_cli_legacy_project_authority_rejected
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/contracts/run/RunVixAppContractTest.sh ${CMAKE_BINARY_DIR}/vix)
 add_test(NAME vix_cli_run_execution_paths_contract
-  COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/contracts/run/RunExecutionPathsContractTest.sh ${CMAKE_BINARY_DIR}/vix)
+  COMMAND ${CMAKE_COMMAND} -E env VIX_NATIVE_ENGINE_PLANNER=0
+    bash ${CMAKE_CURRENT_SOURCE_DIR}/contracts/run/RunExecutionPathsContractTest.sh ${CMAKE_BINARY_DIR}/vix)
 add_test(NAME vix_cli_run_compiled_dependency_contract
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/contracts/run/RunCompiledDependencyContractTest.sh ${CMAKE_BINARY_DIR}/vix)
 set_tests_properties(vix_cli_run_cache_contract vix_cli_build_passthrough_contract PROPERTIES LABELS "contract")
@@ -1505,6 +1513,7 @@ add_test(NAME vix_cli_upgrade_command_ownership
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/UpgradeCommandOwnershipTest.py
     $<TARGET_FILE:vix_cli>)
 add_test(NAME vix_cli_upgrade_sdk_discovery
-  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/UpgradeSdkDiscoveryTest.py
+  COMMAND ${CMAKE_COMMAND} -E env VIX_NATIVE_ENGINE_PLANNER=0
+    ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/UpgradeSdkDiscoveryTest.py
     $<TARGET_FILE:vix_cli>)
 set_tests_properties(vix_cli_upgrade_sdk_discovery PROPERTIES TIMEOUT 300)

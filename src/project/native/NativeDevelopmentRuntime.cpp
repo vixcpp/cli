@@ -1138,7 +1138,14 @@ namespace vix::cli::project::native
     bool native_engine_planner_enabled()
     {
       const char *value = vix::env::legacy::getenv("VIX_NATIVE_ENGINE_PLANNER");
+#if defined(__linux__) && defined(__x86_64__)
+      // Only the exact internal compatibility override selects legacy native
+      // generation. An empty or unrecognized value cannot silently demote a
+      // supported Linux native project away from the production Engine path.
+      return !value || std::string_view{value} != "0";
+#else
       return value && std::string_view{value} == "1";
+#endif
     }
 
     struct NativeBackendDecision
@@ -1228,6 +1235,16 @@ namespace vix::cli::project::native
       const auto preset = vix::engine::resolve_builtin_preset(std::string{presetName});
       if (!preset)
         return failure("unknown native build preset", 2);
+      // The native plan does not model arbitrary environment compile flags.
+      // Ignoring them would reuse an artifact built with a different ABI or
+      // miss include-search changes. Require a manifest/toolchain declaration
+      // until those inputs can be represented and validated in the plan.
+      for (const char *name : {"CXXFLAGS", "CPPFLAGS"})
+        if (const char *value = vix::env::legacy::getenv(name); value && *value)
+          return failure(std::string{name} +
+                         " is not supported by the native Engine planner because its effects "
+                         "cannot be validated", 2,
+                         NativeDevelopmentErrorCode::build_failure);
 #if defined(__linux__)
       NativeEngineBuildLock buildLock(root);
       if (!buildLock.valid())
@@ -1244,8 +1261,15 @@ namespace vix::cli::project::native
       }
 #endif
       const auto toolchain = native_toolchain_identity(root);
+      if (toolchain.compilerPath.starts_with("unresolved-sha256:"))
+      {
+        const char *configured = vix::env::legacy::getenv("CXX");
+        return failure("C++ compiler " + std::string{configured && *configured ? configured : "c++"} +
+                       " was not found", 2, NativeDevelopmentErrorCode::build_failure);
+      }
       if (toolchain.compilerFamily != "gcc" && toolchain.compilerFamily != "clang")
-        return failure("native Engine planner currently supports qualified GCC and Clang only", 2,
+        return failure("cannot qualify C++ compiler " + toolchain.compilerPath +
+                       "; native Engine supports GCC and Clang targeting this Linux host", 2,
                        NativeDevelopmentErrorCode::build_failure);
       const auto hostIdentity = native_platform_identity();
       const auto hostArch = hostIdentity.substr(0, hostIdentity.find('-'));

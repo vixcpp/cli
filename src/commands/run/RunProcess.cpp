@@ -1427,7 +1427,14 @@ namespace vix::commands::RunCommand::detail
                 std::chrono::steady_clock::now() + std::chrono::seconds((std::max)(0, timeoutSec))};
       process::ObservationOptions options;
       options.retainedBytes = 16 * 1024 * 1024;
-      options.ownProcessGroup = true;
+      // A terminal program must keep the caller's controlling terminal and
+      // foreground process group. Pipe-backed observation changes isatty(),
+      // line editing and terminal-generated signals. Keep the observed pipe
+      // path for redirected streams and callers that need output callbacks.
+      const bool interactiveTerminal = !captureOnly && !outputObserver &&
+          ::isatty(STDIN_FILENO) && ::isatty(STDOUT_FILENO) && ::isatty(STDERR_FILENO);
+      options.inheritOutput = interactiveTerminal;
+      options.ownProcessGroup = !interactiveTerminal;
       options.forwardInterrupts = true;
       options.stopContext = &context;
       options.pollStop = [](void *opaque) noexcept {

@@ -40,6 +40,7 @@ def main():
         GIT_COMMITTER_NAME="Fixture",
         GIT_COMMITTER_EMAIL="fixture@example.invalid",
         NO_COLOR="1",
+        VIX_NATIVE_ENGINE_PLANNER="0",
     )
     Path(env["HOME"]).mkdir()
     (root / "broken-registry.toml").write_text(
@@ -47,6 +48,8 @@ def main():
     )
     if os.environ.get("VIX_TEST_SDK_PREFIX"):
         env["CMAKE_PREFIX_PATH"] = os.environ["VIX_TEST_SDK_PREFIX"]
+    engine_env = dict(env)
+    engine_env.pop("VIX_NATIVE_ENGINE_PLANNER")
     samples = []
 
     def git(repo, *command):
@@ -177,8 +180,7 @@ def main():
             assert source, name
             (compiler_tools / name).symlink_to(source)
         native_engine = dict(
-            env,
-            VIX_NATIVE_ENGINE_PLANNER="1",
+            engine_env,
             CXX=shutil.which("g++"),
             AR=shutil.which("ar"),
             PATH=str(compiler_tools),
@@ -660,14 +662,14 @@ def main():
         private_result = run(
             "config-private-compatibility-build", "build",
             cwd=configured_consumer,
-            environment=dict(env, VIX_NATIVE_ENGINE_PLANNER="1"),
+            environment=engine_env,
         )
         assert b"Using CMake compatibility for external CMake-config package Fixture" in private_result.stdout + private_result.stderr
         assert list((configured_consumer / ".vix/build").rglob("CMakeCache.txt")), \
             "explicit CMake-config package has no compatibility build state"
         run("config-private-compatibility-run", "run", "--diagnostics=off",
             cwd=configured_consumer,
-            environment=dict(env, VIX_NATIVE_ENGINE_PLANNER="1"))
+            environment=engine_env)
         missing_tools = run("config-private-missing-cmake", "build", ok=False,
             cwd=configured_consumer, environment=native_engine)
         assert missing_tools.returncode == 2

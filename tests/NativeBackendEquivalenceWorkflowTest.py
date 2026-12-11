@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Compare installed Linux native backends on one equivalent project graph.
+"""Compare generated-native compatibility with the default Linux Engine path.
 
-This workflow records presentation and ELF differences without treating the
-private planner as the production default. Run it against a complete installed
-CLI with --cli; --artifacts retains the transcripts for migration review.
+Run against a complete installed CLI with --cli; --artifacts retains the
+transcripts and ELF evidence for migration review.
 """
 
 import argparse
@@ -143,8 +142,8 @@ def qualify(cli, root):
                            XDG_CONFIG_HOME=str(root / backend / 'config'),
                            XDG_STATE_HOME=str(root / backend / 'state'))
         environment.pop('VIX_NATIVE_ENGINE_PLANNER', None)
-        if backend == 'private':
-            environment['VIX_NATIVE_ENGINE_PLANNER'] = '1'
+        if backend == 'production':
+            environment['VIX_NATIVE_ENGINE_PLANNER'] = '0'
 
         def command(label, arguments, expected=None, success=True):
             return run(records, backend, label, [str(cli), *arguments],
@@ -376,8 +375,8 @@ private=["tls_shared"]
         for name in ('VIX_NATIVE_ENGINE_PLANNER', 'VIX_SELECTED_SDK_PREFIX',
                      'CMAKE_PREFIX_PATH'):
             environment.pop(name, None)
-        if backend == 'private':
-            environment['VIX_NATIVE_ENGINE_PLANNER'] = '1'
+        if backend == 'production':
+            environment['VIX_NATIVE_ENGINE_PLANNER'] = '0'
         for target, marker in (('standard', 'STANDARD_OK'),
                                ('files', 'FILES_OK'),
                                ('process', 'PROCESS_OK'),

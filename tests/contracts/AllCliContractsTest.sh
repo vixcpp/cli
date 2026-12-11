@@ -22,6 +22,19 @@ run() {
   fi
 }
 
+run_legacy_native() {
+  local script="$1"
+  printf '\n==> %s (generated-native compatibility)\n' "$script"
+  if VIX_NATIVE_ENGINE_PLANNER=0 bash "$ROOT/tests/contracts/$script" "$VIX_BIN"; then
+    printf 'PASS: %s\n' "$script"
+  else
+    local status=$?
+    printf 'FAIL: %s (exit %s)\n' "$script" "$status" >&2
+    failures=$((failures + 1))
+    failed_scripts+=("$script")
+  fi
+}
+
 run_test() {
   local script="$1"
   printf '\n==> %s\n' "$script"
@@ -57,7 +70,7 @@ run run/RunCoreContractTest.sh
 run run/DirectExecutionContractTest.sh
 run run/RunCacheContractTest.sh
 run run/RunVixAppContractTest.sh
-run run/RunExecutionPathsContractTest.sh
+run_legacy_native run/RunExecutionPathsContractTest.sh
 run run/RunCompiledDependencyContractTest.sh
 run ../RunScriptDependencyPathTest.sh
 run ../RunSingleCppCacheCliTest.sh
@@ -76,9 +89,9 @@ run ../BuildProgressCliTest.sh
 run ../SdkProfileCompositionTest.sh
 run ../BuildNativeCMakeDiscoveryTest.sh
 run ../CMakeVixDependencyManifestTest.sh
-run ../NativeBuildStateCleanCliTest.sh
-run ../NativeCompilerSelectionCliTest.sh
-run ../NativeRunFastPathCliTest.sh
+run_legacy_native ../NativeBuildStateCleanCliTest.sh
+run_legacy_native ../NativeCompilerSelectionCliTest.sh
+run_legacy_native ../NativeRunFastPathCliTest.sh
 run ../ExternalCMakeBuildStateCliTest.sh
 run install/InstallReconciliationContractTest.sh
 run run/RunAdvancedOptionsContractTest.sh

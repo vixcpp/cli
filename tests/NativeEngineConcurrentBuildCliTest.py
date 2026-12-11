@@ -46,7 +46,7 @@ class ConcurrentNativeBuild(unittest.TestCase):
             )
             wrapper.chmod(0o755)
             environment = dict(os.environ, HOME=str(root / "home"),
-                               VIX_NATIVE_ENGINE_PLANNER="1", CXX=str(wrapper),
+                               CXX=str(wrapper),
                                NO_COLOR="1", CCACHE_DISABLE="1")
             argv = [VIX, "build", "app"]
             first = subprocess.Popen(argv, cwd=project, env=environment,
@@ -127,7 +127,7 @@ class ConcurrentNativeBuild(unittest.TestCase):
             )
             wrapper.chmod(0o755)
             environment = dict(os.environ, HOME=str(root / "home"),
-                               VIX_NATIVE_ENGINE_PLANNER="1", CXX=str(wrapper),
+                               CXX=str(wrapper),
                                NO_COLOR="1", CCACHE_DISABLE="1")
             argv = [VIX, "build", "app"]
             primed = subprocess.run(argv, cwd=project, env=environment,
@@ -205,7 +205,7 @@ class ConcurrentNativeBuild(unittest.TestCase):
             )
             wrapper.chmod(0o755)
             environment = dict(os.environ, HOME=str(root / "home"),
-                               VIX_NATIVE_ENGINE_PLANNER="1", CXX=str(wrapper),
+                               CXX=str(wrapper),
                                NO_COLOR="1", CCACHE_DISABLE="1")
             argv = [VIX, "build", "app"]
             primed = subprocess.run(argv, cwd=project, env=environment,
@@ -323,7 +323,7 @@ class ConcurrentNativeBuild(unittest.TestCase):
             )
             wrapper.chmod(0o755)
             environment = dict(os.environ, HOME=str(root / "home"),
-                               VIX_NATIVE_ENGINE_PLANNER="1", CXX=str(wrapper),
+                               CXX=str(wrapper),
                                NO_COLOR="1", CCACHE_DISABLE="1")
             argv = [VIX, "build", "app"]
             primed = subprocess.run(argv, cwd=project, env=environment,
@@ -404,7 +404,7 @@ class ConcurrentNativeBuild(unittest.TestCase):
             )
             wrapper.chmod(0o755)
             environment = dict(os.environ, HOME=str(root / "home"),
-                               VIX_NATIVE_ENGINE_PLANNER="1", CXX=str(wrapper),
+                               CXX=str(wrapper),
                                NO_COLOR="1", CCACHE_DISABLE="1")
             argv = [VIX, "build", "app"]
 

@@ -127,11 +127,14 @@ namespace vix::cli::project::native
       {
         const auto *contract = find_sdk_component(it.key());
         const auto status = it.value().at("status").get<std::string>();
+        // Integration status describes SDK membership; legacy experimental
+        // metadata remains readable for already installed distributions.
         if (!contract || it.value().at("cmake_target").get<std::string>() !=
                              contract->cmakeTarget ||
             it.value().at("cmake_component").get<std::string>() !=
                              contract->cmakeComponent ||
-            (status != "stable" && status != "experimental"))
+            (status != "stable" && status != "integrated" &&
+             status != "experimental"))
           throw std::runtime_error("native SDK component identity is incompatible: " + it.key());
         for (const auto &required : strings(it.value(), "requires"))
           if (!components.contains(required))

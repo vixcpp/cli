@@ -2,13 +2,15 @@
 
 #include <vix/cli/project/native/CanonicalHash.hpp>
 #include <vix/cli/project/native/SdkComponentContract.hpp>
+#include <vix/crypto/hash.hpp>
+#include <vix/crypto/hex.hpp>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <functional>
-#include <iterator>
 #include <set>
 #include <stdexcept>
 
@@ -26,7 +28,29 @@ namespace vix::cli::project::native
       std::ifstream input(path, std::ios::binary);
       if (!input)
         throw std::runtime_error("SDK file cannot be read: " + path.string());
-      return {std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+      std::string content;
+      std::error_code ec;
+      const auto size = fs::file_size(path, ec);
+      if (!ec && size <= content.max_size())
+        content.reserve(static_cast<std::size_t>(size));
+      std::array<char, 64 * 1024> buffer{};
+      while (input)
+      {
+        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        content.append(buffer.data(), static_cast<std::size_t>(input.gcount()));
+      }
+      if (input.bad() || !input.eof())
+        throw std::runtime_error("SDK file could not be read completely: " + path.string());
+      return content;
+    }
+
+    std::string digest_file(const fs::path &path)
+    {
+      const auto content = read_file(path);
+      std::array<std::uint8_t, 32> digest{};
+      if (vix::crypto::sha256(content, digest))
+        return vix::crypto::hex_lower(digest);
+      return sha256_hex(content);
     }
 
     fs::path checked_path(const fs::path &prefix, const std::string &relative)
@@ -149,7 +173,7 @@ namespace vix::cli::project::native
         {
           component.library = checked_path(absolutePrefix,
               data.at("library").get<std::string>());
-          const auto digest = sha256_hex(read_file(component.library));
+          const auto digest = digest_file(component.library);
           if (digest != data.at("library_sha256").get<std::string>())
             throw std::runtime_error("SDK component library changed: " + name);
           fingerprint += digest;
@@ -175,7 +199,7 @@ namespace vix::cli::project::native
           const auto &entry = managed.at(dependency);
           const fs::path library = checked_path(absolutePrefix,
               entry.at("library").get<std::string>());
-          const auto digest = sha256_hex(read_file(library));
+          const auto digest = digest_file(library);
           if (digest != entry.at("sha256").get<std::string>())
             throw std::runtime_error("SDK-managed library changed: " + dependency);
           if (!entry.at("runtime").is_null() &&

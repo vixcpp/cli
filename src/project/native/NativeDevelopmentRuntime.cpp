@@ -1364,7 +1364,7 @@ namespace vix::cli::project::native
                 package = git.normalizedRepository.substr(slash == std::string::npos ? 0 : slash + 1) +
                   "@" + git.commit.substr(0, 8);
               }
-              displayNames.emplace(entry.buildName, package + "::" + entry.localName);
+              displayNames.emplace(entry.buildName, package + "/" + entry.localName);
             }
             options.onEvent = [callback = hooks->engineEvent,
               names = std::move(displayNames)](const vix::engine::Event &event)

@@ -210,6 +210,7 @@ def main():
         )
         engine_build = run("engine-build-diamond", "build", environment=native_engine)
         assert b"vix_pkg_" not in engine_build.stdout + engine_build.stderr
+        assert re.search(rb"Compiling a@[0-9a-f]{8}/core", engine_build.stdout + engine_build.stderr)
         assert b"32" in run(
             "engine-run-diamond", "run", "--diagnostics=off", environment=native_engine
         ).stdout.splitlines()

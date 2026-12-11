@@ -186,14 +186,10 @@ def qualify(cli, root):
                          'EXPECTED_STDOUT', success=False)
         require('EXPECTED_STDERR' in failed['stdout'] + failed['stderr'],
                 f"{backend}: failed test lost application stderr")
-        if backend == 'private':
-            require(failed['exit'] == 7,
-                    'private planner lost the failing application exit status')
-            require('native test execution failed with status 7' in failed['stderr'],
-                    'private failure was given the wrong runner identity')
-        else:
-            require('CTest failed with status' in failed['stderr'],
-                    'generated-CMake failure was given the wrong runner identity')
+        require(failed['exit'] == 1,
+                f'{backend}: native test failure status was not normalized')
+        require('known-failure ... FAILED (exit 7)' in failed['stdout'],
+                f'{backend}: failed native test lost its detailed exit status')
         with (project / 'vix.toml').open('a') as manifest:
             manifest.write('[[targets]]\nname="cwd_probe"\nkind="executable"\n'
                            'sources=["cwd_probe.cpp"]\n[[tests]]\n'
@@ -205,6 +201,15 @@ def qualify(cli, root):
         markers = list(project.rglob('cwd-marker.txt'))
         require(len(markers) == 1, f"{backend}: test marker location is ambiguous")
         test_working_directories[backend] = str(markers[0].relative_to(project))
+        require(test_working_directories[backend] == 'cwd-marker.txt',
+                f'{backend}: native Test did not execute from the project root')
+        nested = project / 'nested invocation'
+        nested.mkdir()
+        run(records, backend, 'test_from_nested_directory',
+            [str(cli), 'test', '--dir', str(project), 'cwd-test', '--diagnostics=off'],
+            nested, environment, 'cwd-test ... ok')
+        require(not (nested / 'cwd-marker.txt').exists(),
+                f'{backend}: invocation directory changed native Test working directory')
         with (project / 'vix.toml').open('a') as manifest:
             manifest.write('[[targets]]\nname="late_probe"\nkind="executable"\n'
                            'sources=["late_probe.cpp"]\n[[tests]]\n'

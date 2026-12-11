@@ -31,14 +31,15 @@ def wait(pred):
 
 
 try:
-    wait(lambda: "100% tests passed" in out.read_text())
-    before = out.read_text().count("100% tests passed")
+    summary = "Finished 1 passed, 0 failed"
+    wait(lambda: summary in out.read_text())
+    before = out.read_text().count(summary)
     (p / "vix.toml").write_text(manifest.replace("literal.a", "renamed.a"))
     wait(lambda: "renamed.a" in out.read_text())
     (p / "main.cpp").write_text("#error controlled_failure\n")
     wait(lambda: "controlled_failure" in err.read_text())
     (p / "main.cpp").write_text("int main(){return 0;}\n")
-    wait(lambda: out.read_text().count("100% tests passed") > before + 1)
+    wait(lambda: out.read_text().count(summary) > before + 1)
     text = out.read_bytes()
     (p / ".vix/generated.hpp").write_text("noise")
     time.sleep(0.7)
@@ -60,8 +61,8 @@ finally:
     f.close()
     g.close()
 
-# Cancel the CLI alone, not its shell's entire process group. A stopped CTest
-# must not leave the test executable running with inherited output descriptors.
+# Cancel the CLI alone, not its shell's entire process group. A stopped native
+# test must retire its executable and inherited output descriptors.
 ready = p / "ready"
 retired = p / "retired"
 (p / "main.cpp").write_text(

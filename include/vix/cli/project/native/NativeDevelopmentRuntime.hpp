@@ -45,8 +45,21 @@ namespace vix::cli::project::native
   enum class NativeTestRunner
   {
     none,
-    executable,
-    ctest
+    executable
+  };
+
+  struct NativeTestObservation
+  {
+    std::string name;
+    int exitCode{0};
+    int terminatingSignal{0};
+    unsigned long long processId{0};
+    bool started{false};
+    bool evidenceComplete{true};
+    bool captureComplete{true};
+    std::string stdoutEvidence;
+    std::string stderrEvidence;
+    std::string errorMessage;
   };
 
   struct NativeDevelopmentResult
@@ -60,6 +73,9 @@ namespace vix::cli::project::native
     // Set only when the private native plan verified that no build tasks ran.
     std::optional<std::string> upToDateTarget{};
     NativeTestRunner testRunner{NativeTestRunner::none};
+    std::string testProjectName{};
+    std::vector<NativeTestObservation> testObservations{};
+    std::string compatibilityReason{};
     // Native CMake builds retain stdout and stderr independently. The complete
     // backend streams are stored in the generated build directory.
     std::string stderrOutput{};
@@ -150,7 +166,8 @@ namespace vix::cli::project::native
     AcquisitionMode mode = AcquisitionMode::online,
     const NativeDevelopmentHooks *hooks = nullptr,
     vix::engine::SanitizerMode diagnosticMode = vix::engine::SanitizerMode::None,
-    bool failFast = false);
+    bool failFast = false,
+    int parallelJobs = 0);
 } // namespace vix::cli::project::native
 
 #endif

@@ -160,7 +160,7 @@ run_plain header-run run app
 grep -Fq 'PLANNER_VALUE=103' "$ROOT/header-run.out" "$ROOT/header-run.err" || fail "transitive header edit did not update the executable"
 
 printf '\n// force the registered test target to rebuild\n' >>"$PROJECT/main.cpp"
-run_plain test test
+run_plain test test --verbose
 grep -Fq 'PLANNER_VALUE=103' "$ROOT/test.out" "$ROOT/test.err" || fail "Test did not execute its registered target"
 grep -Fq 'Compiling app' "$ROOT/test.err" || fail "Test did not build through the shared Engine plan"
 

@@ -105,6 +105,21 @@ fi
 grep -Fq -- '--ctest is available only for external CMake projects.' <<<"$output" ||
   fail "native CTest rejection was not clear"
 
+NO_TESTS="$ROOT/no-tests"
+mkdir -p "$NO_TESTS"
+cat >"$NO_TESTS/vix.toml" <<'TOML'
+format = 1
+[project]
+name = "no-tests"
+[[targets]]
+name = "app"
+kind = "executable"
+sources = ["main.cpp"]
+TOML
+printf 'int main() { return 0; }\n' >"$NO_TESTS/main.cpp"
+no_tests="$("$VIX_BIN" test --dir "$NO_TESTS" --diagnostics=off)" || fail "empty native test set failed"
+grep -Fq 'No tests registered.' <<<"$no_tests" || fail "unregistered native tests were not distinguished"
+
 NATIVE_FAILURE="$ROOT/native-failure"
 mkdir -p "$NATIVE_FAILURE"
 cat >"$NATIVE_FAILURE/vix.toml" <<'TOML'
@@ -123,18 +138,22 @@ cat >"$NATIVE_FAILURE/main.cpp" <<'CPP'
 #include <iostream>
 int main() { std::cout << "NATIVE_CTEST_FAILURE_MARKER\n"; return 23; }
 CPP
+no_match="$("$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off unmatched)" ||
+  fail "unmatched native test filter failed"
+grep -Fq 'No tests matched the selected filter.' <<<"$no_match" ||
+  fail "unmatched native tests were not distinguished"
 if "$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off >"$NATIVE_FAILURE/stdout" 2>"$NATIVE_FAILURE/stderr"; then
-  fail "failing native CTest unexpectedly succeeded"
+  fail "failing native test unexpectedly succeeded"
 else
   NATIVE_STATUS=$?
 fi
-[[ "$NATIVE_STATUS" -ne 0 ]] || fail "native CTest exit status was lost"
+[[ "$NATIVE_STATUS" -eq 1 ]] || fail "native test failure status was not normalized"
 [[ "$(grep -Fc 'NATIVE_CTEST_FAILURE_MARKER' "$NATIVE_FAILURE/stdout")" -eq 1 ]] ||
   fail "native CTest output was omitted or duplicated"
-[[ "$(grep -Fc 'error[R0000]:' "$NATIVE_FAILURE/stderr")" -eq 1 ]] ||
-  fail "native CTest failure summary was omitted or duplicated"
+[[ "$(grep -Fc 'Finished 0 passed, 1 failed' "$NATIVE_FAILURE/stdout")" -eq 1 ]] ||
+  fail "native test failure summary was omitted or duplicated"
 ! grep -Fq 'NATIVE_CTEST_FAILURE_MARKER' "$NATIVE_FAILURE/stderr" ||
-  fail "native CTest output was repeated on stderr"
+  fail "native test output was repeated on stderr"
 
 # Listing a filtered selection must use canonical names, not CTest banners.
 FILTER_LIST="$("$VIX_BIN" test --dir "$PROJECT" --list 'network.')"
@@ -154,6 +173,18 @@ printf 'int main() { return 0; }\n' >"$NATIVE_FAILURE/main.cpp"
 "$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off failing >"$ROOT/selected.log" 2>&1 || {
   cat "$ROOT/selected.log" >&2; fail "selected test built an unrelated target";
 }
+for backend in production engine; do
+  if [[ "$backend" == engine ]]; then export VIX_NATIVE_ENGINE_PLANNER=1; fi
+  if "$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off unselected >"$ROOT/compile-$backend.log" 2>&1; then
+    fail "$backend native test accepted a failed compilation"
+  else
+    status=$?
+  fi
+  [[ "$status" -eq 2 ]] || fail "$backend native Test compilation returned $status instead of 2"
+  grep -Fq 'unselected_target_must_not_build' "$ROOT/compile-$backend.log" ||
+    fail "$backend native test lost compiler evidence"
+  unset VIX_NATIVE_ENGINE_PLANNER
+done
 "$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off no-match >"$ROOT/empty.log" 2>&1 || fail "empty selection built broken target"
 ! grep -Fq '100% tests passed' "$ROOT/empty.log" || fail "empty selection claimed passed tests"
 NATIVE_LIST="$("$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off --list failing)"

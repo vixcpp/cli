@@ -31,9 +31,11 @@
 #include <cstdlib>
 #include <exception>
 #include <fstream>
+#include <iomanip>
 #include <map>
 #include <regex>
 #include <set>
+#include <sstream>
 #include <thread>
 #include <utility>
 
@@ -1139,31 +1141,90 @@ namespace vix::cli::project::native
       return value && std::string_view{value} == "1";
     }
 
+    struct NativeBackendDecision
+    {
+      bool engine{false};
+      std::string compatibilityReason;
+      std::optional<NativeDevelopmentResult> error;
+      std::optional<NativeProject> project;
+      PackageBuildGraphResult graph;
+    };
+
+    NativeBackendDecision select_native_backend(const fs::path &root,
+        AcquisitionMode mode, const NativeDevelopmentHooks *hooks)
+    {
+      if (!native_engine_planner_enabled()) return {};
+      NativeBackendDecision decision;
+      const auto parsed = parse_native_manifest_file(root / "vix.toml");
+      if (!parsed.valid())
+      {
+        decision.error = failure(parsed.issues.empty() ? "vix.toml is invalid" :
+                                 parsed.issues.front().message, 2);
+        return decision;
+      }
+      std::string diagnostic;
+      NativeDevelopmentErrorCode code{NativeDevelopmentErrorCode::project_error};
+      auto lock = read_lock(root, *parsed.value, diagnostic, code);
+      if (!lock)
+      {
+        decision.error = failure(std::move(diagnostic), 2, code);
+        return decision;
+      }
+      auto packages = prepare_locked_packages(root, *parsed.value, *lock,
+          mode, hooks, diagnostic, code);
+      if (!packages)
+      {
+        decision.error = failure(std::move(diagnostic), 2, code);
+        return decision;
+      }
+      auto graph = resolve_package_build_graph(*parsed.value, root, *lock, *packages);
+      if (!graph.valid())
+      {
+        decision.error = failure(graph.issues.empty() ? "verified native package graph is invalid" :
+                                 graph.issues.front().message, 2);
+        return decision;
+      }
+      for (const auto &package : graph.cmakePackages)
+        for (const auto &exported : package.exportedTargets)
+          for (const auto &target : graph.resolvedTargets)
+            if (std::any_of(target.resolvedUses.begin(), target.resolvedUses.end(),
+                [&](const auto &use) { return use.target == exported; }))
+            {
+              decision.compatibilityReason = "external CMake-config package " +
+                  package.configName + " (locked node " + package.nodeId +
+                  ", target " + exported + ")";
+              if (!hooks || (!hooks->configure && !hooks->build))
+                for (const char *tool : {"cmake", "ninja"})
+                {
+                  vix::engine::process::Command command;
+                  command.argv = {tool, "--version"};
+                  const auto observed = vix::engine::process::observe(command);
+                  if (!observed.started || observed.exitCode != 0 || !observed.evidenceComplete)
+                  {
+                    decision.error = failure(std::string{tool} + " is required by " +
+                        decision.compatibilityReason + " but is unavailable" +
+                        (observed.errorMessage.empty() ? std::string{} :
+                          ": " + observed.errorMessage), 2,
+                        NativeDevelopmentErrorCode::build_failure);
+                    return decision;
+                  }
+                }
+              return decision;
+            }
+      decision.engine = true;
+      decision.project = *parsed.value;
+      decision.graph = std::move(graph);
+      return decision;
+    }
+
     NativeDevelopmentResult build_native_with_engine(
         const fs::path &inputRoot, const std::optional<std::string> &target,
         int jobs, std::string_view presetName,
         vix::engine::SanitizerMode diagnosticMode, bool clean,
-        AcquisitionMode mode, const NativeDevelopmentHooks *hooks)
+        const NativeBackendDecision &backend, const NativeDevelopmentHooks *hooks)
     {
       const fs::path root = fs::absolute(inputRoot).lexically_normal();
-      const auto parsed = parse_native_manifest_file(root / "vix.toml");
-      if (!parsed.valid())
-        return failure(parsed.issues.empty() ? "vix.toml is invalid" : parsed.issues.front().message);
       std::string diagnostic;
-      NativeDevelopmentErrorCode errorCode{NativeDevelopmentErrorCode::project_error};
-      auto lock = read_lock(root, *parsed.value, diagnostic, errorCode);
-      if (!lock)
-        return failure(std::move(diagnostic), 1, errorCode);
-      auto packages = prepare_locked_packages(root, *parsed.value, *lock,
-          mode, hooks, diagnostic, errorCode);
-      if (!packages)
-        return failure(std::move(diagnostic), 1, errorCode);
-      const auto graph = resolve_package_build_graph(
-          *parsed.value, root, *lock, *packages);
-      if (!graph.valid())
-        return failure(graph.issues.empty() ? "verified native package graph is invalid" :
-                       graph.issues.front().message, 2,
-                       NativeDevelopmentErrorCode::project_error);
       const auto preset = vix::engine::resolve_builtin_preset(std::string{presetName});
       if (!preset)
         return failure("unknown native build preset", 2);
@@ -1205,7 +1266,7 @@ namespace vix::cli::project::native
       if (clean && !reset_native_build_state_context(context, diagnostic))
         return failure(std::move(diagnostic), 1, NativeDevelopmentErrorCode::build_failure);
       const char *sdk = vix::env::legacy::getenv("VIX_SELECTED_SDK_PREFIX");
-      auto plan = plan_resolved_native_graph(*parsed.value, graph, root, context.backendDir,
+      auto plan = plan_resolved_native_graph(*backend.project, backend.graph, root, context.backendDir,
           compiler, identity, profile, diagnosticMode, target,
           sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi);
       if (!plan.valid())
@@ -1283,14 +1344,22 @@ namespace vix::cli::project::native
                                                AcquisitionMode mode, const NativeDevelopmentHooks *hooks,
                                                vix::engine::SanitizerMode diagnosticMode, bool clean)
   {
-    if (native_engine_planner_enabled())
-      return build_native_with_engine(root, target, jobs, preset, diagnosticMode, clean, mode, hooks);
+    const auto backend = select_native_backend(root, mode, hooks);
+    if (backend.error) return *backend.error;
+    if (backend.engine)
+      return build_native_with_engine(root, target, jobs, preset, diagnosticMode, clean, backend, hooks);
     std::string diagnostic;
-      NativeDevelopmentErrorCode errorCode{NativeDevelopmentErrorCode::project_error};
-      auto prepared = prepare(root, mode, preset, diagnosticMode, diagnostic, errorCode, hooks, clean);
+    NativeDevelopmentErrorCode errorCode{NativeDevelopmentErrorCode::project_error};
+    auto prepared = prepare(root, mode, preset, diagnosticMode, diagnostic, errorCode, hooks, clean);
     if (!prepared)
-      return failure(std::move(diagnostic), 1, errorCode);
-    return build_prepared(*prepared, target, jobs, hooks);
+    {
+      auto result = failure(std::move(diagnostic), 1, errorCode);
+      result.compatibilityReason = backend.compatibilityReason;
+      return result;
+    }
+    auto result = build_prepared(*prepared, target, jobs, hooks);
+    result.compatibilityReason = backend.compatibilityReason;
+    return result;
   }
 
   NativeDevelopmentResult build_native_runnable_project(const fs::path &root,
@@ -1299,13 +1368,12 @@ namespace vix::cli::project::native
                                                         const NativeDevelopmentHooks *hooks,
                                                         vix::engine::SanitizerMode diagnosticMode)
   {
-    if (native_engine_planner_enabled())
+    const auto backend = select_native_backend(root, mode, hooks);
+    if (backend.error) return *backend.error;
+    if (backend.engine)
     {
-      const auto parsed = parse_native_manifest_file(root / "vix.toml");
-      if (!parsed.valid())
-        return failure(parsed.issues.empty() ? "vix.toml is invalid" : parsed.issues.front().message);
       std::vector<std::string> runnable;
-      for (const auto &candidate : parsed.value->targets)
+      for (const auto &candidate : backend.project->targets)
         if (candidate.kind == TargetKind::executable) runnable.push_back(candidate.name);
       std::optional<std::string> selected = target;
       if (!selected)
@@ -1319,14 +1387,18 @@ namespace vix::cli::project::native
       if (std::find(runnable.begin(), runnable.end(), *selected) == runnable.end())
         return failure("selected native target is not an executable: " + *selected, 2,
                        NativeDevelopmentErrorCode::target_not_runnable);
-      auto result = build_native_with_engine(root, selected, 0, preset, diagnosticMode, false, mode, hooks);
+      auto result = build_native_with_engine(root, selected, 0, preset, diagnosticMode, false, backend, hooks);
       return result;
     }
     std::string preparationDiagnostic;
     NativeDevelopmentErrorCode errorCode{NativeDevelopmentErrorCode::project_error};
     auto prepared = prepare(root, mode, preset, diagnosticMode, preparationDiagnostic, errorCode, hooks);
     if (!prepared)
-      return failure(std::move(preparationDiagnostic), 1, errorCode);
+    {
+      auto result = failure(std::move(preparationDiagnostic), 1, errorCode);
+      result.compatibilityReason = backend.compatibilityReason;
+      return result;
+    }
     auto selected = target ? project::select_runnable_target_by_name(*prepared->snapshot, *target)
                            : project::select_default_runnable_target(*prepared->snapshot);
     if (!selected.success())
@@ -1356,7 +1428,8 @@ namespace vix::cli::project::native
                          target_error_code(selected.error), selected.error);
       }
     }
-    const auto built = build_prepared(*prepared, selected.target->name, 0, hooks, true);
+    auto built = build_prepared(*prepared, selected.target->name, 0, hooks, true);
+    built.compatibilityReason = backend.compatibilityReason;
     if (!built.success())
       return built;
     const auto rebuiltTarget = project::select_runnable_target_by_name(
@@ -1408,6 +1481,7 @@ namespace vix::cli::project::native
     auto result = built;
     result.buildConfiguration = prepared->configurationEvidence;
     result.artifactPath = std::move(artifactPath);
+    result.compatibilityReason = backend.compatibilityReason;
     return result;
   }
 
@@ -1433,6 +1507,7 @@ namespace vix::cli::project::native
       execution.output = std::move(prepared.output);
       execution.stderrOutput = std::move(prepared.stderrOutput);
       execution.captureComplete = execution.captureComplete && prepared.captureComplete;
+      execution.compatibilityReason = std::move(prepared.compatibilityReason);
       return execution;
     }
     if (!hooks || !hooks->execute)
@@ -1475,163 +1550,176 @@ namespace vix::cli::project::native
                                               std::string_view preset, AcquisitionMode mode,
                                               const NativeDevelopmentHooks *hooks,
                                               vix::engine::SanitizerMode diagnosticMode,
-                                              bool failFast)
+                                              bool failFast, int parallelJobs)
   {
-    if (native_engine_planner_enabled())
-    {
-      const auto parsed = parse_native_manifest_file(root / "vix.toml");
-      if (!parsed.valid())
-        return failure(parsed.issues.empty() ? "vix.toml is invalid" : parsed.issues.front().message);
-      std::string lockDiagnostic;
-      NativeDevelopmentErrorCode lockError{NativeDevelopmentErrorCode::project_error};
-      if (!read_lock(root, *parsed.value, lockDiagnostic, lockError))
-        return failure(std::move(lockDiagnostic), 1, lockError);
-      const bool internalFailFastArguments = extraCtestArguments ==
-        std::vector<std::string>{"--stop-on-failure", "--parallel", "1"};
-      if (!extraCtestArguments.empty() && (!failFast || !internalFailFastArguments))
-        return failure("CTest-specific arguments are unavailable in the private native Engine path", 2);
-
-      std::optional<std::regex> selectedPattern;
-      if (!testPattern.empty())
-      {
-        try { selectedPattern.emplace(std::string{testPattern}); }
-        catch (const std::regex_error &) { return failure("invalid test selection pattern", 2); }
-      }
-      std::vector<const TestRegistration *> selectedTests;
-      for (const auto &test : parsed.value->tests)
-      {
-        if (testName && test.name != *testName) continue;
-        if (selectedPattern && !std::regex_search(test.name, *selectedPattern)) continue;
-        selectedTests.push_back(&test);
-      }
-      if (testName && std::none_of(parsed.value->tests.begin(), parsed.value->tests.end(),
-            [&](const auto &test) { return test.name == *testName; }))
-        return failure("test registration was not found", 2, NativeDevelopmentErrorCode::test_not_found);
-      if (listOnly)
-      {
-        std::string names;
-        for (const auto *test : selectedTests) names += test->name + "\n";
-        return success(std::move(names));
-      }
-      if (selectedTests.empty())
-        return testPattern.empty() ? failure("no registered tests selected", 2) :
-                                     success("No tests matched the selected filter.\n");
-
-      std::string output;
-      std::optional<NativeDevelopmentResult> firstFailure;
-      for (const auto *test : selectedTests)
-      {
-        auto built = build_native_with_engine(root, test->target, 0, preset,
-                                              diagnosticMode, false, mode, hooks);
-        if (!built.success()) return built;
-        if (!built.artifactPath || built.artifactPath->empty())
-          return failure("registered test target has no resolved executable artifact", 1,
-                         NativeDevelopmentErrorCode::artifact_unavailable);
-        const auto execution = execute({built.artifactPath->string()}, root, hooks, diagnosticMode);
-        if (!execution.success())
-        {
-          auto failed = failure(execution.errorMessage.empty() ? execution.output : execution.errorMessage,
-                                execution.exitCode == 0 ? 1 : execution.exitCode,
-                                NativeDevelopmentErrorCode::process_execution_failure,
-                                std::nullopt, output + execution.output);
-          failed.testRunner = NativeTestRunner::executable;
-          if (failFast) return failed;
-          if (!firstFailure) firstFailure = std::move(failed);
-          output += execution.output;
-          continue;
-        }
-        output += execution.output;
-      }
-      if (firstFailure)
-      {
-        firstFailure->output = std::move(output);
-        return std::move(*firstFailure);
-      }
-      auto completed = success(std::move(output));
-      completed.testRunner = NativeTestRunner::executable;
-      return completed;
-    }
+    // Native test registration belongs to vix.toml for either build backend.
+    // Only external CMake projects delegate test execution to CTest.
+    const auto parsed = parse_native_manifest_file(root / "vix.toml");
+    if (!parsed.valid())
+      return failure(parsed.issues.empty() ? "vix.toml is invalid" : parsed.issues.front().message,
+                     2, NativeDevelopmentErrorCode::invalid_test_registration);
+    const auto validation = validate_native_project(*parsed.value);
+    if (!validation.valid())
+      return failure(validation.issues.front().message, 2,
+                     NativeDevelopmentErrorCode::invalid_test_registration);
     std::string diagnostic;
-    NativeDevelopmentErrorCode errorCode{NativeDevelopmentErrorCode::project_error};
-    auto prepared = prepare(root, mode, preset, diagnosticMode, diagnostic, errorCode, hooks);
-    if (!prepared)
-      return failure(std::move(diagnostic), 1, errorCode);
-    if (testName)
-    {
-      const auto selectedTest = project::select_test_by_name(*prepared->snapshot, *testName);
-      if (!selectedTest.success())
-          return failure("test registration was not found or is ambiguous", 2, NativeDevelopmentErrorCode::test_not_found);
-    }
-    if (prepared->snapshot->project.tests.empty())
-      return testName ? failure("no registered tests", 2, NativeDevelopmentErrorCode::test_not_found)
-                      : success();
+    NativeDevelopmentErrorCode lockError{NativeDevelopmentErrorCode::project_error};
+    if (!read_lock(root, *parsed.value, diagnostic, lockError))
+      return failure(std::move(diagnostic), 2, lockError);
+    const bool internalFailFastArguments = extraCtestArguments ==
+      std::vector<std::string>{"--stop-on-failure", "--parallel", "1"};
+    if (!extraCtestArguments.empty() && (!failFast || !internalFailFastArguments))
+      return failure("CTest-specific arguments are available only for external CMake projects", 2);
+
+    if (parsed.value->tests.empty())
+      return testName ? failure("test registration was not found", 2,
+                                NativeDevelopmentErrorCode::test_not_found)
+                      : success("No tests registered.\n");
+    if (testName && std::none_of(parsed.value->tests.begin(), parsed.value->tests.end(),
+          [&](const auto &test) { return test.name == *testName; }))
+      return failure("test registration was not found", 2,
+                     NativeDevelopmentErrorCode::test_not_found);
     std::optional<std::regex> selectedPattern;
     if (!testPattern.empty())
     {
-      try
-      {
-        selectedPattern.emplace(std::string(testPattern));
-      }
+      try { selectedPattern.emplace(std::string{testPattern}); }
       catch (const std::regex_error &)
-      {
-        return failure("invalid internal test selection pattern", 2);
-      }
+      { return failure("invalid test selection pattern", 2); }
+    }
+    std::vector<const TestRegistration *> selected;
+    for (const auto &test : parsed.value->tests)
+    {
+      if (testName && test.name != *testName) continue;
+      if (selectedPattern && !std::regex_search(test.name, *selectedPattern)) continue;
+      selected.push_back(&test);
     }
     if (listOnly)
     {
       std::string names;
-      for (const auto &test : prepared->snapshot->project.tests)
-        if ((!testName || test.name == *testName) &&
-            (!selectedPattern || std::regex_search(test.name, *selectedPattern)))
-          names += test.name + "\n";
+      for (const auto *test : selected) names += test->name + "\n";
       return success(std::move(names));
     }
-    std::set<std::string> targets;
-    for (const auto &test : prepared->snapshot->project.tests)
-    {
-      if (testName && test.name != *testName)
-        continue;
-      if (selectedPattern && !std::regex_search(test.name, *selectedPattern))
-        continue;
-      if (!test.target)
-        return failure("registered test has no associated build target", 1, NativeDevelopmentErrorCode::invalid_test_registration);
-      const auto target = project::find_target_by_id(*prepared->snapshot, *test.target);
-      if (!target.success())
-        return failure("registered test references an unavailable target", 1, NativeDevelopmentErrorCode::invalid_test_registration);
-      if (!target.target->capabilities.runnable)
-        return failure("registered test target is not runnable", 1, NativeDevelopmentErrorCode::target_not_runnable);
-      targets.insert(target.target->name);
-    }
-    if (targets.empty() && !testPattern.empty())
+    if (selected.empty())
       return success("No tests matched the selected filter.\n");
-    if (targets.empty() && !listOnly)
-      return failure("no registered tests selected", 2);
-    if (!listOnly)
-      for (const auto &targetName : targets)
-      {
-        const auto selected = project::select_buildable_target_by_name(*prepared->snapshot, targetName);
-        if (!selected.success())
-          return failure("registered test target is not buildable", 2, NativeDevelopmentErrorCode::target_not_buildable, selected.error);
-        const auto built = build_prepared(*prepared, selected.target->name, 0, hooks, true);
-        if (!built.success())
-          return built;
-      }
-    std::vector<std::string> ctestArguments;
-    if (!testPattern.empty())
+
+    std::map<std::string, fs::path> artifacts;
+    std::string compatibilityReason;
+    for (const auto *test : selected)
     {
-      ctestArguments.push_back("-R");
-      ctestArguments.emplace_back(testPattern);
+      if (artifacts.contains(test->target)) continue;
+      auto built = build_native_runnable_project(root, test->target, preset, mode,
+                                                  hooks, diagnosticMode);
+      if (built.cancelled)
+      {
+        built.exitCode = 130;
+        return built;
+      }
+      if (!built.success() || !built.artifactPath)
+      {
+        built.exitCode = 2;
+        if (built.success())
+        {
+          built.code = NativeDevelopmentErrorCode::artifact_unavailable;
+          built.diagnostic = "registered test target has no executable artifact";
+        }
+        return built;
+      }
+      artifacts.emplace(test->target, *built.artifactPath);
+      if (!built.compatibilityReason.empty()) compatibilityReason = built.compatibilityReason;
     }
-    ctestArguments.insert(ctestArguments.end(), extraCtestArguments.begin(), extraCtestArguments.end());
-    const auto argv = project::cmake::ctest_execution_argv(prepared->buildRoot, std::nullopt,
-                                                           testName, ctestArguments);
-    const auto result = execute(argv, root, hooks, diagnosticMode);
-    auto completed = result.success() ? success(result.output)
-                                      : failure(result.errorMessage.empty() ? result.output : result.errorMessage,
-                                                result.exitCode == 0 ? 1 : result.exitCode,
-                                                NativeDevelopmentErrorCode::process_execution_failure,
-                                                std::nullopt, result.output);
-    completed.testRunner = NativeTestRunner::ctest;
-    return completed;
+
+    vix::engine::Options options;
+    options.projectDir = fs::absolute(root).lexically_normal();
+    options.buildDir = options.projectDir / ".vix" / "build";
+    options.jobs = failFast ? 1 : parallelJobs;
+    options.stopOnFirstFailure = failFast;
+    options.forwardInterrupts = true;
+    if (hooks) options.stopRequested = hooks->stopRequested;
+    std::vector<std::string> taskIds;
+    taskIds.reserve(selected.size());
+    for (std::size_t index = 0; index < selected.size(); ++index)
+    {
+      std::ostringstream id;
+      id << "test:" << std::setw(8) << std::setfill('0') << index;
+      taskIds.push_back(id.str());
+      vix::engine::BuildTask task;
+      task.id = taskIds.back();
+      auto command = execution_command({artifacts.at(selected[index]->target).string()},
+                                       options.projectDir, diagnosticMode);
+      task.command = std::move(command.argv);
+      task.environment = std::move(command.environment);
+      task.workingDirectory = options.projectDir;
+      options.tasks.push_back(std::move(task));
+    }
+    if (hooks && hooks->execute)
+    {
+      options.jobs = 1; // Injected test hooks are not assumed thread-safe.
+      options.taskExecutor = [hooks, &options, diagnosticMode](vix::engine::BuildTask &task)
+      {
+        const auto observed = hooks->execute(task.command, options.projectDir, diagnosticMode);
+        vix::engine::BuildTaskResult result;
+        result.taskId = task.id;
+        result.started = true;
+        result.exitCode = observed.exitCode;
+        result.stdoutEvidence = observed.output;
+        result.stderrEvidence = observed.diagnostic;
+        result.state = observed.success && observed.exitCode == 0 ?
+          vix::engine::BuildTaskState::Done : vix::engine::BuildTaskState::Failed;
+        return result;
+      };
+    }
+    const auto executed = vix::engine::Engine{}.execute(options);
+    NativeDevelopmentResult result = success();
+    result.testRunner = NativeTestRunner::executable;
+    result.testProjectName = parsed.value->name;
+    result.compatibilityReason = std::move(compatibilityReason);
+    std::map<std::string, const vix::engine::BuildTaskResult *> byId;
+    for (const auto &item : executed.taskResults) byId.emplace(item.taskId, &item);
+    bool incomplete = executed.status == vix::engine::ExecutionStatus::Unsupported;
+    bool failed = false;
+    for (std::size_t index = 0; index < selected.size(); ++index)
+    {
+      const auto found = byId.find(taskIds[index]);
+      if (found == byId.end()) continue; // Unscheduled after --fail-fast.
+      const auto &item = *found->second;
+      NativeTestObservation observation;
+      observation.name = selected[index]->name;
+      observation.exitCode = item.exitCode;
+      observation.terminatingSignal = item.terminatingSignal;
+      observation.processId = item.processId;
+      observation.started = item.started;
+      observation.evidenceComplete = item.evidenceComplete;
+      observation.captureComplete = item.captureComplete;
+      observation.stdoutEvidence = item.stdoutEvidence;
+      observation.stderrEvidence = item.stderrEvidence;
+      observation.errorMessage = item.errorMessage;
+      incomplete = incomplete || !item.started || !item.evidenceComplete ||
+                   !item.captureComplete || !item.errorMessage.empty();
+      failed = failed || item.exitCode != 0;
+      result.testObservations.push_back(std::move(observation));
+    }
+    if (!failFast && result.testObservations.size() != selected.size()) incomplete = true;
+    if (executed.status == vix::engine::ExecutionStatus::Failed && !failed && !incomplete)
+      incomplete = true;
+    if (executed.status == vix::engine::ExecutionStatus::Cancelled)
+    {
+      result.cancelled = true;
+      result.exitCode = 130;
+      result.code = NativeDevelopmentErrorCode::process_execution_failure;
+      return result;
+    }
+    if (incomplete)
+    {
+      result.exitCode = 2;
+      result.code = NativeDevelopmentErrorCode::process_execution_failure;
+      result.diagnostic = "native test process observation was incomplete";
+    }
+    else if (failed)
+    {
+      result.exitCode = 1;
+      result.code = NativeDevelopmentErrorCode::process_execution_failure;
+    }
+    return result;
   }
+
 } // namespace vix::cli::project::native

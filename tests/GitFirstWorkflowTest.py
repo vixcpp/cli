@@ -630,6 +630,10 @@ def main():
         assert not marker_config.exists()
         run("config-install", "install", cwd=configured_consumer)
         assert not marker_config.exists()
+        run("config-unused-private-engine-build", "build", cwd=configured_consumer,
+            environment=native_engine)
+        assert not list((configured_consumer / ".vix/build").rglob("CMakeCache.txt")), \
+            "unused CMake-config package unexpectedly selected CMake"
         cfg_manifest = configured_consumer / "vix.toml"
         cfg_manifest.write_text(
             cfg_manifest.read_text()
@@ -654,14 +658,44 @@ def main():
         run("config-run-updated", "run", "--diagnostics=off", cwd=configured_consumer)
         marker_config.unlink()
         private_result = run(
-            "config-private-native-rejected", "build", ok=False,
+            "config-private-compatibility-build", "build",
             cwd=configured_consumer,
             environment=dict(env, VIX_NATIVE_ENGINE_PLANNER="1"),
         )
-        assert b"native Engine planner cannot consume external CMake target: Fixture::core" in private_result.stderr
-        assert not marker_config.exists(), "private planner executed CMake package metadata"
+        assert b"Using CMake compatibility for external CMake-config package Fixture" in private_result.stdout + private_result.stderr
+        assert list((configured_consumer / ".vix/build").rglob("CMakeCache.txt")), \
+            "explicit CMake-config package has no compatibility build state"
+        run("config-private-compatibility-run", "run", "--diagnostics=off",
+            cwd=configured_consumer,
+            environment=dict(env, VIX_NATIVE_ENGINE_PLANNER="1"))
+        missing_tools = run("config-private-missing-cmake", "build", ok=False,
+            cwd=configured_consumer, environment=native_engine)
+        assert missing_tools.returncode == 2
+        assert b"cmake is required by external CMake-config package Fixture" in missing_tools.stderr
+        assert b"Fixture::core" in missing_tools.stderr
+        cmake_only = root / "cmake-only-tools"
+        cmake_only.mkdir()
+        for tool in ("as", "ld", "cmake"):
+            (cmake_only / tool).symlink_to(shutil.which(tool))
+        missing_ninja = run("config-private-missing-ninja", "build", ok=False,
+            cwd=configured_consumer,
+            environment=dict(native_engine, PATH=str(cmake_only)))
+        assert missing_ninja.returncode == 2
+        assert b"ninja is required by external CMake-config package Fixture" in missing_ninja.stderr
         run("config-compatibility-after-private", "run", "--diagnostics=off",
             cwd=configured_consumer)
+        engine_failure = root / "engine-failure"
+        engine_failure.mkdir()
+        (engine_failure / "vix.toml").write_text(
+            'format=1\n[project]\nname="engine-failure"\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n'
+        )
+        (engine_failure / "main.cpp").write_text('#error EXPECTED_ENGINE_FAILURE\n')
+        failed_engine = run("engine-failure-no-cmake-fallback", "build", ok=False,
+            cwd=engine_failure, environment=native_engine)
+        assert b"EXPECTED_ENGINE_FAILURE" in failed_engine.stdout + failed_engine.stderr
+        assert b"cmake is required" not in failed_engine.stdout + failed_engine.stderr
+        assert not list((engine_failure / ".vix/build").rglob("CMakeCache.txt"))
         # Special content must not become a successful incomplete package.
         lfs = root / "repos/lfs"
         create(lfs, "lfs")

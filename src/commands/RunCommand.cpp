@@ -997,6 +997,8 @@ namespace vix::commands::RunCommand
       if (nativeRun)
       {
         const auto &result = *nativeRun;
+        if (!result.compatibilityReason.empty() && !opt.quiet)
+          info("Using CMake compatibility for " + result.compatibilityReason);
         if (result.cancelled)
         {
           if (!opt.quiet) info(std::cerr, "Cancelled building native project.");

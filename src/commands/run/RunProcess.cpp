@@ -1168,8 +1168,7 @@ namespace vix::commands::RunCommand::detail
 
     void child_exec_shell(const std::string &cmd, int masterFd, int slaveFd,
                           int stderrWriteFd, bool useSan, bool inheritParentStdin,
-                          const RuntimeLaunch *directLaunch, char *const *arguments,
-                          const std::string &reportPrefix, ChildSetupPipe &setup)
+                          ChildSetupPipe &setup)
     {
       struct sigaction saChild{};
       saChild.sa_handler = SIG_DFL;
@@ -1210,19 +1209,6 @@ namespace vix::commands::RunCommand::detail
                  0);
       }
 
-      if (!reportPrefix.empty())
-      {
-        // This path is set only for the directly owned executable. Preserve
-        // caller runtime options, then make invocation ownership authoritative.
-        for (const char *name : {"ASAN_OPTIONS", "UBSAN_OPTIONS", "TSAN_OPTIONS"})
-        {
-          const char *previous = ::getenv(name);
-          const std::string options = std::string(previous ? previous : "") +
-            ":log_path=" + reportPrefix + ":color=never";
-          ::setenv(name, options.c_str(), 1);
-        }
-      }
-
       ::close(masterFd);
 
       if (!inheritParentStdin)
@@ -1248,28 +1234,6 @@ namespace vix::commands::RunCommand::detail
       ::setrlimit(RLIMIT_CORE, &rl);
 #endif
 
-      if (directLaunch)
-      {
-        if (!directLaunch->runtimeLibraryDirs.empty())
-        {
-          const char *existing = ::getenv("LD_LIBRARY_PATH");
-          std::string libraryPath = existing && *existing ? existing : "";
-          for (const auto &directory : directLaunch->runtimeLibraryDirs)
-          {
-            if (!libraryPath.empty()) libraryPath.push_back(':');
-            libraryPath += directory;
-          }
-          if (::setenv("LD_LIBRARY_PATH", libraryPath.c_str(), 1) != 0)
-            setup.fail(SetupStage::environment, errno);
-        }
-        if (directLaunch->lineBufferedVixOutput &&
-            ::setenv("VIX_STDOUT_MODE", "line", 1) != 0)
-        { setup.fail(SetupStage::environment, errno); }
-        if (!directLaunch->cwd.empty() && ::chdir(directLaunch->cwd.c_str()) != 0)
-        { setup.fail(SetupStage::directory, errno); }
-        ::execv(arguments[0], arguments);
-        setup.fail(SetupStage::execute, errno);
-      }
       ::execl("/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char *>(nullptr));
       setup.fail(SetupStage::execute, errno);
     }
@@ -1385,33 +1349,206 @@ namespace vix::commands::RunCommand::detail
   {
     RuntimeSignalGuard signalGuard;
     LiveRunResult result;
-    std::vector<char *> arguments;
     if (directLaunch)
     {
-      if (directLaunch->arguments.empty() || directLaunch->arguments[0].empty())
+      namespace process = vix::engine::process;
+      if (directLaunch->arguments.empty() || directLaunch->arguments.front().empty())
       { result.exitCode = 127; result.stderrText = "Missing runtime executable."; return result; }
-      for (const auto &argument : directLaunch->arguments)
-        arguments.push_back(const_cast<char *>(argument.c_str()));
-      arguments.push_back(nullptr);
-    }
-
-
-    std::unique_ptr<vix::cli::diagnostics::SanitizerReportDestination> reports;
-    std::string reportPrefix;
-    if (directLaunch && useSan)
-    {
-      std::error_code ec;
-      const auto parent = fs::temp_directory_path(ec);
-      if (!ec)
+      process::Command command;
+      command.argv = directLaunch->arguments;
+      command.workingDirectory = directLaunch->cwd;
+      command.mergeStdErr = false;
+      if (!directLaunch->runtimeLibraryDirs.empty())
       {
-        reports = std::make_unique<vix::cli::diagnostics::SanitizerReportDestination>(parent);
-        if (reports->available()) reportPrefix = reports->log_prefix().string();
+        const char *existing = ::getenv("LD_LIBRARY_PATH");
+        std::string libraryPath = existing ? existing : "";
+        for (const auto &directory : directLaunch->runtimeLibraryDirs)
+        {
+          if (!libraryPath.empty()) libraryPath.push_back(':');
+          libraryPath += directory;
+        }
+        command.environment.emplace_back("LD_LIBRARY_PATH", std::move(libraryPath));
       }
+      if (directLaunch->lineBufferedVixOutput)
+        command.environment.emplace_back("VIX_STDOUT_MODE", "line");
+      if (!::getenv("VIX_MODE")) command.environment.emplace_back("VIX_MODE", "run");
+
+      std::unique_ptr<vix::cli::diagnostics::SanitizerReportDestination> reports;
+      std::string reportPrefix;
+      if (useSan)
+      {
+        std::error_code ec;
+        const auto parent = fs::temp_directory_path(ec);
+        if (!ec)
+        {
+          reports = std::make_unique<vix::cli::diagnostics::SanitizerReportDestination>(parent);
+          if (reports->available()) reportPrefix = reports->log_prefix().string();
+        }
+        const char *asan = ::getenv("ASAN_OPTIONS");
+        const char *ubsan = ::getenv("UBSAN_OPTIONS");
+        if (!asan) command.environment.emplace_back("ASAN_OPTIONS",
+            "abort_on_error=1:halt_on_error=1:print_stacktrace=1:"
+#ifndef __APPLE__
+            "detect_leaks=1:"
+#endif
+            "symbolize=1:fast_unwind_on_malloc=0:strict_init_order=1:"
+            "check_initialization_order=1:color=never");
+        if (!ubsan) command.environment.emplace_back("UBSAN_OPTIONS",
+            "halt_on_error=1:print_stacktrace=1:color=never");
+        if (!reportPrefix.empty())
+          for (const char *name : {"ASAN_OPTIONS", "UBSAN_OPTIONS", "TSAN_OPTIONS"})
+          {
+            const char *previous = ::getenv(name);
+            std::string value = previous ? previous : "";
+            if (value.empty())
+            {
+              const auto base = std::find_if(command.environment.begin(),
+                  command.environment.end(), [&](const auto &entry) { return entry.first == name; });
+              if (base != command.environment.end()) value = base->second;
+            }
+            value += ":log_path=" + reportPrefix + ":color=never";
+            auto base = std::find_if(command.environment.begin(), command.environment.end(),
+                [&](const auto &entry) { return entry.first == name; });
+            if (base != command.environment.end()) base->second = std::move(value);
+            else command.environment.emplace_back(name, std::move(value));
+          }
+      }
+
+      struct ObservationContext
+      {
+        bool captureOnly;
+        LiveOutputObserver *observer;
+        std::function<bool()> *cancel;
+        std::chrono::steady_clock::time_point deadline;
+        bool timedOut{false};
+        bool cancelled{false};
+        bool sinkFailed{false};
+      } context{captureOnly, &outputObserver, &cancelForWatch,
+                std::chrono::steady_clock::now() + std::chrono::seconds((std::max)(0, timeoutSec))};
+      process::ObservationOptions options;
+      options.retainedBytes = 16 * 1024 * 1024;
+      options.ownProcessGroup = true;
+      options.forwardInterrupts = true;
+      options.stopContext = &context;
+      options.pollStop = [](void *opaque) noexcept {
+        auto &state = *static_cast<ObservationContext *>(opaque);
+        try
+        {
+          if (*state.cancel && (*state.cancel)())
+          { state.cancelled = true; return true; }
+        }
+        catch (...) { state.sinkFailed = true; return true; }
+        state.timedOut = std::chrono::steady_clock::now() >= state.deadline &&
+                         state.deadline != std::chrono::steady_clock::time_point{};
+        return state.timedOut;
+      };
+      if (timeoutSec <= 0) context.deadline = {};
+      options.sink = {&context, [](void *opaque, process::OutputStream stream,
+          std::string_view bytes) noexcept {
+        auto &state = *static_cast<ObservationContext *>(opaque);
+        try
+        {
+          if (stream == process::OutputStream::stdout_stream && *state.observer)
+            (*state.observer)(bytes);
+        }
+        catch (...) { state.sinkFailed = true; return false; }
+        if (state.captureOnly) return true;
+        const int descriptor = stream == process::OutputStream::stdout_stream ?
+            STDOUT_FILENO : STDERR_FILENO;
+        while (!bytes.empty())
+        {
+          const ssize_t count = ::write(descriptor, bytes.data(), bytes.size());
+          if (count < 0 && errno == EINTR) continue;
+          if (count <= 0) { state.sinkFailed = true; return false; }
+          bytes.remove_prefix(static_cast<std::size_t>(count));
+        }
+        return true;
+      }};
+      if (!captureOnly) { std::fflush(stdout); std::fflush(stderr); }
+      auto observed = process::observe(command, options);
+      result.directChildPid = observed.processId;
+      result.rawStatus = observed.exitCode;
+      result.exitCode = context.cancelled ? 0 :
+                        context.timedOut ? 124 : observed.interrupted ? 130 : observed.exitCode;
+      result.userInterrupted = observed.interrupted && !context.cancelled && !context.timedOut;
+      result.cancelledByWatch = context.cancelled;
+      result.terminatedBySignal = observed.terminatingSignal != 0;
+      result.termSignal = observed.terminatingSignal;
+      result.stdoutText = std::move(observed.stdoutEvidence);
+      result.stderrText = std::move(observed.stderrEvidence);
+      result.stdoutBytes = observed.stdoutBytes;
+      result.stderrBytes = observed.stderrBytes;
+      result.printed_live = !captureOnly && (observed.stdoutBytes || observed.stderrBytes);
+      result.descendantPipeRetained = observed.descendantPipeRetained;
+      result.evidenceComplete = observed.evidenceComplete && observed.captureComplete &&
+                                !observed.sinkClosed && !context.sinkFailed;
+      if (!observed.errorMessage.empty() || context.sinkFailed ||
+          (observed.descendantPipeRetained && !observed.interrupted))
+      {
+        vix::cli::diagnostics::Diagnostic finding;
+        finding.identity = "runtime.unrecognized";
+        finding.title = !observed.errorMessage.empty() ? observed.errorMessage :
+            context.sinkFailed ? "runtime output forwarding failed" :
+            "runtime output observation is incomplete";
+        vix::cli::diagnostics::present_diagnostic(finding,
+            vix::cli::diagnostics::Category::runtime, std::cerr);
+        result.failureHandled = true;
+      }
+      if ((!observed.errorMessage.empty() || context.sinkFailed) &&
+          !observed.interrupted && result.exitCode == 0)
+        result.exitCode = 1;
+      if (reports && reports->available() && observed.started)
+      {
+        namespace d = vix::cli::diagnostics;
+        std::string rawEvidence;
+        bool interpreted = false, collectionFailed = false, needsRawFallback = false;
+        for (const auto kind : {d::SanitizerKind::address, d::SanitizerKind::undefined,
+                                d::SanitizerKind::thread})
+        {
+          const auto report = reports->inspect(result.directChildPid, kind);
+          if (rawEvidence.empty()) rawEvidence = report.evidence;
+          if (report.status != d::ReportStatus::corroborated)
+          {
+            collectionFailed = collectionFailed ||
+                (report.status != d::ReportStatus::missing && report.status != d::ReportStatus::malformed);
+            continue;
+          }
+          const auto batch = d::sanitizer_diagnostics(report, kind);
+          for (const auto &finding : batch.findings)
+          {
+            if (finding.identity == "runtime.unrecognized")
+            { needsRawFallback = true; continue; }
+            d::present_diagnostic(finding, d::Category::runtime, std::cerr);
+            interpreted = true;
+          }
+          if (!batch.complete)
+          {
+            d::Diagnostic incomplete;
+            incomplete.identity = "runtime.unrecognized";
+            incomplete.title = "sanitizer diagnostic interpretation is incomplete";
+            d::present_diagnostic(incomplete, d::Category::runtime, std::cerr);
+            needsRawFallback = true;
+          }
+        }
+        if (!interpreted || needsRawFallback || directLaunch->verboseEvidence)
+          std::cerr << rawEvidence;
+        if (collectionFailed && rawEvidence.empty())
+        {
+          d::Diagnostic unavailable;
+          unavailable.identity = "runtime.unrecognized";
+          unavailable.title = "runtime report collection is incomplete";
+          unavailable.notes = {"The invocation report failed ownership, size, or read validation; no sanitizer finding is inferred."};
+          d::present_diagnostic(unavailable, d::Category::runtime, std::cerr);
+          result.evidenceComplete = false;
+        }
+        result.failureHandled = result.failureHandled || interpreted;
+      }
+      return result;
     }
     PtySession pty;
     if (!pty.open())
     {
-      if (cancelForWatch || directLaunch)
+      if (cancelForWatch)
       {
         result.exitCode = 1;
         result.stderrText = "Unable to create a cancellable process session for vix dev.";
@@ -1446,7 +1583,7 @@ namespace vix::commands::RunCommand::detail
     {
       close_safe(stderrPipe[0]);
       close_safe(stderrPipe[1]);
-      if (cancelForWatch || directLaunch)
+      if (cancelForWatch)
       {
         result.exitCode = 1;
         result.stderrText = "Unable to start a cancellable process for vix dev.";
@@ -1472,11 +1609,10 @@ namespace vix::commands::RunCommand::detail
           pty.slaveFd,
           stderrPipe[1],
           useSan,
-          inheritParentStdin, directLaunch, arguments.data(), reportPrefix, setup);
+          inheritParentStdin, setup);
     }
 
     setup.parent();
-    if (directLaunch) result.directChildPid = static_cast<unsigned long long>(pid);
     close_safe(pty.slaveFd);
     close_safe(stderrPipe[1]);
     ::setpgid(pid, pid);
@@ -1955,58 +2091,6 @@ namespace vix::commands::RunCommand::detail
     {
       result.userInterrupted = true;
       result.exitCode = 130;
-    }
-
-    if (reports && reports->available() && haveStatus)
-    {
-      namespace d = vix::cli::diagnostics;
-      std::string rawEvidence;
-      bool interpreted = false;
-      bool collectionFailed = false;
-      bool needsRawFallback = false;
-      for (const auto kind : {d::SanitizerKind::address, d::SanitizerKind::undefined,
-                              d::SanitizerKind::thread})
-      {
-        const auto report = reports->inspect(result.directChildPid, kind);
-        if (rawEvidence.empty()) rawEvidence = report.evidence;
-        if (report.status != d::ReportStatus::corroborated)
-        {
-          collectionFailed = collectionFailed ||
-            (report.status != d::ReportStatus::missing && report.status != d::ReportStatus::malformed);
-          continue;
-        }
-        const auto batch = d::sanitizer_diagnostics(report, kind);
-        for (const auto &finding : batch.findings)
-        {
-          if (finding.identity == "runtime.unrecognized")
-          { needsRawFallback = true; continue; }
-          d::present_diagnostic(finding, d::Category::runtime, std::cerr);
-          interpreted = true;
-        }
-        if (!batch.complete)
-        {
-          d::Diagnostic incomplete;
-          incomplete.identity = "runtime.unrecognized";
-          incomplete.title = "sanitizer diagnostic interpretation is incomplete";
-          d::present_diagnostic(incomplete, d::Category::runtime, std::cerr);
-          needsRawFallback = true;
-        }
-      }
-      // Report-shaped stdout/stderr never enters this path. Inspect all supported
-      // kinds before deciding fallback: a UBSan report is malformed as ASan.
-      if (!interpreted || needsRawFallback || (directLaunch && directLaunch->verboseEvidence))
-        std::cerr << rawEvidence;
-      if (collectionFailed && rawEvidence.empty())
-      {
-        d::Diagnostic unavailable;
-        unavailable.identity = "runtime.unrecognized";
-        unavailable.title = "runtime report collection is incomplete";
-        unavailable.notes = {"The invocation report failed ownership, size, or read validation; no sanitizer finding is inferred."};
-        d::present_diagnostic(unavailable, d::Category::runtime, std::cerr);
-        result.evidenceComplete = false;
-      }
-      result.failureHandled = result.failureHandled || interpreted;
-
     }
 
     return result;

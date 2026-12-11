@@ -5677,6 +5677,8 @@ namespace vix::commands::BuildCommand
     if (nativeBuild)
     {
       const auto &built = *nativeBuild;
+      if (!built.compatibilityReason.empty() && !opt.quiet)
+        info("Using CMake compatibility for " + built.compatibilityReason);
       if (built.cancelled)
       {
         if (!opt.quiet) info(std::cerr, "Cancelled building native project.");

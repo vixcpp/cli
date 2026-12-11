@@ -79,14 +79,6 @@
 #include <windows.h>
 #endif
 
-#ifdef _WIN32
-#define VIX_TESTS_POPEN _popen
-#define VIX_TESTS_PCLOSE _pclose
-#else
-#define VIX_TESTS_POPEN popen
-#define VIX_TESTS_PCLOSE pclose
-#endif
-
 using namespace vix::cli::style;
 namespace fs = std::filesystem;
 namespace build = vix::cli::build;
@@ -455,13 +447,16 @@ namespace
         return vix::cli::project::native::test_native_project(
             location.root, testName, listOnly, ctestArguments, literalFilter, preset,
             vix::cli::project::native::AcquisitionMode::online, &hooks, diagnosticMode,
-            failFast);
+            failFast, default_test_jobs());
       });
     if (nativeTests)
     {
       const auto &result = *nativeTests;
+      if (!result.compatibilityReason.empty() && !opt.quiet)
+        info("Using CMake compatibility for " + result.compatibilityReason);
       if (result.cancelled || g_stop.load())
       {
+        g_stop.store(true);
         if (!opt.quiet) info(std::cerr, "Cancelled testing.");
         return 130;
       }
@@ -470,7 +465,53 @@ namespace
       {
         vix::cli::ErrorHandler::printBuildErrors(result.output + result.stderrOutput, {},
                                                  "Native test build failed", opt.verbose);
-        return result.exitCode;
+        return 2;
+      }
+      if (!result.testObservations.empty())
+      {
+        if (!opt.quiet) info("Testing " + result.testProjectName);
+        std::size_t passed = 0;
+        std::size_t failed = 0;
+        for (const auto &test : result.testObservations)
+        {
+          const bool complete = test.started && test.evidenceComplete &&
+                                test.captureComplete && test.errorMessage.empty();
+          const bool succeeded = complete && test.exitCode == 0;
+          if (succeeded) ++passed; else ++failed;
+          if (!opt.quiet)
+          {
+            std::cout << "    " << test.name << " ... "
+                      << (succeeded ? "ok" : "FAILED");
+            if (!succeeded)
+            {
+              if (test.terminatingSignal != 0)
+                std::cout << " (signal " << test.terminatingSignal << ")";
+              else if (complete)
+                std::cout << " (exit " << test.exitCode << ")";
+              else
+                std::cout << " (incomplete process evidence)";
+            }
+            std::cout << '\n';
+          }
+          if (!succeeded || opt.verbose)
+          {
+            if (!test.stdoutEvidence.empty())
+              std::cout.write(test.stdoutEvidence.data(),
+                              static_cast<std::streamsize>(test.stdoutEvidence.size()));
+            if (!test.stderrEvidence.empty())
+              std::cerr.write(test.stderrEvidence.data(),
+                              static_cast<std::streamsize>(test.stderrEvidence.size()));
+            if (!test.errorMessage.empty())
+              std::cerr << test.errorMessage << '\n';
+          }
+        }
+        if (!opt.quiet)
+          info("Finished " + std::to_string(passed) + " passed, " +
+               std::to_string(failed) + " failed");
+        std::cout.flush();
+        std::cerr.flush();
+        if (result.exitCode == 0 || result.exitCode == 1)
+          return result.exitCode;
       }
       if (!result.output.empty()) std::cout << result.output;
       if (!result.success())
@@ -482,10 +523,6 @@ namespace
           std::string_view operation = "native test operation";
           switch (result.testRunner)
           {
-          case vix::cli::project::native::NativeTestRunner::ctest:
-            finding.origin = "CTest";
-            operation = "CTest";
-            break;
           case vix::cli::project::native::NativeTestRunner::executable:
             finding.origin = "native test executable";
             operation = "native test execution";

@@ -127,8 +127,10 @@ if grep -Eiq 'ninja:|no work to do|Building CXX object|Linking CXX|Configuring d
   cat "$ROOT/test.out" "$ROOT/test.err" >&2
   fail "native test exposed successful backend build output"
 fi
-grep -Eiq '100% tests passed|tests passed|Test #[0-9]+: smoke' "$ROOT/test.out" "$ROOT/test.err" ||
+grep -Fq 'smoke ... ok' "$ROOT/test.out" ||
   fail "native test results were not visible"
+grep -Fq 'Finished 1 passed, 0 failed' "$ROOT/test.out" ||
+  fail "native test summary was not visible"
 
 cat >"$PROJECT/main.cpp" <<'CPP'
 int main() { this is a compile error; }

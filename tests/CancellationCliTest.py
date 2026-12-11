@@ -260,6 +260,64 @@ class Cancellation(unittest.TestCase):
         self.assertIn(b"APP_130", result.stderr)
         self.assertNotIn(b"Cancelled", result.stdout + result.stderr)
 
+    def test_native_test_exit_130_is_a_failed_test(self):
+        project = self.root / "native-test-exit130"
+        project.mkdir()
+        (project / "vix.toml").write_text(
+            'format=1\n[project]\nname="native-test-exit130"\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n'
+            '[[tests]]\nname="exit130"\ntarget="app"\n'
+        )
+        (project / "main.cpp").write_text('int main() { return 130; }\n')
+        for private in (False, True):
+            environment = dict(self.env)
+            if private:
+                environment["VIX_NATIVE_ENGINE_PLANNER"] = "1"
+            result = subprocess.run([VIX, "test", "--diagnostics=off"], cwd=project,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment,
+                timeout=30, check=False)
+            self.assertEqual(result.returncode, 1, (private, result.stdout, result.stderr))
+            self.assertIn(b"exit130 ... FAILED (exit 130)", result.stdout)
+            self.assertNotIn(b"Cancelled", result.stdout + result.stderr)
+
+    def test_native_test_execution_interruption(self):
+        project = self.root / "native-test-interruption"
+        project.mkdir()
+        (project / "vix.toml").write_text(
+            'format=1\n[project]\nname="native-test-interruption"\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n'
+            '[[tests]]\nname="slow"\ntarget="app"\n'
+        )
+        (project / "main.cpp").write_text(
+            '#include <fstream>\n#include <unistd.h>\n'
+            'int main() { std::ofstream("test.pid") << getpid(); sleep(30); }\n'
+        )
+        for private in (False, True):
+            (project / "test.pid").unlink(missing_ok=True)
+            environment = dict(self.env)
+            if private:
+                environment["VIX_NATIVE_ENGINE_PLANNER"] = "1"
+            process = subprocess.Popen([VIX, "test", "--diagnostics=off"], cwd=project,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment,
+                start_new_session=True)
+            try:
+                marker = project / "test.pid"
+                deadline = time.monotonic() + 20
+                while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue(marker.exists(), (private, process.poll()))
+                child_pid = int(marker.read_text())
+                os.killpg(process.pid, signal.SIGINT)
+                out, err = process.communicate(timeout=10)
+                self.assertEqual(process.returncode, 130, (private, out, err))
+                self.assertIn(b"Cancelled", out + err)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(child_pid, 0)
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate(timeout=5)
+
     def test_exited_application_does_not_wait_for_descendant_output_pipe(self):
         source = self.root / "descendant.cpp"
         source.write_text(

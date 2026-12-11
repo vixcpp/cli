@@ -1202,6 +1202,11 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
       --cli $<TARGET_FILE:vix_cli>
       --signer $<TARGET_FILE:vix_cli_registry_reference_signer>)
   set_tests_properties(vix_cli_dependency_workflow PROPERTIES TIMEOUT 240)
+  add_test(NAME vix_cli_mixed_source_workflow
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/MixedSourceWorkflowTest.py
+      --cli $<TARGET_FILE:vix_cli>
+      --signer $<TARGET_FILE:vix_cli_registry_reference_signer>)
+  set_tests_properties(vix_cli_mixed_source_workflow PROPERTIES TIMEOUT 240)
   add_test(NAME vix_cli_git_first_workflow
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/GitFirstWorkflowTest.py
       --cli $<TARGET_FILE:vix_cli>)

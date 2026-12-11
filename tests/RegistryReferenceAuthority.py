@@ -171,21 +171,26 @@ def contract_semantics(text: str) -> bytes:
     dependencies = doc.get("packages", [])
     out += number("dependency-count", len(dependencies))
     for dep in dependencies:
-        if dep["source"] != "registry":
-            raise ValueError("fixture only seeds Registry transitive requirements")
-        requirement = dep["requirement"]
-        if len(requirement) != 1 or next(iter(requirement)) not in (
-            "exact",
-            "compatible",
-        ):
-            raise ValueError("unsupported requirement")
-        kind, version = next(iter(requirement.items()))
-        semantic = field("alias", dep["alias"]) + field("source", "registry")
-        semantic += field("registry", dep["registry"]) + field(
-            "publisher", dep["publisher"]
-        )
-        semantic += field("package", dep["name"]) + field("version-kind", kind)
-        semantic += field("version", version_semantics(version).decode())
+        semantic = field("alias", dep["alias"])
+        if dep["source"] == "registry":
+            requirement = dep["requirement"]
+            if len(requirement) != 1 or next(iter(requirement)) not in ("exact", "compatible"):
+                raise ValueError("unsupported Registry requirement")
+            kind, version = next(iter(requirement.items()))
+            semantic += field("source", "registry") + field("registry", dep["registry"])
+            semantic += field("publisher", dep["publisher"]) + field("package", dep["name"])
+            semantic += field("version-kind", kind)
+            semantic += field("version", version_semantics(version).decode())
+        elif dep["source"] == "git":
+            revision = dep["revision"]
+            if len(revision) != 1 or next(iter(revision)) not in ("branch", "tag", "commit"):
+                raise ValueError("unsupported Git requirement")
+            kind, value = next(iter(revision.items()))
+            semantic += field("source", "git") + field("repository", dep["repository"])
+            semantic += field("repository-root", "true")
+            semantic += field("revision-kind", kind) + field("revision", value)
+        else:
+            raise ValueError("unsupported package source")
         out += field("dependency", semantic.decode())
     integration = doc["integration"]
     if set(integration) != {"type", "include-roots"}:
@@ -279,7 +284,8 @@ class ReferenceAuthority:
                     raise RuntimeError("candidate head would reference an unavailable or corrupt content object")
         all_packages = sorted(self.releases)
         observation_by_package = {
-            identity: observation_digest(self.registry, identity[0], identity[1], sequence, self.releases[identity])
+            identity: observation_digest(self.registry, identity[0], identity[1], sequence,
+                                         sorted(self.releases[identity], key=lambda item: item["version"]))
             for identity in all_packages
         }
         entries = [(pub, name, observation_by_package[(pub, name)]) for pub, name in all_packages]

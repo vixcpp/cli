@@ -38,6 +38,14 @@ error[C2002]: Type mismatch
 
 error[C3001]: No matching overload
 
+error[C4001]: Template argument kind mismatch
+
+error[C4002]: Missing dependent typename
+
+error[C4003]: Template candidate rejected by substitution
+
+error[C4004]: Invalid instantiated dependent member type
+
 warning[C5001]: Unused definition warning
 
 error[C1002]: Undeclared name

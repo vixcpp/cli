@@ -36,31 +36,40 @@ def main():
                    XDG_DATA_HOME=str(work / "data"))
         (work / "home").mkdir()
         expected = {
-            "error2.cpp": ("error[C1002]", "has not been declared"),
-            "no_type_named.cpp": ("not a class, struct, or union type", "error[C1002]"),
-            "substitution_failure.cpp": ("error[C3001]", "template argument deduction/substitution failed"),
-            "template_argument_mismatch.cpp": ("type/value mismatch", "expected a constant of type"),
-            "dependent_typename.cpp": ("need", "typename"),
+            "error2.cpp": "C1002",
+            "no_type_named.cpp": "C4004",
+            "substitution_failure.cpp": "C4003",
+            "template_argument_mismatch.cpp": "C4001",
+            "dependent_typename.cpp": "C4002",
         }
-        for name in names:
-            status, output = run((str(cli), "run", name), work, env)
-            require(status != 0, f"Vix accepted invalid C++20 example {name}", output)
-            for fragment in expected[name]:
-                require(fragment in output, f"Vix lost compiler evidence for {name}: {fragment}", output)
-            if name in ("error2.cpp", "no_type_named.cpp"):
-                require("Include the header that declares this name" not in output,
-                        f"Vix guessed a missing header for {name}", output)
-            if name == "no_type_named.cpp":
-                require(output.count("error[") == 2 and
-                        "related (compiler note): In instantiation of" in output and
-                        "related (compiler note): required from here" in output and
-                        f"{name}:11:19" in output,
-                        "Vix lost GCC template context or an independent error", output)
-            if name == "substitution_failure.cpp":
-                require(output.count("error[") == 2 and
-                        "related (compiler note): In substitution of" in output and
-                        "related (compiler note): required from here" in output,
-                        "Vix lost substitution context or an independent error", output)
+        for compiler in ("g++", "clang++"):
+            executable = shutil.which(compiler)
+            if executable is None:
+                continue
+            compiler_env = dict(env, CXX=executable)
+            for name in names:
+                status, output = run((str(cli), "run", name), work, compiler_env)
+                require(status != 0, f"Vix accepted invalid C++20 example {name} with {compiler}", output)
+                require(f"error[{expected[name]}]" in output,
+                        f"Vix lost {compiler} classification for {name}", output)
+                if name in ("error2.cpp", "no_type_named.cpp"):
+                    require("Include the header that declares this name" not in output,
+                            f"Vix guessed a missing header for {name}", output)
+                if name == "no_type_named.cpp":
+                    require(output.count("error[") == 2 and "error[C1002]" in output and
+                            "related (compiler note):" in output,
+                            f"Vix lost {compiler} instantiation context or an independent error", output)
+                if name == "substitution_failure.cpp":
+                    require("substitution fail" in output and
+                            "related (compiler note):" in output,
+                            f"Vix lost {compiler} substitution evidence", output)
+                    if compiler == "g++":
+                        require(output.count("error[") == 2 and "error[C4004]" in output and
+                                "In substitution of" in output and "required from here" in output,
+                                "Vix lost GCC substitution context or independent finding", output)
+                if name == "template_argument_mismatch.cpp":
+                    require("related (compiler note):" in output,
+                            f"Vix lost {compiler} template-parameter note", output)
         (work / "missing_header.cpp").write_text(
             "#include <missing_vix_header_xyz>\nint main() { return 0; }\n")
         status, output = run((str(cli), "run", "missing_header.cpp"), work, env)
@@ -72,10 +81,41 @@ def main():
         status, output = run((str(cli), "run", "independent_errors.cpp"), work, env)
         require(status != 0 and output.count("error[C1002]") == 4,
                 "Vix suppressed independent compiler errors", output)
+        negative_sources = {
+            "ordinary_overload.cpp": "void f(int, int); void f(double, double); int main() { f(\"text\"); }\n",
+            "argument_count.cpp": "template<class T, class U> struct Pair {}; Pair<int> value;\n",
+            "ordinary_member.cpp": "struct Plain {}; Plain::missing value;\n",
+        }
+        for name, source in negative_sources.items():
+            (work / name).write_text(source)
+        (work / "invalid_member_type.cpp").write_text(
+            "struct Item {};\n"
+            "template<class T> struct Read { using type = typename T::value_type; };\n"
+            "Read<Item>::type value;\n")
+        (work / "unique_copy.cpp").write_text(
+            "#include <memory>\n"
+            "int main() { auto owner = std::make_unique<int>(3); auto copy = owner; }\n")
         for compiler in ("g++", "clang++"):
             executable = shutil.which(compiler)
             if executable is None:
                 continue
+            compiler_env = dict(env, CXX=executable)
+            for name in negative_sources:
+                status, output = run((str(cli), "run", name), work, compiler_env)
+                require(status != 0 and "error[C4" not in output,
+                        f"Vix inferred a template cause for {compiler} {name}", output)
+            status, output = run((str(cli), "run", "ordinary_overload.cpp"), work, compiler_env)
+            require(status != 0 and "error[C3001]" in output,
+                    f"Vix lost ordinary overload classification for {compiler}", output)
+            status, output = run((str(cli), "run", "invalid_member_type.cpp"), work, compiler_env)
+            require(status != 0 and "error[C4004]" in output and
+                    "related (compiler note):" in output,
+                    f"Vix lost instantiated missing-type evidence for {compiler}", output)
+            status, output = run((str(cli), "run", "unique_copy.cpp"), work, compiler_env)
+            ownership_help = "= help: use std::move to transfer ownership or pass the std::unique_ptr by reference"
+            expected_help_count = 1 if compiler == "g++" else 0
+            require(status != 0 and output.count(ownership_help) == expected_help_count,
+                    f"Vix overstated or lost unique_ptr copy evidence for {compiler}", output)
             for name in names:
                 status, output = run((executable, "-std=c++20", "-fsyntax-only", name), work, env)
                 require(status != 0 and ("error:" in output or "fatal error:" in output),

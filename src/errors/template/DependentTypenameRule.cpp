@@ -68,9 +68,10 @@ namespace vix::cli::errors::template_rules
     {
       const std::string &message = err.message;
 
-      return icontains(message, "need") &&
-             icontains(message, "typename") &&
-             icontains(message, "dependent scope");
+      return (icontains(message, "need") &&
+              icontains(message, "typename") &&
+              icontains(message, "dependent scope")) ||
+             icontains(message, "missing 'typename' prior to dependent type name");
     }
 
     std::string suggestion(const vix::cli::errors::CompilerError &) const override

@@ -64,12 +64,15 @@ namespace vix::cli::errors
           message.find("deleted copy constructor") != std::string::npos;
 
       const bool copyClue =
-          message.find("copy") != std::string::npos ||
           message.find("copy constructor") != std::string::npos ||
           message.find("copy assignment") != std::string::npos ||
-          message.find("cannot be copied") != std::string::npos;
+          message.find("cannot be copied") != std::string::npos ||
+          message.find("unique_ptr(const ") != std::string::npos ||
+          std::any_of(err.relatedNotes.begin(), err.relatedNotes.end(),
+              [](const auto &note)
+              { return note.message.find("unique_ptr(const ") != std::string::npos; });
 
-      return deletedFunction || copyClue;
+      return deletedFunction && copyClue;
     }
 
     std::string suggestion(const vix::cli::errors::CompilerError &) const override

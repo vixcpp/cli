@@ -18,8 +18,8 @@
 #include <vix/cli/errors/CompilerError.hpp>
 #include <vix/cli/errors/CompilerDiagnosticPresentation.hpp>
 #include <vix/cli/errors/ErrorContext.hpp>
-#include <vix/cli/errors/ErrorPipeline.hpp>
 #include <vix/cli/errors/RawLogDetectors.hpp>
+#include <vix/cli/errors/RulesFactory.hpp>
 #include <vix/cli/errors/build/BuildErrorDetectors.hpp>
 #include <vix/cli/diagnostics/Catalog.hpp>
 #include <vix/cli/diagnostics/Diagnostic.hpp>
@@ -42,66 +42,6 @@
 namespace
 {
   namespace fs = std::filesystem;
-
-  std::string hint_for_compiler_error(
-      const vix::cli::errors::CompilerError &err,
-      bool confirmedMissingHeader)
-  {
-    const std::string &message = err.message;
-
-    if (confirmedMissingHeader)
-    {
-      return "Check that the header exists and that its directory is listed in include_dirs, target_include_directories, or your compiler include paths.";
-    }
-
-    if (message.find("use of undeclared identifier 'std'") != std::string::npos)
-    {
-      return "Check that the name is declared and visible at this location.";
-    }
-
-    if (message.find("use of undeclared identifier") != std::string::npos)
-    {
-      return "Check the identifier's spelling, declaration, and scope.";
-    }
-
-    if (message.find("has not been declared") != std::string::npos ||
-        message.find("was not declared in this scope") != std::string::npos)
-    {
-      return "Check the identifier's spelling, declaration, and scope.";
-    }
-
-    if (message.find("does not name a type") != std::string::npos)
-    {
-      return "Check that the type is declared and visible at this location.";
-    }
-
-    if (message.find("expected ';'") != std::string::npos)
-    {
-      return "The compiler expected ';' here; inspect this declaration and nearby syntax.";
-    }
-
-    if (message.find("expected primary-expression") != std::string::npos)
-    {
-      return "Check the expression syntax near this location, especially missing operators, parentheses, or variables.";
-    }
-
-    if (message.find("no matching function for call to") != std::string::npos)
-    {
-      return "Check argument types, overloads, const qualifiers, and references.";
-    }
-
-    if (message.find("undefined reference to") != std::string::npos)
-    {
-      return "A symbol is declared but not linked. Check missing .cpp files, libraries, or target_link_libraries.";
-    }
-
-    if (message.find("defined but not used") != std::string::npos)
-    {
-      return "Use or remove the reported definition if appropriate.";
-    }
-
-    return {};
-  }
 
   bool handle_unrecognized_cli_option_as_script_runtime_args(
       std::string_view log)
@@ -253,6 +193,36 @@ namespace
     const auto &message = err.message;
     if (confirmedMissingHeader)
       return "compiler.missing_header";
+    const auto related_reports = [&](std::string_view marker)
+    {
+      return std::any_of(err.relatedNotes.begin(), err.relatedNotes.end(),
+          [&](const auto &note) { return note.message.find(marker) != std::string::npos; });
+    };
+    const bool instantiated = related_reports("In instantiation of") ||
+        related_reports("in instantiation of") ||
+        related_reports("In substitution of") ||
+        related_reports("in substitution of");
+    if (message.find("type/value mismatch at argument") != std::string::npos ||
+        message.find("template argument for non-type template parameter must be an expression") != std::string::npos ||
+        message.find("template argument for template template parameter must be a class template") != std::string::npos)
+      return "compiler.template_argument_kind";
+    if ((message.find("need ") != std::string::npos &&
+         message.find("typename") != std::string::npos &&
+         message.find("dependent scope") != std::string::npos) ||
+        message.find("missing 'typename' prior to dependent type name") != std::string::npos)
+      return "compiler.dependent_typename_missing";
+    if (instantiated &&
+        (message.find("not a class, struct, or union type") != std::string::npos ||
+         (message.find("cannot be used prior to '::'") != std::string::npos &&
+          message.find("has no members") != std::string::npos) ||
+         message.find("no type named ") != std::string::npos))
+      return "compiler.dependent_member_type_invalid";
+    if ((message.find("no matching function for call") != std::string::npos ||
+         message.find("no matching function") != std::string::npos) &&
+        (related_reports("substitution failure") ||
+         related_reports("substitution failed") ||
+         related_reports("deduction/substitution failed")))
+      return "compiler.template_substitution_rejected";
     if (message.find("no matching function for call") != std::string::npos ||
         message.find("no matching function") != std::string::npos)
       return "compiler.no_matching_overload";
@@ -361,14 +331,21 @@ namespace
         related.message = note.message;
         finding.related.push_back(std::move(related));
       }
-      static const vix::cli::errors::ErrorPipeline explanations;
-      const bool missingFileMessage =
-          err.message.find("No such file or directory") != std::string::npos ||
-          err.message.find("file not found") != std::string::npos;
-      auto hint = missingFileMessage && !confirmedMissingHeader ?
-          std::string{} : explanations.suggestion(err);
-      if (hint.empty()) hint = hint_for_compiler_error(err, confirmedMissingHeader);
-      if (!hint.empty()) finding.helps.push_back(hint);
+      // Legacy interpretation rules remain available to their compatibility
+      // callers, but cannot independently invent ordinary CLI help. The same
+      // evidence-scoped catalog that assigns the identity owns its guidance.
+      if (finding.identity != "compiler.unrecognized")
+        if (const auto *entry = d::find_catalog_entry(finding.identity))
+          finding.helps.emplace_back(entry->helpPolicy);
+      if (finding.identity == "compiler.unrecognized")
+      {
+        // The ownership-copy explanation has real GCC native, external and
+        // direct-source parity evidence. Clang needs an explicit copy clue.
+        // all other legacy suggestion matches remain compatibility-only.
+        static const auto ownershipCopy = vix::cli::errors::makeUniquePtrCopyRule();
+        if (ownershipCopy->match(err))
+          finding.helps.push_back(ownershipCopy->suggestion(err));
+      }
       if (!batch.add(std::move(finding))) break;
     }
     if ((warningsOnly || hasError) && !batch.findings.empty())

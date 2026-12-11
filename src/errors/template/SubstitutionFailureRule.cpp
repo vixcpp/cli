@@ -70,9 +70,7 @@ namespace vix::cli::errors::template_rules
 
       return icontains(message, "substitution failure") ||
              icontains(message, "substitution failed") ||
-             icontains(message, "template argument deduction/substitution failed") ||
-             icontains(message, "candidate template ignored") ||
-             icontains(message, "requirements not satisfied");
+             icontains(message, "template argument deduction/substitution failed");
     }
 
     std::string suggestion(const vix::cli::errors::CompilerError &) const override

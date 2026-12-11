@@ -83,9 +83,6 @@ namespace vix::cli::errors::template_rules
         return true;
       }
 
-      if (icontains(message, "type/value mismatch at argument"))
-        return true;
-
       return false;
     }
 

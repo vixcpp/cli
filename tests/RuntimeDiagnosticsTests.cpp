@@ -167,8 +167,28 @@ int main()
     std::cerr.rdbuf(priorOutput);
     expect_contains(ownershipHelp, "std::move to transfer ownership");
     if (!explanationOutput.str().empty()) throw std::runtime_error("data-only rule rendered output");
+    explained.message = "std::unique_ptr<int> operation is deleted";
+    if (vix::cli::errors::makeUniquePtrCopyRule()->match(explained))
+      throw std::runtime_error("deleted unique_ptr operation was mistaken for a copy");
+    explained.message = "call to deleted constructor of 'unique_ptr<int>'";
+    explained.relatedNotes = {{"memory", 1, 1, "unique_ptr(const unique_ptr&) = delete"}};
+    if (!vix::cli::errors::makeUniquePtrCopyRule()->match(explained))
+      throw std::runtime_error("Clang copy-constructor note was lost");
+    explained.relatedNotes.clear();
     explained.message = "template argument deduction/substitution failed";
     expect_contains(explanations.suggestion(explained), "template constraints");
+    explained.message = "candidate template ignored: constraints not satisfied";
+    if (vix::cli::errors::template_rules::makeSubstitutionFailureRule()->match(explained))
+      throw std::runtime_error("constraint rejection was mistaken for substitution failure");
+    explained.message = "type/value mismatch at argument 2";
+    if (vix::cli::errors::template_rules::makeInvalidTemplateTemplateArgumentRule()->match(explained))
+      throw std::runtime_error("value argument mismatch was mistaken for a template-template argument");
+    explained.message = "class Widget has no member named 'typecast'";
+    if (vix::cli::errors::template_rules::makeNoTypeNamedRule()->match(explained))
+      throw std::runtime_error("ordinary missing member was mistaken for a nested type");
+    explained.message = "missing 'typename' prior to dependent type name 'T::value_type'";
+    if (!vix::cli::errors::template_rules::makeDependentTypenameRule()->match(explained))
+      throw std::runtime_error("Clang dependent typename evidence was lost");
     explained.message = "no member named 'await_ready' in 'Task'";
     expect_contains(explanations.suggestion(explained), "define await_ready()");
     explained.message = "constraints not satisfied";

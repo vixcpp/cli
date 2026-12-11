@@ -68,12 +68,8 @@ namespace vix::cli::errors::template_rules
     {
       const std::string &message = err.message;
 
-      return (icontains(message, "no type named") &&
-              icontains(message, "in")) ||
-             (icontains(message, "no type named") &&
-              icontains(message, "value_type")) ||
-             (icontains(message, "has no member named") &&
-              icontains(message, "type"));
+      return icontains(message, "no type named ") &&
+             icontains(message, " in ");
     }
 
     std::string suggestion(const vix::cli::errors::CompilerError &) const override

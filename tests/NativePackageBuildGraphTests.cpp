@@ -119,6 +119,9 @@ namespace
     assert(neutral.valid() && !neutral.cmakeLists);
     const auto graph = generate_package_build_graph(*appManifest.value, projectRoot, lock, materialized);
     assert(graph.valid() && graph.cmakeLists);
+    const auto projected = generate_package_build_graph(*appManifest.value, neutral,
+        vix::engine::SanitizerMode::None);
+    assert(projected.valid() && projected.cmakeLists == graph.cmakeLists);
     assert(neutral.resolvedTargets.size() == graph.resolvedTargets.size());
     assert(graph.cmakeLists->find((projectRoot / "main.cpp").generic_string()) != std::string::npos);
     assert(graph.cmakeLists->find((packageB / "include").generic_string()) != std::string::npos);

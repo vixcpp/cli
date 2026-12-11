@@ -79,15 +79,20 @@ namespace vix::cli::project::native
     const Lockfile &lockfile,
     const std::vector<MaterializedLockedPackage> &packages);
 
-  // Emits CMake source for an already-locked, already-materialized graph. It
-  // performs no acquisition, resolution, writes, or build execution. The
-  // caller owns the separate generated build/source directory policy.
+  // Resolve a locked, materialized graph and emit its CMake compatibility
+  // projection. Performs no acquisition, writes, or build execution.
   [[nodiscard]] PackageBuildGraphResult generate_package_build_graph(
     const NativeProject &project,
     const std::filesystem::path &projectRoot,
     const Lockfile &lockfile,
     const std::vector<MaterializedLockedPackage> &packages,
     vix::engine::SanitizerMode diagnosticMode = vix::engine::SanitizerMode::None);
+
+  // Project an already verified graph for the bounded CMake compatibility
+  // route. Backend selection and generation must consume one resolved graph.
+  [[nodiscard]] PackageBuildGraphResult generate_package_build_graph(
+    const NativeProject &project, PackageBuildGraphResult resolved,
+    vix::engine::SanitizerMode diagnosticMode);
 } // namespace vix::cli::project::native
 
 #endif // VIX_CLI_PROJECT_NATIVE_PACKAGE_BUILD_GRAPH_HPP

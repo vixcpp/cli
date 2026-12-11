@@ -62,6 +62,11 @@ class NativeDefaultInteractive(unittest.TestCase):
             self.assertEqual(unexpected_override.returncode, 0,
                              (unexpected_override.stdout, unexpected_override.stderr))
             self.assertFalse(list((project / ".vix" / "build").rglob("CMakeCache.txt")))
+            cleaned = subprocess.run([VIX, "build", "app", "--clean"], cwd=project,
+                                     env=environment, capture_output=True, timeout=30)
+            self.assertEqual(cleaned.returncode, 0, (cleaned.stdout, cleaned.stderr))
+            self.assertFalse(list((project / ".vix" / "build").glob("*/source")),
+                             "Engine clean recreated an unused generated-CMake source directory")
             artifacts = [path for path in (project / ".vix" / "build").rglob("app")
                          if path.is_file() and os.access(path, os.X_OK)]
             self.assertEqual(len(artifacts), 1, artifacts)

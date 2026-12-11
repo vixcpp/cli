@@ -174,7 +174,10 @@ namespace vix::cli::project::native
         return false;
       }
     }
-    fs::create_directories(context.generatedSourceDir, ec);
+    // The Engine context has no generated CMake source. Keep that directory
+    // only for the CMake-config and non-Linux compatibility route.
+    if (context.generator != "native-engine")
+      fs::create_directories(context.generatedSourceDir, ec);
     if (!ec) fs::create_directories(context.backendDir, ec);
     if (ec)
     {

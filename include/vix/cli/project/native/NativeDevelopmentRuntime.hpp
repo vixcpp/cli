@@ -42,12 +42,6 @@ namespace vix::cli::project::native
     process_execution_failure
   };
 
-  enum class NativeTestRunner
-  {
-    none,
-    executable
-  };
-
   struct NativeTestObservation
   {
     std::string name;
@@ -72,7 +66,6 @@ namespace vix::cli::project::native
     std::optional<std::filesystem::path> artifactPath{};
     // Set only when the private native plan verified that no build tasks ran.
     std::optional<std::string> upToDateTarget{};
-    NativeTestRunner testRunner{NativeTestRunner::none};
     std::string testProjectName{};
     std::vector<NativeTestObservation> testObservations{};
     std::string compatibilityReason{};

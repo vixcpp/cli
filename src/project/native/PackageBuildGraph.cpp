@@ -517,7 +517,14 @@ namespace vix::cli::project::native
     const std::vector<MaterializedLockedPackage> &packages,
     vix::engine::SanitizerMode diagnosticMode)
   {
-    auto result = resolve_package_build_graph(project, projectRoot, lockfile, packages);
+    return generate_package_build_graph(project,
+        resolve_package_build_graph(project, projectRoot, lockfile, packages),
+        diagnosticMode);
+  }
+
+  PackageBuildGraphResult generate_package_build_graph(const NativeProject &project,
+    PackageBuildGraphResult result, vix::engine::SanitizerMode diagnosticMode)
+  {
     if (!result.valid()) return result;
 
     std::ostringstream out;

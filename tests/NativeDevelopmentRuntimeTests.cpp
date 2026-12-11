@@ -262,7 +262,6 @@ namespace
     const auto tested = test_native_project(testRoot.path, std::string{"smoke"}, false, {}, {}, "dev",
         AcquisitionMode::online, &testHooks, Mode::Undefined);
     CHECK(tested.success());
-    CHECK(tested.testRunner == NativeTestRunner::executable);
     CHECK(testConfigured == Mode::Undefined && testBuilt == Mode::Undefined && testExecuted == Mode::Undefined);
     const auto automaticTestMode = vix::cli::commands::resolve_diagnostic_mode(
         vix::cli::commands::DiagnosticCommand::Test, false,
@@ -271,7 +270,6 @@ namespace
         testRoot.path, std::string{"smoke"}, false, {}, {}, "dev",
         AcquisitionMode::online, &testHooks, automaticTestMode);
     CHECK(automaticallyTested.success());
-    CHECK(automaticallyTested.testRunner == NativeTestRunner::executable);
     CHECK(testConfigured == Mode::AddressUndefined && testBuilt == Mode::AddressUndefined &&
            testExecuted == Mode::AddressUndefined);
   }
@@ -629,7 +627,6 @@ namespace
     set_test_phase("registered test execution");
     const auto tested = test_native_project(root.path, std::string{"smoke"}, false, {}, {}, "dev", AcquisitionMode::online, &hooks);
     CHECK(tested.success() && configureCalls == 1 && buildCalls == 1);
-    CHECK(tested.testRunner == NativeTestRunner::executable);
     CHECK(tested.testObservations.size() == 1 && tested.testObservations.front().name == "smoke");
     CHECK(!executed.empty() && executed.front() == (root.path / "unrelated-name").string());
     CHECK(read(root.path / "vix.toml") == before && !fs::exists(root.path / "vix.lock"));
@@ -676,7 +673,6 @@ namespace
                                                 AcquisitionMode::online, &failedTestHooks,
                                                 vix::engine::SanitizerMode::Undefined);
     CHECK(!failedTest.success() && failedTest.code == NativeDevelopmentErrorCode::process_execution_failure);
-    CHECK(failedTest.testRunner == NativeTestRunner::executable);
     CHECK(failedTest.exitCode == 1 && failedTest.testObservations.size() == 1);
     CHECK(failedTest.testObservations.front().exitCode == 4);
     CHECK(failedTest.testObservations.front().stdoutEvidence.find("source.cpp:7:3") != std::string::npos);

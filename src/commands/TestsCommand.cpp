@@ -520,17 +520,11 @@ namespace
         {
           vix::cli::diagnostics::Diagnostic finding;
           finding.identity = "runtime.unrecognized";
-          std::string_view operation = "native test operation";
-          switch (result.testRunner)
-          {
-          case vix::cli::project::native::NativeTestRunner::executable:
-            finding.origin = "native test executable";
-            operation = "native test execution";
-            break;
-          case vix::cli::project::native::NativeTestRunner::none:
-            finding.origin = "native project orchestration";
-            break;
-          }
+          const bool executing = !result.testProjectName.empty();
+          finding.origin = executing ? "native test executable" :
+                                     "native project orchestration";
+          const std::string_view operation = executing ? "native test execution" :
+                                                         "native test operation";
           finding.basis = vix::cli::diagnostics::ClaimBasis::observed;
           finding.title = std::string{operation} + " failed with status " +
               std::to_string(result.exitCode);

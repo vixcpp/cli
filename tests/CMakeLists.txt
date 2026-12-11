@@ -754,6 +754,8 @@ find_package(Threads REQUIRED)
 target_link_libraries(vix_cli_native_development_runtime_tests PRIVATE Threads::Threads)
 add_test(NAME vix_cli_native_development_runtime_tests
   COMMAND vix_cli_native_development_runtime_tests)
+set_tests_properties(vix_cli_native_development_runtime_tests PROPERTIES
+  ENVIRONMENT "VIX_NATIVE_ENGINE_PLANNER=0")
 add_test(NAME vix_cli_native_build_state_clean
   COMMAND ${CMAKE_COMMAND} -E env VIX_NATIVE_ENGINE_PLANNER=0
     bash ${CMAKE_CURRENT_SOURCE_DIR}/NativeBuildStateCleanCliTest.sh ${CMAKE_BINARY_DIR}/vix)

@@ -144,6 +144,14 @@ namespace vix::cli::project::native
       std::optional<project::ProjectSnapshot> snapshot;
     };
 
+    struct VerifiedNativeInputs
+    {
+      NativeProject project;
+      Lockfile lock;
+      std::vector<MaterializedLockedPackage> packages;
+      PackageBuildGraphResult graph;
+    };
+
     NativeDevelopmentResult failure(std::string message, int exitCode = 1,
                                     NativeDevelopmentErrorCode error = NativeDevelopmentErrorCode::project_error,
                                     std::optional<project::ProjectError> projectError = std::nullopt,
@@ -822,34 +830,45 @@ namespace vix::cli::project::native
                                                std::string &diagnostic,
                                                NativeDevelopmentErrorCode &errorCode,
                                                const NativeDevelopmentHooks *hooks,
-                                               bool clean = false)
+                                               bool clean = false,
+                                               const VerifiedNativeInputs *verified = nullptr)
     {
       const fs::path root = fs::absolute(inputRoot).lexically_normal();
-      const auto manifest = parse_native_manifest_file(root / "vix.toml");
-      if (!manifest.valid())
-      {
-        diagnostic = manifest.issues.empty() ? "vix.toml is invalid" : manifest.issues.front().message;
-        if (std::any_of(manifest.issues.begin(), manifest.issues.end(), [](const ParseIssue &issue)
-                        { return issue.fieldPath.starts_with("tests"); }))
-          errorCode = NativeDevelopmentErrorCode::invalid_test_registration;
-        return std::nullopt;
-      }
-      const auto projectValidation = validate_native_project(*manifest.value);
-      if (!projectValidation.valid())
-      {
-        diagnostic = projectValidation.issues.front().message;
-        if (std::any_of(projectValidation.issues.begin(), projectValidation.issues.end(), [](const ValidationIssue &issue)
-                        { return issue.code == ValidationCode::invalid_test; }))
-          errorCode = NativeDevelopmentErrorCode::invalid_test_registration;
-        return std::nullopt;
-      }
-      auto lock = read_lock(root, *manifest.value, diagnostic, errorCode);
-      if (!lock)
-        return std::nullopt;
-
       PreparedNativeBuild prepared;
-      prepared.project = *manifest.value;
-      prepared.lock = *lock;
+      if (verified)
+      {
+        // The compatibility decision already verified this exact locked graph.
+        // Reacquiring packages here could compile a different graph from the
+        // one that selected CMake, or perform redundant materialization work.
+        prepared.project = verified->project;
+        prepared.lock = verified->lock;
+        prepared.packages = verified->packages;
+      }
+      else
+      {
+        const auto manifest = parse_native_manifest_file(root / "vix.toml");
+        if (!manifest.valid())
+        {
+          diagnostic = manifest.issues.empty() ? "vix.toml is invalid" : manifest.issues.front().message;
+          if (std::any_of(manifest.issues.begin(), manifest.issues.end(), [](const ParseIssue &issue)
+                          { return issue.fieldPath.starts_with("tests"); }))
+            errorCode = NativeDevelopmentErrorCode::invalid_test_registration;
+          return std::nullopt;
+        }
+        const auto projectValidation = validate_native_project(*manifest.value);
+        if (!projectValidation.valid())
+        {
+          diagnostic = projectValidation.issues.front().message;
+          if (std::any_of(projectValidation.issues.begin(), projectValidation.issues.end(), [](const ValidationIssue &issue)
+                          { return issue.code == ValidationCode::invalid_test; }))
+            errorCode = NativeDevelopmentErrorCode::invalid_test_registration;
+          return std::nullopt;
+        }
+        auto lock = read_lock(root, *manifest.value, diagnostic, errorCode);
+        if (!lock) return std::nullopt;
+        prepared.project = *manifest.value;
+        prepared.lock = *lock;
+      }
       prepared.projectRoot = root;
       prepared.diagnosticMode = diagnosticMode;
       const auto preset = vix::engine::resolve_builtin_preset(std::string{presetName});
@@ -874,13 +893,18 @@ namespace vix::cli::project::native
         }
       }
 
-      auto acquired = prepare_locked_packages(root, prepared.project, prepared.lock,
-          mode, hooks, diagnostic, errorCode);
-      if (!acquired) return std::nullopt;
-      prepared.packages = std::move(*acquired);
+      if (!verified)
+      {
+        auto acquired = prepare_locked_packages(root, prepared.project, prepared.lock,
+            mode, hooks, diagnostic, errorCode);
+        if (!acquired) return std::nullopt;
+        prepared.packages = std::move(*acquired);
+      }
 
-      const auto graph = generate_package_build_graph(
-          prepared.project, root, prepared.lock, prepared.packages, diagnosticMode);
+      const auto graph = verified
+          ? generate_package_build_graph(prepared.project, verified->graph, diagnosticMode)
+          : generate_package_build_graph(prepared.project, root, prepared.lock,
+                                        prepared.packages, diagnosticMode);
       if (!graph.valid())
       {
         diagnostic = graph.issues.empty() ? "native package build graph is invalid" : graph.issues.front().message;
@@ -1153,8 +1177,7 @@ namespace vix::cli::project::native
       bool engine{false};
       std::string compatibilityReason;
       std::optional<NativeDevelopmentResult> error;
-      std::optional<NativeProject> project;
-      PackageBuildGraphResult graph;
+      std::optional<VerifiedNativeInputs> verified;
     };
 
     NativeBackendDecision select_native_backend(const fs::path &root,
@@ -1191,9 +1214,11 @@ namespace vix::cli::project::native
                                  graph.issues.front().message, 2);
         return decision;
       }
-      for (const auto &package : graph.cmakePackages)
+      decision.verified = VerifiedNativeInputs{*parsed.value, std::move(*lock),
+                                               std::move(*packages), std::move(graph)};
+      for (const auto &package : decision.verified->graph.cmakePackages)
         for (const auto &exported : package.exportedTargets)
-          for (const auto &target : graph.resolvedTargets)
+          for (const auto &target : decision.verified->graph.resolvedTargets)
             if (std::any_of(target.resolvedUses.begin(), target.resolvedUses.end(),
                 [&](const auto &use) { return use.target == exported; }))
             {
@@ -1219,8 +1244,6 @@ namespace vix::cli::project::native
               return decision;
             }
       decision.engine = true;
-      decision.project = *parsed.value;
-      decision.graph = std::move(graph);
       return decision;
     }
 
@@ -1290,7 +1313,8 @@ namespace vix::cli::project::native
       if (clean && !reset_native_build_state_context(context, diagnostic))
         return failure(std::move(diagnostic), 1, NativeDevelopmentErrorCode::build_failure);
       const char *sdk = vix::env::legacy::getenv("VIX_SELECTED_SDK_PREFIX");
-      auto plan = plan_resolved_native_graph(*backend.project, backend.graph, root, context.backendDir,
+      auto plan = plan_resolved_native_graph(backend.verified->project, backend.verified->graph,
+          root, context.backendDir,
           compiler, identity, profile, diagnosticMode, target,
           sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi);
       if (!plan.valid())
@@ -1374,7 +1398,8 @@ namespace vix::cli::project::native
       return build_native_with_engine(root, target, jobs, preset, diagnosticMode, clean, backend, hooks);
     std::string diagnostic;
     NativeDevelopmentErrorCode errorCode{NativeDevelopmentErrorCode::project_error};
-    auto prepared = prepare(root, mode, preset, diagnosticMode, diagnostic, errorCode, hooks, clean);
+    auto prepared = prepare(root, mode, preset, diagnosticMode, diagnostic, errorCode, hooks,
+                            clean, backend.verified ? &*backend.verified : nullptr);
     if (!prepared)
     {
       auto result = failure(std::move(diagnostic), 1, errorCode);
@@ -1397,7 +1422,7 @@ namespace vix::cli::project::native
     if (backend.engine)
     {
       std::vector<std::string> runnable;
-      for (const auto &candidate : backend.project->targets)
+      for (const auto &candidate : backend.verified->project.targets)
         if (candidate.kind == TargetKind::executable) runnable.push_back(candidate.name);
       std::optional<std::string> selected = target;
       if (!selected)
@@ -1416,7 +1441,8 @@ namespace vix::cli::project::native
     }
     std::string preparationDiagnostic;
     NativeDevelopmentErrorCode errorCode{NativeDevelopmentErrorCode::project_error};
-    auto prepared = prepare(root, mode, preset, diagnosticMode, preparationDiagnostic, errorCode, hooks);
+    auto prepared = prepare(root, mode, preset, diagnosticMode, preparationDiagnostic, errorCode,
+                            hooks, false, backend.verified ? &*backend.verified : nullptr);
     if (!prepared)
     {
       auto result = failure(std::move(preparationDiagnostic), 1, errorCode);
@@ -1694,7 +1720,6 @@ namespace vix::cli::project::native
     }
     const auto executed = vix::engine::Engine{}.execute(options);
     NativeDevelopmentResult result = success();
-    result.testRunner = NativeTestRunner::executable;
     result.testProjectName = parsed.value->name;
     result.compatibilityReason = std::move(compatibilityReason);
     std::map<std::string, const vix::engine::BuildTaskResult *> byId;

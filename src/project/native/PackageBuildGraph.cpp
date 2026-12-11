@@ -170,6 +170,10 @@ namespace vix::cli::project::native
       for (const auto &source : target.sources)
         out << "\n  " << bracket((root / std::filesystem::path{source}).lexically_normal().generic_string());
       out << ")\n";
+      if (target.kind == TargetKind::executable ||
+          target.kind == TargetKind::shared_library)
+        out << "set_property(TARGET " << generatedName
+            << " PROPERTY BUILD_RPATH_USE_ORIGIN TRUE)\n";
 
       const auto standard = target.cxxStandard ? target.cxxStandard : projectStandard;
       if (standard)

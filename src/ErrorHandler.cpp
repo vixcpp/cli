@@ -77,7 +77,7 @@ namespace
 
     if (message.find("expected ';'") != std::string::npos)
     {
-      return "Add the missing semicolon, often on the previous line.";
+      return "The compiler expected ';' here; inspect this declaration and nearby syntax.";
     }
 
     if (message.find("expected primary-expression") != std::string::npos)
@@ -87,13 +87,6 @@ namespace
 
     if (message.find("no matching function for call to") != std::string::npos)
     {
-      const bool isVixJson =
-          message.find("vix::http::ResponseWrapper::json") != std::string::npos ||
-          message.find("ResponseWrapper::json") != std::string::npos;
-
-      if (isVixJson)
-        return "Response::json() expects one JSON value, not key/value arguments.";
-
       return "Check argument types, overloads, const qualifiers, and references.";
     }
 
@@ -104,7 +97,7 @@ namespace
 
     if (message.find("defined but not used") != std::string::npos)
     {
-      return "Remove the unused function or mark it intentionally unused.";
+      return "Use or remove the reported definition if appropriate.";
     }
 
     return {};

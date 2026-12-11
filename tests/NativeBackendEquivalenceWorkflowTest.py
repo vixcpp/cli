@@ -113,9 +113,10 @@ def inspect_artifacts(project, backend, records, environment):
                                    capture_output=True, timeout=30)
         finally:
             hidden.rename(executable.parent)
-        if backend == 'private':
-            require(moved.returncode == 0 and 'EQUIV=46' in moved.stdout,
-                    f"private relocated executable failed: {moved.stderr}")
+        require(moved.returncode == 0 and 'EQUIV=46' in moved.stdout,
+                f"{backend}: relocated executable failed: {moved.stderr}")
+        require('$ORIGIN' in dynamic and str(project) not in dynamic,
+                f"{backend}: executable retained an absolute development runpath")
         artifacts.append(dict(executable=str(executable), size=executable.stat().st_size,
                               shared=str(shared), runpath=next(
                                   (line.strip() for line in dynamic.splitlines()
@@ -263,6 +264,12 @@ sources=["network.cpp"]
 [targets.sdk]
 private=["Network"]
 [[targets]]
+name="combined"
+kind="executable"
+sources=["combined.cpp"]
+[targets.sdk]
+private=["Files", "Network"]
+[[targets]]
 name="concurrency"
 kind="executable"
 sources=["concurrency.cpp"]
@@ -303,6 +310,17 @@ private=["tls_shared"]
                      'shared_tls', 'shared_tls_main'):
             shutil.copy2(fixture / (name + '.cpp'), project / (name + '.cpp'))
         shutil.copy2(http_source, project / 'http.cpp')
+        (project / 'combined.cpp').write_text(
+            '#include <vix/files/Files.hpp>\n'
+            '#include <vix/network/Address.hpp>\n'
+            '#include <iostream>\n'
+            'int main() {\n'
+            '  auto path = vix::files::Path::from_utf8("combined.txt");\n'
+            '  if (!path || !vix::files::write_utf8(path.value(), "ok", '
+            'vix::files::WriteOptions::create_or_replace())) return 1;\n'
+            '  auto address = vix::network::Address::parse("127.0.0.1");\n'
+            '  if (!address || !vix::files::remove_file(path.value())) return 2;\n'
+            '  std::cout << "COMBINED_OK\\n";\n}\n')
         https_path = project / 'src/http/tests/https_public_api_test.cpp'
         https_path.parent.mkdir(parents=True)
         shutil.copy2(repository / 'domains/http/tests/https_public_api_test.cpp',
@@ -322,6 +340,7 @@ private=["tls_shared"]
                                ('files', 'FILES_OK'),
                                ('process', 'PROCESS_OK'),
                                ('network', 'NETWORK_OK'),
+                               ('combined', 'COMBINED_OK'),
                                ('concurrency', 'CONCURRENCY_OK'),
                                ('http', None),
                                ('https', None),
@@ -333,7 +352,7 @@ private=["tls_shared"]
                 project, environment, marker)
 
         observed = {}
-        for target in ('standard', 'files', 'process', 'network',
+        for target in ('standard', 'files', 'process', 'network', 'combined',
                        'concurrency', 'http', 'https', 'libtls_shared.so'):
             paths = [path for path in (project / '.vix/build').rglob(target)
                      if path.is_file()]

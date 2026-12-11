@@ -18,6 +18,7 @@ namespace
   {
   public:
     PublicationTransportStatus response{PublicationTransportStatus::accepted};
+    std::string responseDiagnostic;
     int calls{0};
     std::string endpoint;
     std::string token;
@@ -30,7 +31,7 @@ namespace
       endpoint = url;
       token = bearer;
       submission = value;
-      return {response, {}};
+      return {response, responseDiagnostic};
     }
   };
 
@@ -117,18 +118,27 @@ namespace
     transport.response = PublicationTransportStatus::already_exists_same_content;
     assert(submit_package_publication(fixture.root, directory, tokenLookup, transport).valid());
     transport.response = PublicationTransportStatus::unauthorized;
+    transport.responseDiagnostic = "secret-token";
     const auto unauthorized = submit_package_publication(fixture.root, directory, tokenLookup, transport);
     assert(unauthorized.code == PackagePublicationErrorCode::unauthorized);
     assert(unauthorized.diagnostic.find("secret-token") == std::string::npos);
+    transport.responseDiagnostic.clear();
     transport.response = PublicationTransportStatus::version_conflict;
     assert(submit_package_publication(fixture.root, directory, tokenLookup, transport).code ==
       PackagePublicationErrorCode::version_conflict);
     transport.response = PublicationTransportStatus::content_mismatch;
     assert(submit_package_publication(fixture.root, directory, tokenLookup, transport).code ==
       PackagePublicationErrorCode::content_mismatch);
+    transport.response = PublicationTransportStatus::registry_error;
+    transport.responseDiagnostic = "Registry authority returned HTTP status 503";
+    const auto unavailable = submit_package_publication(fixture.root, directory, tokenLookup, transport);
+    assert(unavailable.code == PackagePublicationErrorCode::registry_error);
+    assert(unavailable.diagnostic.find("HTTP status 503") != std::string::npos);
     transport.response = PublicationTransportStatus::transport_error;
-    assert(submit_package_publication(fixture.root, directory, tokenLookup, transport).code ==
-      PackagePublicationErrorCode::transport_error);
+    transport.responseDiagnostic = "publication HTTPS request failed";
+    const auto disconnected = submit_package_publication(fixture.root, directory, tokenLookup, transport);
+    assert(disconnected.code == PackagePublicationErrorCode::transport_error);
+    assert(disconnected.diagnostic.find("HTTPS request failed") != std::string::npos);
     assert(fixture.read("vix.toml") == manifest && fixture.read("vix.lock") == lock);
   }
 
@@ -184,6 +194,14 @@ namespace
     assert(result.submission->identity.registry == "acme");
     assert(transport.endpoint == "https://packages.acme.example/v1");
     assert(transport.token == "acme-token" && requested == "ACME_VIX_TOKEN");
+    for (const auto endpoint : {"https://registry.example/v1?", "https://registry.example/v1#"})
+    {
+      fixture.write(".vix/publishing.toml",
+        "format = 1\n[registries.vix]\nendpoint = \"" + std::string{endpoint} +
+        "\"\ntoken_env = \"VIX_REGISTRY_TOKEN\"\n");
+      const auto invalid = load_registry_publication_directory(fixture.root / ".vix/publishing.toml");
+      assert(!invalid.valid() && invalid.code == PackagePublicationErrorCode::publication_config_invalid);
+    }
   }
 
   void git_only_contract_is_not_publishable()

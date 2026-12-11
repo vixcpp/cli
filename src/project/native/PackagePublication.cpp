@@ -42,7 +42,7 @@ namespace vix::cli::project::native
       try
       {
         const auto parsed = vix::requests::Url::parse(endpoint);
-        if (!parsed.is_https() || parsed.host().empty() || !parsed.query().empty() || !parsed.fragment().empty())
+        if (!parsed.is_https() || parsed.host().empty() || endpoint.find_first_of("?#") != std::string::npos)
           return false;
         const auto schemeEnd = endpoint.find("://");
         if (schemeEnd == std::string::npos) return false;
@@ -289,7 +289,12 @@ namespace vix::cli::project::native
         return prepared;
       }
       const auto code = command_error(response.status);
-      return failure(code, publication_status_message(response.status), std::move(prepared.submission));
+      auto diagnostic = publication_status_message(response.status);
+      if (!response.diagnostic.empty() &&
+          (response.status == PublicationTransportStatus::transport_error ||
+           response.status == PublicationTransportStatus::registry_error))
+        diagnostic += ": " + response.diagnostic;
+      return failure(code, std::move(diagnostic), std::move(prepared.submission));
     }
   }
 

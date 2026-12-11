@@ -5,6 +5,7 @@
 #define VIX_CLI_PROJECT_NATIVE_NATIVE_DEPENDENCY_MUTATION_HPP
 
 #include <filesystem>
+#include <cstddef>
 #include <system_error>
 #include <optional>
 #include <string>
@@ -91,10 +92,26 @@ namespace vix::cli::project::native
     std::string message;
   };
 
+  enum class NativeDependencyMutationAction { none, added, removed, updated };
+
+  struct NativeDependencyChange
+  {
+    std::string package;
+    std::string before;
+    std::string after;
+  };
+
   struct NativeDependencyMutationResult
   {
     bool succeeded{false};
     std::vector<NativeDependencyMutationIssue> issues;
+    NativeDependencyMutationAction action{NativeDependencyMutationAction::none};
+    std::string alias;
+    std::string resolved;
+    std::vector<std::string> exports;
+    std::string associatedTarget;
+    std::vector<NativeDependencyChange> changes;
+    std::size_t unchanged{0};
     [[nodiscard]] bool valid() const noexcept { return succeeded && issues.empty(); }
   };
 
@@ -113,7 +130,8 @@ namespace vix::cli::project::native
     [[nodiscard]] NativeDependencyMutationResult update();
   private:
     [[nodiscard]] NativeDependencyMutationResult resolve_and_commit(
-      NativeProject candidate, bool writeManifest);
+      NativeProject candidate, bool writeManifest,
+      std::optional<std::string> addedAlias = std::nullopt);
     [[nodiscard]] NativeDependencyMutationResult commit_empty(NativeProject candidate);
     std::filesystem::path root_;
     PackageMetadataSource &onlineMetadata_;

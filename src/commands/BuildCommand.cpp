@@ -18,6 +18,7 @@
 #include <vix/cli/Style.hpp>
 #include <vix/cli/cache/ArtifactCache.hpp>
 #include <vix/cli/commands/BuildCommand.hpp>
+#include "AdvancedArgumentGroups.hpp"
 #include <vix/cli/commands/DiagnosticMode.hpp>
 #include <vix/cli/build/BuildGraph.hpp>
 #include <vix/cli/build/BuildScheduler.hpp>
@@ -5495,8 +5496,17 @@ namespace vix::commands::BuildCommand
       const std::atomic<bool> *stopRequested = nullptr)
   {
     std::vector<std::string> publicArgs;
-    if (publicInterface && !normalize_public_build_arguments(args, publicArgs))
-      return 2;
+    if (publicInterface)
+    {
+      const auto grouped = vix::commands::detail::normalize_advanced_argument_groups(args);
+      if (!grouped.valid())
+      {
+        error(grouped.error, vix::cli::diagnostics::Category::arguments);
+        return 2;
+      }
+      if (!normalize_public_build_arguments(grouped.arguments, publicArgs))
+        return 2;
+    }
     int parseExit = 0;
     vix::cli::commands::DiagnosticRequest diagnosticRequest;
     process::Options opt = parse_args_or_exit(
@@ -5652,10 +5662,11 @@ namespace vix::commands::BuildCommand
       ? std::optional<vix::cli::project::native::NativeDevelopmentResult>{}
       : vix::cli::project::dispatch_native_build(
           projectLocation, requestedBuildTarget, opt.jobs, opt.preset,
-          [diagnosticMode = opt.sanitizerMode, clean = opt.clean, quiet = opt.quiet](const vix::cli::project::ProjectLocation &location,
+          [diagnosticMode = opt.sanitizerMode, clean = opt.clean, quiet = opt.quiet, verbose = opt.verbose](const vix::cli::project::ProjectLocation &location,
              const std::optional<std::string> &target, int jobs, std::string_view preset)
           {
             vix::cli::project::native::NativeDevelopmentHooks hooks;
+            hooks.showInternalTaskIdentities = verbose;
             if (!quiet)
               hooks.engineEvent = [](const vix::engine::Event &event)
               {
@@ -6609,9 +6620,10 @@ namespace vix::commands::BuildCommand
     out << "  -q, --quiet               Reduce command output\n";
     out << "  -h, --help                Show this help\n";
     out << "\nAdvanced:\n";
-    out << "  -m, --cmake <arg>         One configure argument for external CMake projects\n";
-    out << "  -c, --compiler-arg <arg>  One compiler argument for a single source file\n";
-    out << "  -l, --linker-arg <arg>    One linker argument for a single source file\n";
+    out << "  -m, --cmake <args...>    Configure arguments for external CMake projects\n";
+    out << "  -c, --compiler <args...> Compiler arguments for one source file\n";
+    out << "  -l, --linker <args...>   Linker arguments for one source file\n";
+    out << "  Groups end at another group or Vix option; use -c=<arg> for collisions.\n";
     out << "\nDiagnostics:\n";
     out << "  Diagnostics are off by default; select a mode explicitly.\n";
     out << "  --san                     ASan + UBSan\n";

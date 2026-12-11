@@ -236,7 +236,9 @@ namespace vix::cli::project::native
       if (!project.tests.empty()) root.insert("tests", std::move(tests));
       std::ostringstream output;
       output << root;
-      return output.str();
+      std::string text = output.str();
+      if (text.empty() || text.back() != '\n') text.push_back('\n');
+      return text;
     }
 
     NativeProjectMutationResult mutation_failure(NativeProjectMutationErrorCode code,

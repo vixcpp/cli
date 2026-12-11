@@ -492,6 +492,7 @@ def run_reference_e2e(cli: pathlib.Path, signer: pathlib.Path) -> None:
                                     capture_output=True, timeout=40)
             if result.returncode != 0:
                 raise AssertionError("vix publish failed: " + result.stdout + result.stderr)
+            assert result.stdout.startswith("Published acme/answer@1.0.0 (")
             assert len(authority.releases[("acme", "answer")]) == 1
             release = authority.releases[("acme", "answer")][0]
             object_path = authority.root / f"objects/sha256/{release['content_id'][7:9]}/{release['content_id'][9:]}"
@@ -505,6 +506,10 @@ def run_reference_e2e(cli: pathlib.Path, signer: pathlib.Path) -> None:
             retry = subprocess.run([str(cli), "publish"], cwd=publisher, env=env, text=True,
                                    capture_output=True, timeout=40)
             assert retry.returncode == 0
+            assert retry.stdout.startswith("Up to date acme/answer@1.0.0 (")
+            quiet_retry = subprocess.run([str(cli), "--quiet", "publish"], cwd=publisher,
+                                         env=env, text=True, capture_output=True, timeout=40)
+            assert quiet_retry.returncode == 0 and quiet_retry.stdout == ""
             env["VIX_TEST_TOKEN"] = "wrong-token"
             unauthorized = subprocess.run([str(cli), "publish"], cwd=publisher, env=env, text=True,
                                            capture_output=True, timeout=40)
@@ -572,9 +577,9 @@ def run_reference_e2e(cli: pathlib.Path, signer: pathlib.Path) -> None:
                                      capture_output=True, timeout=60)
             if install.returncode != 0:
                 raise AssertionError("vix install failed: " + install.stdout + install.stderr)
-            with (consumer / "vix.toml").open("a") as manifest_file:
-                manifest_file.write('\n[[targets.package-uses]]\npackage = "answer"\ntarget = "core"\n'
-                                    'visibility = "private"\n')
+            manifest = (consumer / "vix.toml").read_text()
+            assert "[[targets.package-uses]]" in manifest and "package = 'answer'" in manifest
+            assert "target = 'core'" in manifest and manifest.endswith("\n")
             build = subprocess.run([str(cli), "build", "app"], cwd=consumer, env=env, text=True,
                                    capture_output=True, timeout=60)
             if build.returncode != 0:

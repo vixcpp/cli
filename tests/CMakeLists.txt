@@ -789,6 +789,9 @@ if (UNIX)
 endif()
 add_test(NAME vix_cli_run_advanced_options_contract
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/contracts/run/RunAdvancedOptionsContractTest.sh ${CMAKE_BINARY_DIR}/vix)
+add_executable(vix_cli_advanced_argument_groups_tests AdvancedArgumentGroupsTests.cpp)
+add_test(NAME vix_cli_advanced_argument_groups_tests
+  COMMAND vix_cli_advanced_argument_groups_tests)
 add_test(NAME vix_cli_external_cmake_build_state
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/ExternalCMakeBuildStateCliTest.sh ${CMAKE_BINARY_DIR}/vix)
 if(UNIX)

@@ -422,7 +422,7 @@ namespace
     const auto nativeTests = vix::cli::project::dispatch_native_tests(
       discovered, opt.exactTestName, opt.list, opt.ctestArgs, opt.testPattern,
       resolve_preset_name(),
-      [diagnosticMode = opt.diagnosticMode, quiet = opt.quiet, failFast = opt.failFast](const vix::cli::project::ProjectLocation &location,
+      [diagnosticMode = opt.diagnosticMode, quiet = opt.quiet, failFast = opt.failFast, verbose = opt.verbose](const vix::cli::project::ProjectLocation &location,
          const std::optional<std::string> &testName, bool listOnly,
          const std::vector<std::string> &ctestArguments, std::string_view testPattern,
          std::string_view preset)
@@ -431,6 +431,7 @@ namespace
             ? std::string{}
             : literal_ctest_filter(std::string(testPattern));
         vix::cli::project::native::NativeDevelopmentHooks hooks;
+        hooks.showInternalTaskIdentities = verbose;
         hooks.stopRequested = &g_stop;
         if (!quiet) hooks.engineEvent = [](const vix::engine::Event &event)
         {

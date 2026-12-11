@@ -12,10 +12,10 @@ add_executable(app main.cpp)
 CMAKE
 printf 'int main() { return 0; }\n' >"$PROJECT/main.cpp"
 help="$($VIX_BIN build --help)"
-for option in --dir --jobs --clean --platform --release --verbose --quiet --cmake --compiler-arg --linker-arg --san --asan --ubsan --tsan; do
+for option in --dir --jobs --clean --platform --release --verbose --quiet --cmake --compiler --linker --san --asan --ubsan --tsan; do
   grep -Fq -- "$option" <<<"$help" || { echo "build help omits $option" >&2; exit 1; }
 done
-for option in --debug --debug-log --graph-executor --heartbeat --no-heartbeat --linker --launcher --targets --managed-sdk --preset --build-target --sysroot; do
+for option in --debug --debug-log --graph-executor --heartbeat --no-heartbeat --launcher --targets --managed-sdk --preset --build-target --sysroot; do
   if "$VIX_BIN" build "$option" >/dev/null 2>&1; then echo "retired build option accepted: $option" >&2; exit 1; fi
 done
 "$VIX_BIN" build app --dir "$PROJECT" >/dev/null

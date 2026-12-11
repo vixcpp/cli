@@ -12,8 +12,8 @@ listed as supported syntax.
 | run | `--cwd` |
 | run | `--env` |
 | run | `--cmake` |
-| run | `--compiler-arg` |
-| run | `--linker-arg` |
+| run | `--compiler` |
+| run | `--linker` |
 | run | `--san` |
 | run | `--asan` |
 | run | `--ubsan` |
@@ -31,8 +31,8 @@ listed as supported syntax.
 | build | `--verbose` |
 | build | `--quiet` |
 | build | `--cmake` |
-| build | `--compiler-arg` |
-| build | `--linker-arg` |
+| build | `--compiler` |
+| build | `--linker` |
 | build | `--san` |
 | build | `--asan` |
 | build | `--ubsan` |

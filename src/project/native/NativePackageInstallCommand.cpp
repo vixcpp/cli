@@ -231,10 +231,15 @@ namespace vix::cli::project::native
         const auto reused = std::count_if(
             result.materializations.begin(), result.materializations.end(),
             [](const auto &entry) { return entry.state == PackageMaterializationState::reused; });
-        std::cout << "Installed " << result.materializations.size()
-                  << " locked package(s): " << acquired << " content acquired and verified, "
-                  << result.content.size() - static_cast<std::size_t>(acquired)
-                  << " verified content reused; " << reused << " materializations reused.\n";
+        if (acquired == 0 && static_cast<std::size_t>(reused) == result.materializations.size())
+          std::cout << "Up to date " << result.materializations.size() << " packages"
+                    << (acquisitionMode == AcquisitionMode::offline ? " (offline)" : "") << ".\n";
+        else
+          std::cout << "Installed " << result.materializations.size() << " packages ("
+                    << acquired << " acquired, "
+                    << result.content.size() - static_cast<std::size_t>(acquired)
+                    << " reused)"
+                    << (acquisitionMode == AcquisitionMode::offline ? " (offline)" : "") << ".\n";
       }
       return 0;
     }

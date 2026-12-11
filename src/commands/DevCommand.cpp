@@ -1,5 +1,6 @@
 #include <vix/cli/commands/DevCommand.hpp>
 #include <vix/cli/commands/RunCommand.hpp>
+#include "AdvancedArgumentGroups.hpp"
 
 #include <filesystem>
 #include <iostream>
@@ -10,18 +11,24 @@ namespace vix::commands::DevCommand
 {
   int run(const std::vector<std::string> &arguments)
   {
-    for (std::size_t index = 0; index < arguments.size(); ++index)
+    const auto grouped = vix::commands::detail::normalize_advanced_argument_groups(arguments);
+    if (!grouped.valid())
     {
-      if (arguments[index] == "--")
+      vix::cli::style::error(grouped.error, vix::cli::diagnostics::Category::arguments);
+      return 2;
+    }
+    for (std::size_t index = 0; index < grouped.arguments.size(); ++index)
+    {
+      if (grouped.arguments[index] == "--")
         break;
-      const auto &argument = arguments[index];
+      const auto &argument = grouped.arguments[index];
       // Run owns option validation. Only positional input can select source mode;
       // option payloads and the program tail must remain untouched.
       if (argument == "--dir" || argument == "-d" || argument == "--cwd" || argument == "--env" ||
           argument == "--cmake" || argument == "--compiler-arg" || argument == "--linker-arg" ||
           argument == "-m" || argument == "-c" || argument == "-l")
       {
-        if (index + 1 < arguments.size())
+        if (index + 1 < grouped.arguments.size())
           ++index;
         continue;
       }
@@ -35,7 +42,7 @@ namespace vix::commands::DevCommand
         return 2;
       }
     }
-    return vix::commands::RunCommand::run_watched(arguments);
+    return vix::commands::RunCommand::run_watched(grouped.arguments);
   }
 
   int help()
@@ -54,7 +61,8 @@ namespace vix::commands::DevCommand
         << "  -q, --quiet               Reduce command output\n\n"
         << "  -h, --help                Show this help\n\n"
         << "Advanced:\n"
-        << "  -m, --cmake <arg>         One configure argument for external CMake projects\n\n"
+        << "  -m, --cmake <args...>    Configure arguments for external CMake projects\n"
+        << "  Groups end at another group or Vix option; -- starts program arguments.\n\n"
         << "Diagnostics:\n"
         << "  Recommended diagnostics are enabled by default when Vix controls compilation.\n"
         << "  --san                     ASan + UBSan\n"

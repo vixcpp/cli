@@ -14,6 +14,7 @@
 #include <iostream>
 #include <vix/cli/diagnostics/Presentation.hpp>
 #include <vix/cli/Style.hpp>
+#include <vix/cli/util/Ui.hpp>
 #include <iterator>
 #include <string_view>
 #include <system_error>
@@ -284,6 +285,7 @@ namespace vix::cli::project::native
           response.status == PublicationTransportStatus::already_exists_same_content)
       {
         prepared.succeeded = true;
+        prepared.alreadyExists = response.status == PublicationTransportStatus::already_exists_same_content;
         prepared.code = PackagePublicationErrorCode::none;
         prepared.diagnostic = publication_status_message(response.status);
         return prepared;
@@ -513,8 +515,10 @@ namespace vix::cli::project::native
       return 1;
     }
     const auto &submission = *result.submission;
-    std::cout << "Registry accepted " << submission.identity.publisher << '/' << submission.identity.name << '@'
-      << version_text(submission.version) << " (" << submission.contentId.digest() << ")\n";
+    if (!util::quiet_progress)
+      std::cout << (result.alreadyExists ? "Up to date " : "Published ")
+        << submission.identity.publisher << '/' << submission.identity.name << '@'
+        << version_text(submission.version) << " (" << submission.contentId.digest() << ")\n";
     return 0;
   }
 }

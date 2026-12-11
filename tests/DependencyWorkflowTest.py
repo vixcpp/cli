@@ -170,10 +170,11 @@ def main():
         assert not run("install-quiet", "--quiet", "install").stdout
         for index in range(3):
             run(f"install-warm-{index}", "install")
-        # Append a use to the final executable target in the serialized manifest.
+        # A single executable and a single export select the package target.
         manifest = (project / "vix.toml").read_text()
-        manifest += '\n[[targets.package-uses]]\npackage="wrapper"\ntarget="core"\nvisibility="private"\n'
-        (project / "vix.toml").write_text(manifest)
+        assert manifest.count("[[targets.package-uses]]") == 2
+        assert "package = 'wrapper'" in manifest and "package = 'leaf'" in manifest
+        assert manifest.endswith("\n")
         run("build-initial", "build", "app")
         assert (
             b"10"
@@ -285,19 +286,13 @@ def main():
         if cache.exists():
             cache.rename(root / "missing-cache-created")
         (root / "saved-cache").rename(cache)
-        # Preserve shared cached content on root removal; dangling target uses are rejected.
+        # Removing the final simple executable requirement clears its association.
         config.write_bytes(good_config)
         (root / "unavailable-site").rename(authority.root)
-        run(
-            "remove-used-root", "remove", "acme/wrapper", "--registry", "corp", ok=False
-        )
-        assert lock_path.read_bytes() == valid_lock
-        text = (project / "vix.toml").read_text()
-        start = text.index("[[targets.package-uses]]")
-        (project / "vix.toml").write_text(text[:start])
-        (project / "main.cpp").write_text("int main() { return 0; }\n")
         run("remove-final-root", "remove", "acme/wrapper", "--registry", "corp")
         assert not lock_path.exists()
+        assert "[[targets.package-uses]]" not in (project / "vix.toml").read_text()
+        (project / "main.cpp").write_text("int main() { return 0; }\n")
         run("install-empty", "install", "--offline")
         # Actual command lock conflict and replay of an interrupted publication journal.
         import fcntl

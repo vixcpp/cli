@@ -77,6 +77,7 @@ namespace vix::cli::project::native
     PackagePublicationErrorCode code{PackagePublicationErrorCode::transport_error};
     std::optional<PackagePublicationSubmission> submission;
     std::string diagnostic;
+    bool alreadyExists{false};
     [[nodiscard]] bool valid() const noexcept { return succeeded && code == PackagePublicationErrorCode::none; }
   };
 

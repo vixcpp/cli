@@ -149,26 +149,49 @@ def main():
         bcommit = create(b, "b", 20, [("leaf", leaf, "branch", "trunk")], True)
         git(b, "tag", "-a", "release-name", "-m", "annotated")
         create(c, "c", 30, [("leaf", leaf, "tag", "not-a-semver")])
+        multi = root / "repos/multi"
+        create(multi, "multi")
+        (multi / "vix.package.toml").write_text(
+            (multi / "vix.package.toml").read_text()
+            + '[[exports]]\nname="helper"\nproject-target="helper"\n'
+        )
+        commit(multi)
+        ambiguous_exports = root / "ambiguous-exports"
+        run("ambiguous-exports-new", "new", str(ambiguous_exports), cwd=root)
+        many = run("ambiguous-exports-add", "add", multi.as_uri(), cwd=ambiguous_exports)
+        assert b"Exports api, helper" in many.stdout
+        assert "[[targets.package-uses]]" not in (ambiguous_exports / "vix.toml").read_text()
+        ambiguous_targets = root / "ambiguous-targets"
+        run("ambiguous-targets-new", "new", str(ambiguous_targets), cwd=root)
+        (ambiguous_targets / "src/extra.cpp").write_text("int extra(){return 1;}\n")
+        with (ambiguous_targets / "vix.toml").open("a") as manifest_file:
+            manifest_file.write('[[targets]]\nname="extra"\nkind="static"\nsources=["src/extra.cpp"]\n')
+        run("ambiguous-targets-add", "add", leaf.as_uri(), cwd=ambiguous_targets)
+        assert "[[targets.package-uses]]" not in (ambiguous_targets / "vix.toml").read_text()
         run("new", "new", str(project), cwd=root)
         # Generated target name is consumer; use a plain C++ consumer for package behavior.
         (project / "src/main.cpp").write_text(
             '#include <a.hpp>\n#include <b.hpp>\n#include <cstdio>\nint main(){std::printf("%d\\n",a()+b());}\n'
         )
-        run("default-add", "add", a.as_uri())
+        added = run("default-add", "add", a.as_uri())
+        assert b"Added git-a @ " in added.stdout and b"Exports api" in added.stdout
+        assert b"Using api in consumer" in added.stdout
         run("annotated-tag-add", "add", b.as_uri(), "--tag", "release-name")
         run("same-commit-ref", "add", c.as_uri(), "--branch", "trunk")
         lock = project / "vix.lock"
         assert len(tomllib.loads(lock.read_text())["nodes"]) == 4
         run("same-ref-remove", "remove", c.as_uri())
         before = lock.read_bytes()
-        run("deterministic-update", "update")
+        unchanged = run("deterministic-update", "update")
+        assert b"Up to date 0 changed" in unchanged.stdout
         assert lock.read_bytes() == before
         manifest = project / "vix.toml"
-        manifest.write_text(
-            manifest.read_text()
-            + '\n[[targets.package-uses]]\npackage="git-a"\ntarget="api"\nvisibility="private"\n[[targets.package-uses]]\npackage="git-b"\ntarget="api"\nvisibility="private"\n'
-        )
-        run("install-cold", "install")
+        assert manifest.read_text().count("[[targets.package-uses]]") == 2
+        assert "package = 'git-a'" in manifest.read_text()
+        assert "package = 'git-b'" in manifest.read_text()
+        assert manifest.read_text().endswith("\n")
+        installed = run("install-cold", "install")
+        assert b"Installed " in installed.stdout and b"packages (" in installed.stdout
         run("build-diamond", "build")
         assert b"32" in run(
             "production-run-diamond", "run", "--diagnostics=off"
@@ -185,7 +208,8 @@ def main():
             AR=shutil.which("ar"),
             PATH=str(compiler_tools),
         )
-        run("engine-build-diamond", "build", environment=native_engine)
+        engine_build = run("engine-build-diamond", "build", environment=native_engine)
+        assert b"vix_pkg_" not in engine_build.stdout + engine_build.stderr
         assert b"32" in run(
             "engine-run-diamond", "run", "--diagnostics=off", environment=native_engine
         ).stdout.splitlines()
@@ -260,11 +284,7 @@ def main():
             )
             run("sdk-package-add", "add", sdk_repo.as_uri(), cwd=sdk_project)
             sdk_manifest = sdk_project / "vix.toml"
-            sdk_manifest.write_text(
-                sdk_manifest.read_text()
-                + '\n[[targets.package-uses]]\npackage="git-sdkdep"\n'
-                  'target="api"\nvisibility="private"\n'
-            )
+            assert "package = 'git-sdkdep'" in sdk_manifest.read_text()
             run("sdk-package-install", "install", cwd=sdk_project)
             run("sdk-package-production-build", "build", cwd=sdk_project)
             production_sdk_output = run(
@@ -330,11 +350,7 @@ def main():
             run("tls-shared-package-new", "new", str(tls_project), cwd=root)
             run("tls-shared-package-add", "add", tls_repo.as_uri(), cwd=tls_project)
             tls_manifest = tls_project / "vix.toml"
-            tls_manifest.write_text(
-                tls_manifest.read_text()
-                + '\n[[targets.package-uses]]\npackage="git-tlsshared"\n'
-                  'target="api"\nvisibility="private"\n'
-            )
+            assert "package = 'git-tlsshared'" in tls_manifest.read_text()
             (tls_project / "src/main.cpp").write_text(
                 '#include <tlsshared.hpp>\n#include <cstdio>\n'
                 'int main() { if (tlsshared() != 77) return 2; '
@@ -415,7 +431,8 @@ def main():
         (sentinel / "git").chmod(0o755)
         offline = dict(env, PATH=str(sentinel) + os.pathsep + env["PATH"])
         for i in range(3):
-            run(f"offline-{i}", "install", "--offline", environment=offline)
+            offline_result = run(f"offline-{i}", "install", "--offline", environment=offline)
+            assert b"Up to date " in offline_result.stdout and b"(offline)" in offline_result.stdout
         run("production-cached-offline", "build", environment=offline)
         run("engine-cached-offline", "build", environment=native_engine)
         if args.trace:
@@ -453,11 +470,14 @@ def main():
         advanced = commit(leaf)
         run("locked-after-advance", "install")
         assert lock.read_bytes() == before
-        run("update-branch", "update")
+        changed = run("update-branch", "update")
+        assert b"Updated git-leaf" in changed.stdout and initial.encode() in changed.stdout
+        assert advanced.encode() in changed.stdout
         assert advanced in lock.read_text() and initial not in lock.read_text()
         run("install-advanced", "install")
         run("build-advanced", "build")
-        run("engine-build-advanced", "build", environment=native_engine)
+        verbose_engine = run("engine-build-advanced", "build", "--verbose", environment=native_engine)
+        assert b"vix_pkg_" in verbose_engine.stdout + verbose_engine.stderr
         assert b"36" in run(
             "engine-run-advanced", "run", "--diagnostics=off", environment=native_engine
         ).stdout.splitlines()
@@ -489,21 +509,14 @@ def main():
         run("install-deleted-tag", "install")
         assert lock.read_bytes() == locked_before
         git(b, "tag", "release-name", newer)
-        # Retain b; remove only a's target use and root requirement.
-        text = manifest.read_text()
-        start = (
-            text.index("    [[targets.package-uses]]")
-            if "    [[targets.package-uses]]" in text
-            else text.index("[[targets.package-uses]]")
-        )
-        manifest.write_text(
-            text[:start]
-            + '\n[[targets.package-uses]]\npackage="git-b"\ntarget="api"\nvisibility="private"\n'
-        )
+        # The simple executable retains b when a is removed.
         (project / "src/main.cpp").write_text(
             '#include <b.hpp>\n#include <cstdio>\nint main(){std::printf("%d\\n",b());}\n'
         )
-        run("remove-a", "remove", a.as_uri())
+        removed = run("remove-a", "remove", a.as_uri())
+        assert b"Removed git-a" in removed.stdout
+        assert "package = 'git-a'" not in manifest.read_text()
+        assert "package = 'git-b'" in manifest.read_text()
         run("install-remaining", "install")
         run("build-remaining", "build")
         assert (

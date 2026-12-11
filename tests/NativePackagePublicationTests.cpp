@@ -116,7 +116,8 @@ namespace
       "[[exports]]\nname = \"widget\"\nproject-target = \"widget\"\n");
 
     transport.response = PublicationTransportStatus::already_exists_same_content;
-    assert(submit_package_publication(fixture.root, directory, tokenLookup, transport).valid());
+    const auto unchangedPublication = submit_package_publication(fixture.root, directory, tokenLookup, transport);
+    assert(unchangedPublication.valid() && unchangedPublication.alreadyExists);
     transport.response = PublicationTransportStatus::unauthorized;
     transport.responseDiagnostic = "secret-token";
     const auto unauthorized = submit_package_publication(fixture.root, directory, tokenLookup, transport);

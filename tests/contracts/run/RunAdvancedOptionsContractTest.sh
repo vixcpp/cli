@@ -48,6 +48,17 @@ RUN_OUT="$("$VIX_BIN" run "$ROOT/single.cpp" \
   -- --release 2>"$ROOT/single-run.err")" || fail "single-source run arguments failed"
 grep -Fq 'SINGLE=2 ARG=--release' <<<"$RUN_OUT" || fail "compiler args or runtime separator were misrouted"
 test -s "$ROOT/run-link-map.txt" || fail "run linker argument did not reach linker"
+GROUPED_MAP="$ROOT/grouped link map.txt"
+"$VIX_BIN" build "$ROOT/single.cpp" -r -o "$ROOT/grouped-built" \
+  -c -UI2_ORDER -DI2_ORDER=3 -Wall -Wextra -Wpedantic \
+  -l -pthread -lm "-Wl,-Map,$GROUPED_MAP" \
+  >"$ROOT/grouped-build.out" 2>"$ROOT/grouped-build.err" || fail "grouped compiler/linker build failed"
+grep -Fq 'SINGLE=3 ARG=' <<<"$("$ROOT/grouped-built")" || fail "grouped compiler arguments changed order"
+test -s "$GROUPED_MAP" || fail "grouped linker argument containing spaces was lost"
+GROUPED_RUN="$("$VIX_BIN" run "$ROOT/single.cpp" \
+  -c -UI2_ORDER -DI2_ORDER=4 -Wall -Wextra -- --port 8080 \
+  2>"$ROOT/grouped-run.err")" || fail "grouped run arguments failed"
+grep -Fq 'SINGLE=4 ARG=--port' <<<"$GROUPED_RUN" || fail "group or application boundary was incorrect"
 
 # Native project scope checks happen before build-state creation or execution.
 NATIVE="$ROOT/native"
@@ -96,9 +107,9 @@ cat >"$CMAKE/main.cpp" <<'CPP'
 #include <iostream>
 int main() { std::cout << "CMAKE_VALUE=" << VALUE << '\n'; }
 CPP
-"$VIX_BIN" build --dir "$CMAKE" --cmake -DVALUE=1 --cmake=-DVALUE=2 \
+"$VIX_BIN" build --dir "$CMAKE" -m -DVALUE=1 -DVALUE=2 \
   >"$ROOT/cmake-build.out" 2>"$ROOT/cmake-build.err" || fail "external CMake build arguments failed"
-"$VIX_BIN" run app --dir "$CMAKE" --cmake -DVALUE=1 --cmake=-DVALUE=2 \
+"$VIX_BIN" run app --dir "$CMAKE" -m -DVALUE=1 -DVALUE=2 \
   >"$ROOT/cmake-run.out" 2>"$ROOT/cmake-run.err" || fail "external CMake run failed"
 grep -Fq 'CMAKE_VALUE=2' "$ROOT/cmake-run.out" "$ROOT/cmake-run.err" || fail "ordered CMake arguments were not applied"
 assert_no_backend_output "$ROOT/cmake-run.out" "$ROOT/cmake-run.err"

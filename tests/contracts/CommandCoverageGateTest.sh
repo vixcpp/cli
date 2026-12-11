@@ -129,10 +129,10 @@ if [[ -n "$CLI" ]]; then
   if grep -Eq -- '--force|--dir|template|application|CMakeLists' <<<"$new_help"; then
     echo 'New help exposes retired project-creation concepts' >&2; exit 1
   fi
-  for option in '--dir' '--jobs' '--clean' '--platform' '--out' '--release' '--verbose' '--quiet' '--san' '--asan' '--ubsan' '--tsan' '--cmake' '--compiler-arg' '--linker-arg'; do
+  for option in '--dir' '--jobs' '--clean' '--platform' '--out' '--release' '--verbose' '--quiet' '--san' '--asan' '--ubsan' '--tsan' '--cmake' '--compiler' '--linker'; do
     grep -Fq -- "$option" <<<"$build_help" || { echo "Build help omits $option" >&2; exit 1; }
   done
-  for option in '--dir' '--release' '--cwd' '--env' '--verbose' '--quiet' '--' '--san' '--asan' '--ubsan' '--tsan' '--diagnostics=off' '--cmake' '--compiler-arg' '--linker-arg'; do
+  for option in '--dir' '--release' '--cwd' '--env' '--verbose' '--quiet' '--' '--san' '--asan' '--ubsan' '--tsan' '--diagnostics=off' '--cmake' '--compiler' '--linker'; do
     grep -Fq -- "$option" <<<"$run_help" || { echo "Run help omits $option" >&2; exit 1; }
   done
   for option in '--dir' '--release' '--cwd' '--env' '--verbose' '--quiet' '--' '--cmake' '--san' '--asan' '--ubsan' '--tsan' '--diagnostics=off'; do
@@ -145,7 +145,7 @@ if [[ -n "$CLI" ]]; then
   for term in sqlite mysql cloud heartbeat graph-executor managed-sdk cmake-verbose; do
     if grep -Eiq -- "$term" <<<"$build_help"; then echo "Build help exposes internal term: $term" >&2; exit 1; fi
   done
-  for option in --launcher --linker --sysroot --targets --warning-check; do
+  for option in --launcher --sysroot --targets --warning-check; do
     if grep -Eiq -- "(^|[[:space:]])${option}([[:space:]]|$|=)" <<<"$build_help"; then
       echo "Build help exposes retired option: $option" >&2; exit 1
     fi

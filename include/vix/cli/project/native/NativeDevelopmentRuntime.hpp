@@ -97,6 +97,7 @@ namespace vix::cli::project::native
   {
     // Structured Engine lifecycle events stay separate from application output.
     std::function<void(const vix::engine::Event &)> engineEvent;
+    bool showInternalTaskIdentities{false};
     // Optional command-owned cancellation for observed test execution.
     std::atomic<bool> *stopRequested{nullptr};
     // Command boundary supplies the existing interactive owned-child runner.

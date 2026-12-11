@@ -165,7 +165,39 @@ namespace vix::cli::project::native
       if (result.valid())
       {
         if (!util::quiet_progress)
-          std::cout << "Dependency state updated.\n";
+        {
+          switch (result.action)
+          {
+          case NativeDependencyMutationAction::added:
+            std::cout << "  Added " << result.alias << " @ " << result.resolved << '\n';
+            std::cout << "  Exports ";
+            for (std::size_t i = 0; i < result.exports.size(); ++i)
+              std::cout << (i ? ", " : "") << result.exports[i];
+            std::cout << '\n';
+            if (!result.associatedTarget.empty())
+              std::cout << "  Using " << result.exports.front() << " in " << result.associatedTarget << '\n';
+            break;
+          case NativeDependencyMutationAction::removed:
+            std::cout << "  Removed " << result.alias << '\n';
+            break;
+          case NativeDependencyMutationAction::updated:
+            for (const auto &change : result.changes)
+            {
+              if (change.before.empty())
+                std::cout << "  Added " << change.package << " @ " << change.after << '\n';
+              else if (change.after.empty())
+                std::cout << "  Removed " << change.package << " @ " << change.before << '\n';
+              else
+                std::cout << "  Updated " << change.package << " " << change.before << " -> " << change.after << '\n';
+            }
+            std::cout << (result.changes.empty() ? "  Up to date" : "  Finished") << " "
+                      << result.changes.size() << " changed, " << result.unchanged << " unchanged\n";
+            break;
+          case NativeDependencyMutationAction::none:
+            std::cout << "  Up to date dependencies\n";
+            break;
+          }
+        }
         return 0;
       }
       if (!result.issues.empty())

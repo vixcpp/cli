@@ -1337,7 +1337,53 @@ namespace vix::cli::project::native
         options.forwardInterrupts = true;
         options.tasks = plan.tasks;
         if (hooks && hooks->engineEvent)
-          options.onEvent = hooks->engineEvent;
+        {
+          if (hooks->showInternalTaskIdentities)
+            options.onEvent = hooks->engineEvent;
+          else
+          {
+            std::map<std::string, std::string> displayNames;
+            for (const auto &entry : backend.verified->graph.resolvedTargets)
+            {
+              if (entry.packageNodeId.empty()) continue;
+              const auto node = std::find_if(backend.verified->lock.nodes.begin(),
+                backend.verified->lock.nodes.end(), [&](const LockNode &candidate)
+                { return std::visit([&](const auto &value)
+                    { return value.id == entry.packageNodeId; }, candidate); });
+              if (node == backend.verified->lock.nodes.end()) continue;
+              std::string package;
+              if (const auto *registry = std::get_if<RegistryLockNode>(&*node))
+                package = registry->identity.publisher + "/" + registry->identity.name + "@" +
+                  std::to_string(registry->version.major) + "." +
+                  std::to_string(registry->version.minor) + "." +
+                  std::to_string(registry->version.patch);
+              else
+              {
+                const auto &git = std::get<GitLockNode>(*node);
+                const auto slash = git.normalizedRepository.find_last_of("/:");
+                package = git.normalizedRepository.substr(slash == std::string::npos ? 0 : slash + 1) +
+                  "@" + git.commit.substr(0, 8);
+              }
+              displayNames.emplace(entry.buildName, package + "::" + entry.localName);
+            }
+            options.onEvent = [callback = hooks->engineEvent,
+              names = std::move(displayNames)](const vix::engine::Event &event)
+            {
+              vix::engine::Event shown = event;
+              const bool compile = shown.taskId.starts_with("compile:");
+              const bool link = shown.taskId.starts_with("link:");
+              if (compile || link)
+              {
+                const std::size_t start = compile ? 8 : 5;
+                const auto end = shown.taskId.find(':', start);
+                const auto found = names.find(shown.taskId.substr(start, end - start));
+                if (found != names.end())
+                  shown.taskId.replace(start, end - start, found->second);
+              }
+              callback(shown);
+            };
+          }
+        }
         executed = vix::engine::Engine{}.execute(options);
       }
       if (!publish_native_plan_outputs(plan, executed, diagnostic))

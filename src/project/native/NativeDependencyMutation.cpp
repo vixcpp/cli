@@ -55,6 +55,77 @@ namespace vix::cli::project::native
       result.issues.push_back({code, std::move(subject), std::move(message)});
       return result;
     }
+
+    std::string version_text(const Version &version)
+    {
+      std::string text = std::to_string(version.major) + "." +
+        std::to_string(version.minor) + "." + std::to_string(version.patch);
+      if (version.prerelease) text += "-" + *version.prerelease;
+      return text;
+    }
+
+    std::string node_key(const LockNode &node)
+    {
+      if (const auto *registry = std::get_if<RegistryLockNode>(&node))
+        return "registry:" + registry->identity.registry + "/" +
+          registry->identity.publisher + "/" + registry->identity.name;
+      return "git:" + std::get<GitLockNode>(node).normalizedRepository;
+    }
+
+    std::string node_name(const LockNode &node)
+    {
+      if (const auto *registry = std::get_if<RegistryLockNode>(&node))
+        return registry->identity.publisher + "/" + registry->identity.name;
+      const auto &repository = std::get<GitLockNode>(node).normalizedRepository;
+      const auto last = repository.find_last_of("/:");
+      return "git-" + repository.substr(last == std::string::npos ? 0 : last + 1);
+    }
+
+    std::string node_revision(const LockNode &node)
+    {
+      if (const auto *registry = std::get_if<RegistryLockNode>(&node))
+        return version_text(registry->version);
+      return std::get<GitLockNode>(node).commit;
+    }
+
+    const LockNode *node_for_id(const Lockfile &lock, std::string_view id)
+    {
+      const auto found = std::find_if(lock.nodes.begin(), lock.nodes.end(), [&](const LockNode &node)
+        { return std::visit([&](const auto &value) { return value.id == id; }, node); });
+      return found == lock.nodes.end() ? nullptr : &*found;
+    }
+
+    void describe_lock_changes(NativeDependencyMutationResult &result,
+      const std::optional<Lockfile> &before, const Lockfile &after)
+    {
+      for (const auto &node : after.nodes)
+      {
+        const auto key = node_key(node);
+        const LockNode *old = nullptr;
+        if (before)
+          for (const auto &candidate : before->nodes)
+            if (node_key(candidate) == key) { old = &candidate; break; }
+        const auto revision = node_revision(node);
+        if (old && node_revision(*old) == revision)
+          ++result.unchanged;
+        else
+          result.changes.push_back({node_name(node), old ? node_revision(*old) : std::string{}, revision});
+      }
+      if (before)
+        for (const auto &node : before->nodes)
+          if (std::none_of(after.nodes.begin(), after.nodes.end(), [&](const LockNode &candidate)
+              { return node_key(candidate) == node_key(node); }))
+            result.changes.push_back({node_name(node), node_revision(node), {}});
+    }
+
+    void detach_simple_executable_use(NativeProject &project, std::string_view alias)
+    {
+      if (project.targets.size() != 1 || project.targets.front().kind != TargetKind::executable)
+        return;
+      auto &uses = project.targets.front().packageUses;
+      std::erase_if(uses, [&](const PackageTargetUse &use)
+        { return use.requirementAlias == alias; });
+    }
   }
 
   NativeProjectStateTransaction::NativeProjectStateTransaction(fs::path projectRoot,
@@ -287,12 +358,13 @@ namespace vix::cli::project::native
         NativeDependencyMutationCode::project_not_found, manifestPath.string(),
         parsed.issues.empty() ? "native project manifest is unavailable" : parsed.issues.front().message);
     auto candidate = std::move(*parsed.value);
+    const auto alias = requirement.alias;
     const auto mutation = add_root_package_requirement(candidate, std::move(requirement));
     if (!mutation.valid())
       return mutation_failure(mutation.issues.front().code == NativeProjectMutationErrorCode::duplicate_requirement_alias
         ? NativeDependencyMutationCode::requirement_already_exists : NativeDependencyMutationCode::invalid_requirement,
         mutation.issues.front().subject, mutation.issues.front().message);
-    return resolve_and_commit(std::move(candidate), true);
+    return resolve_and_commit(std::move(candidate), true, alias);
   }
 
   NativeDependencyMutationResult NativeDependencyMutationService::remove(std::string_view rootAlias)
@@ -308,14 +380,16 @@ namespace vix::cli::project::native
         NativeDependencyMutationCode::project_not_found, manifestPath.string(),
         parsed.issues.empty() ? "native project manifest is unavailable" : parsed.issues.front().message);
     auto candidate = std::move(*parsed.value);
+    detach_simple_executable_use(candidate, rootAlias);
     const auto mutation = remove_root_package_requirement(candidate, rootAlias);
     if (!mutation.valid())
       return mutation_failure(mutation.issues.front().code == NativeProjectMutationErrorCode::requirement_not_found
         ? NativeDependencyMutationCode::requirement_not_found : NativeDependencyMutationCode::invalid_project,
         mutation.issues.front().subject, mutation.issues.front().message);
-    if (candidate.packages.empty())
-      return commit_empty(std::move(candidate));
-    return resolve_and_commit(std::move(candidate), true);
+    auto result = candidate.packages.empty() ? commit_empty(std::move(candidate)) :
+      resolve_and_commit(std::move(candidate), true);
+    if (result.valid()) { result.action = NativeDependencyMutationAction::removed; result.alias = std::string{rootAlias}; }
+    return result;
   }
 
   NativeDependencyMutationResult NativeDependencyMutationService::remove_identity(const PackageIdentity &identity)
@@ -348,13 +422,15 @@ namespace vix::cli::project::native
         "the requested package identity is not a root requirement");
     const auto alias = found->alias;
     auto candidate = std::move(*parsed.value);
+    detach_simple_executable_use(candidate, alias);
     const auto mutation = remove_root_package_requirement(candidate, alias);
     if (!mutation.valid())
       return mutation_failure(NativeDependencyMutationCode::invalid_requirement, "root requirement",
                               mutation.issues.front().message);
-    if (candidate.packages.empty())
-      return commit_empty(std::move(candidate));
-    return resolve_and_commit(std::move(candidate), true);
+    auto result = candidate.packages.empty() ? commit_empty(std::move(candidate)) :
+      resolve_and_commit(std::move(candidate), true);
+    if (result.valid()) { result.action = NativeDependencyMutationAction::removed; result.alias = alias; }
+    return result;
   }
 
   NativeDependencyMutationResult NativeDependencyMutationService::update()
@@ -378,13 +454,14 @@ namespace vix::cli::project::native
           persisted.issues.empty() ? "could not remove stale lockfile" : persisted.issues.front().message);
       NativeDependencyMutationResult result;
       result.succeeded = true;
+      result.action = NativeDependencyMutationAction::updated;
       return result;
     }
     return resolve_and_commit(std::move(*parsed.value), false);
   }
 
   NativeDependencyMutationResult NativeDependencyMutationService::resolve_and_commit(
-    NativeProject candidate, bool writeManifest)
+    NativeProject candidate, bool writeManifest, std::optional<std::string> addedAlias)
   {
     const auto validation = validate_native_project(candidate);
     if (!validation.valid())
@@ -437,6 +514,49 @@ namespace vix::cli::project::native
       return mutation_failure(NativeDependencyMutationCode::lock_failure,
         lock.issues.empty() ? "vix.lock" : lock.issues.front().identity,
         lock.issues.empty() ? "could not construct a valid lockfile" : lock.issues.front().message);
+    std::optional<PackageContract> addedContract;
+    std::string addedRevision;
+    if (addedAlias)
+    {
+      const auto root = std::find_if(lock.value->roots.begin(), lock.value->roots.end(),
+        [&](const LockRoot &entry) { return entry.alias == *addedAlias; });
+      const auto requirement = std::find_if(candidate.packages.begin(), candidate.packages.end(),
+        [&](const PackageRequirement &entry) { return entry.alias == *addedAlias; });
+      const LockNode *selected = root == lock.value->roots.end() ? nullptr :
+        node_for_id(*lock.value, root->node);
+      if (selected && requirement != candidate.packages.end())
+      {
+        addedRevision = node_revision(*selected);
+        if (const auto *registry = std::get_if<RegistryLockNode>(selected))
+        {
+          for (const auto &release : metadata.catalog->registry_candidates(registry->identity))
+            if (release.version == registry->version) { addedContract = release.contract; break; }
+        }
+        else
+        {
+          const auto &git = std::get<GitLockNode>(*selected);
+          const auto &declared = std::get<GitRequirement>(requirement->source);
+          for (const auto &release : metadata.catalog->git_resolutions(
+                 git.normalizedRepository, declared.revision))
+            if (release.commit == git.commit) { addedContract = release.contract; break; }
+        }
+      }
+      if (!addedContract)
+        return mutation_failure(NativeDependencyMutationCode::metadata_failure, *addedAlias,
+          "resolved package contract is unavailable for dependency presentation");
+      if (candidate.targets.size() == 1 &&
+          candidate.targets.front().kind == TargetKind::executable &&
+          addedContract->exports.size() == 1 &&
+          std::holds_alternative<NativeVixIntegration>(addedContract->integration))
+      {
+        candidate.targets.front().packageUses.push_back(
+          {UsageVisibility::private_, *addedAlias, addedContract->exports.front().name});
+        const auto associated = validate_native_project(candidate);
+        if (!associated.valid())
+          return mutation_failure(NativeDependencyMutationCode::invalid_project,
+            associated.issues.front().subject, associated.issues.front().message);
+      }
+    }
     const auto serializedLock = serialize_lockfile(*lock.value);
     if (!serializedLock.valid())
       return mutation_failure(NativeDependencyMutationCode::lock_failure, "vix.lock",
@@ -471,6 +591,24 @@ namespace vix::cli::project::native
         persisted.issues.empty() ? "could not persist project state" : persisted.issues.front().message);
     NativeDependencyMutationResult result;
     result.succeeded = true;
+    result.action = addedAlias ? NativeDependencyMutationAction::added : NativeDependencyMutationAction::updated;
+    if (addedAlias)
+    {
+      result.alias = *addedAlias;
+      result.resolved = std::move(addedRevision);
+      for (const auto &exported : addedContract->exports)
+        result.exports.push_back(exported.name);
+      if (candidate.targets.size() == 1 && !candidate.targets.front().packageUses.empty() &&
+          candidate.targets.front().packageUses.back().requirementAlias == *addedAlias)
+        result.associatedTarget = candidate.targets.front().name;
+    }
+    std::optional<Lockfile> beforeLock;
+    if (originalLock)
+    {
+      const auto parsed = parse_lockfile_text(*originalLock);
+      if (parsed.valid()) beforeLock = *parsed.value;
+    }
+    describe_lock_changes(result, beforeLock, *lock.value);
     return result;
   }
 

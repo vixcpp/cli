@@ -13,6 +13,7 @@
  *
  */
 #include <vix/cli/commands/RunCommand.hpp>
+#include "AdvancedArgumentGroups.hpp"
 #include <vix/cli/commands/DiagnosticMode.hpp>
 #include <vix/cli/commands/BuildCommand.hpp>
 #include <vix/cli/commands/run/RunDetail.hpp>
@@ -601,6 +602,7 @@ namespace vix::commands::RunCommand
           break;
 
         vix::cli::project::native::NativeDevelopmentHooks buildHooks;
+        buildHooks.showInternalTaskIdentities = opt.verbose;
         if (!opt.quiet)
           buildHooks.engineEvent = [](const vix::engine::Event &event)
           { present_native_engine_event(event, std::cerr); };
@@ -832,8 +834,14 @@ namespace vix::commands::RunCommand
 
     int run_impl(const std::vector<std::string> &args, bool watched)
     {
+      const auto grouped = vix::commands::detail::normalize_advanced_argument_groups(args);
+      if (!grouped.valid())
+      {
+        error(grouped.error, vix::cli::diagnostics::Category::arguments);
+        return 2;
+      }
       std::vector<std::string> publicArgs;
-      if (!normalize_public_run_arguments(args, publicArgs))
+      if (!normalize_public_run_arguments(grouped.arguments, publicArgs))
         return 2;
       Options opt = parse(publicArgs);
       if (watched)
@@ -960,6 +968,7 @@ namespace vix::commands::RunCommand
            std::string_view preset)
         {
           vix::cli::project::native::NativeDevelopmentHooks hooks;
+          hooks.showInternalTaskIdentities = opt.verbose;
           hooks.launch = [&opt](const std::vector<std::string> &argv,
                                 const fs::path &childDirectory, vix::engine::SanitizerMode mode)
           {
@@ -1101,9 +1110,10 @@ namespace vix::commands::RunCommand
     out << "  -q, --quiet               Reduce command output\n";
     out << "  -h, --help                Show this help\n";
     out << "\nAdvanced:\n";
-    out << "  -m, --cmake <arg>         One configure argument for external CMake projects\n";
-    out << "  -c, --compiler-arg <arg>  One compiler argument for a single source file\n";
-    out << "  -l, --linker-arg <arg>    One linker argument for a single source file\n";
+    out << "  -m, --cmake <args...>    Configure arguments for external CMake projects\n";
+    out << "  -c, --compiler <args...> Compiler arguments for one source file\n";
+    out << "  -l, --linker <args...>   Linker arguments for one source file\n";
+    out << "  Groups end at another group or Vix option; use -c=<arg> for collisions.\n";
     out << "\nDiagnostics:\n";
     out << "  Recommended diagnostics are enabled by default in development when Vix controls compilation.\n";
     out << "  --san                     ASan + UBSan\n";

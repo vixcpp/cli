@@ -209,7 +209,7 @@ grep -Fq 'error[R1004]: use of freed heap memory' "$ROOT/diag.err" || {
   fail "automatic sanitizer diagnostic was not preserved"
 }
 [[ "$(grep -c 'error\[R1004\]' "$ROOT/diag.err")" == 1 ]] || fail "duplicate ASan diagnosis"
-grep -Fq "$PROJECT/main.cpp:9" "$ROOT/diag.err" || fail "ASan access location was lost"
+grep -Fq -- '--> main.cpp:9' "$ROOT/diag.err" || fail "ASan access location was lost"
 grep -Fq 'related (deallocation)' "$ROOT/diag.err" || fail "ASan deallocation role was lost"
 grep -Fq 'related (allocation)' "$ROOT/diag.err" || fail "ASan allocation role was lost"
 ! grep -Fq 'error[R1004]' "$ROOT/diag.out" || fail "ASan diagnostic leaked to stdout"

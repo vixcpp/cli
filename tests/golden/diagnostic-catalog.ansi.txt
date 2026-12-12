@@ -1,97 +1,97 @@
-[1;31merror[C0000][0m: Compiler diagnostic
+[1;91merror[C0000][0m: Compiler diagnostic
 
-[1;31merror[C1001][0m: Header not found
+[1;91merror[C1001][0m: Header not found
 
-[1;31merror[L0000][0m: Linker diagnostic
+[1;91merror[L0000][0m: Linker diagnostic
 
-[1;31merror[L1001][0m: Unresolved symbol
+[1;91merror[L1001][0m: Unresolved symbol
 
-[1;31merror[R0000][0m: Runtime diagnostic
+[1;91merror[R0000][0m: Runtime diagnostic
 
-[1;31merror[B0000][0m: Build diagnostic
+[1;91merror[B0000][0m: Build diagnostic
 
-[1;31merror[M0000][0m: Manifest diagnostic
+[1;91merror[M0000][0m: Manifest diagnostic
 
-[1;31merror[M1001][0m: Malformed TOML syntax
+[1;91merror[M1001][0m: Malformed TOML syntax
 
-[1;31merror[P0000][0m: Package diagnostic
+[1;91merror[P0000][0m: Package diagnostic
 
-[1;31merror[G0000][0m: Acquisition diagnostic
+[1;91merror[G0000][0m: Acquisition diagnostic
 
-[1;31merror[T0000][0m: Toolchain diagnostic
+[1;91merror[T0000][0m: Toolchain diagnostic
 
-[1;31merror[A0000][0m: CLI argument diagnostic
+[1;91merror[A0000][0m: CLI argument diagnostic
 
-[1;31merror[C2001][0m: expected an expression
+[1;91merror[C2001][0m: expected an expression
               before ';'
-  --> example.cpp:12:13
-   |
-12 | int value = ;
-   |             ^  an expression is required
+  [1;94m-->[0m example.cpp:12:13
+   [1;94m|[0m
+[1;94m12[0m [1;94m|[0m int value = ;
+   [1;94m|[0m             [1;91m^[0m  an expression is required
                     provide the intended value
-  = note: the compiler reported this source range
+  [1;94m= note:[0m the compiler reported this source range
           no source search was performed
-  = help: check the initializer
+  [1;96m= help:[0m check the initializer
           choose the value required by the program
 
-[1;31merror[C2002][0m: Type mismatch
+[1;91merror[C2002][0m: Type mismatch
 
-[1;31merror[C3001][0m: No matching overload
+[1;91merror[C3001][0m: No matching overload
 
-[1;31merror[C4001][0m: Template argument kind mismatch
+[1;91merror[C4001][0m: Template argument kind mismatch
 
-[1;31merror[C4002][0m: Missing dependent typename
+[1;91merror[C4002][0m: Missing dependent typename
 
-[1;31merror[C4003][0m: Template candidate rejected by substitution
+[1;91merror[C4003][0m: Template candidate rejected by substitution
 
-[1;31merror[C4004][0m: Invalid instantiated dependent member type
+[1;91merror[C4004][0m: Invalid instantiated dependent member type
 
-[1;33mwarning[C5001][0m: Unused definition warning
+[1;93mwarning[C5001][0m: Unused definition warning
 
-[1;31merror[C1002][0m: Undeclared name
+[1;91merror[C1002][0m: Undeclared name
 
-[1;31merror[L2001][0m: Duplicate symbol
+[1;91merror[L2001][0m: Duplicate symbol
 
-[1;31merror[R1004][0m: Use of freed heap memory
-  --> example.cpp:5
-  = related (deallocation)
-  --> example.cpp:4
-  = related (allocation)
-  --> example.cpp:3
+[1;91merror[R1004][0m: Use of freed heap memory
+  [1;94m-->[0m example.cpp:5
+  [1;94m= related (deallocation)[0m
+  [1;94m-->[0m example.cpp:4
+  [1;94m= related (allocation)[0m
+  [1;94m-->[0m example.cpp:3
 
-[1;31merror[R2001][0m: Signed integer overflow
-  --> example.cpp:2:59
+[1;91merror[R2001][0m: Signed integer overflow
+  [1;94m-->[0m example.cpp:2:59
 
-[1;31merror[R3001][0m: Data race
-  --> race.cpp:9
-  = related (conflicting access): previous write
-  --> race.cpp:4
+[1;91merror[R3001][0m: Data race
+  [1;94m-->[0m race.cpp:9
+  [1;94m= related (conflicting access):[0m previous write
+  [1;94m-->[0m race.cpp:4
 
-[1;31merror[R3002][0m: Mutex unlock without ownership
+[1;91merror[R3002][0m: Mutex unlock without ownership
 
-[1;31merror[R3003][0m: Lock-order inversion
+[1;91merror[R3003][0m: Lock-order inversion
 
-[1;31merror[B1001][0m: Missing CMakeLists.txt
+[1;91merror[B1001][0m: Missing CMakeLists.txt
 
-[1;31merror[T1001][0m: Compiler unavailable
+[1;91merror[T1001][0m: Compiler unavailable
 
-[1;31merror[M1002][0m: Manifest missing
+[1;91merror[M1002][0m: Manifest missing
 
-[1;31merror[P1001][0m: Package lock missing
+[1;91merror[P1001][0m: Package lock missing
 
-[1;31merror[P1002][0m: Offline package content unavailable
+[1;91merror[P1002][0m: Offline package content unavailable
 
-[1;31merror[G1001][0m: Invalid Registry routing configuration
+[1;91merror[G1001][0m: Invalid Registry routing configuration
 
-[1;31merror[R1001][0m: Null pointer access
+[1;91merror[R1001][0m: Null pointer access
 
-[1;31merror[R1002][0m: Heap buffer overflow
+[1;91merror[R1002][0m: Heap buffer overflow
 
-[1;31merror[R4001][0m: Program aborted
+[1;91merror[R4001][0m: Program aborted
 
-[1;31merror[R4002][0m: Segmentation fault
+[1;91merror[R4002][0m: Segmentation fault
 
-[1;31merror[R2002][0m: Division by zero
+[1;91merror[R2002][0m: Division by zero
 
-[1;36mnote[C0000][0m: candidate declared here
-  --> candidate.hpp:4
+[1;96mnote[C0000][0m: candidate declared here
+  [1;94m-->[0m candidate.hpp:4

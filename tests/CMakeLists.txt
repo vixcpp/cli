@@ -114,6 +114,15 @@ elseif (VIX_ENABLE_SANITIZERS AND TARGET vix_sanitizers)
 endif()
 add_test(NAME vix_cli_diagnostic_foundations_tests
   COMMAND vix_cli_diagnostic_foundations_tests)
+if (UNIX)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if (Python3_Interpreter_FOUND)
+    add_test(NAME vix_cli_diagnostic_semantic_terminal
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticSemanticTerminalTest.py
+        $<TARGET_FILE:vix_cli>)
+    set_tests_properties(vix_cli_diagnostic_semantic_terminal PROPERTIES TIMEOUT 120)
+  endif()
+endif()
 
 add_executable(vix_cli_sanitizer_evidence_tests
   SanitizerEvidenceTests.cpp

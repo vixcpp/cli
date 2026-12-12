@@ -1,6 +1,8 @@
 #include <vix/cli/diagnostics/Presentation.hpp>
+#include <vix/cli/Style.hpp>
 
 #include <cstdlib>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <string>
@@ -10,24 +12,64 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#else
-#include <unistd.h>
 #endif
 
 namespace vix::cli::diagnostics
 {
   namespace
   {
+    namespace fs = std::filesystem;
+
+    void structure(std::ostream &sink, const char *value, const char *accent,
+                   bool color)
+    {
+      if (color) sink << accent;
+      sink << value;
+      if (color) sink << style::RESET;
+    }
+
+    fs::path display_root()
+    {
+      std::error_code ec;
+      const auto invocation = fs::current_path(ec);
+      if (ec) return {};
+      for (auto cursor = invocation; !cursor.empty(); cursor = cursor.parent_path())
+      {
+        if (fs::is_regular_file(cursor / "vix.toml", ec) && !ec) return cursor;
+        ec.clear();
+        if (cursor == cursor.root_path()) break;
+      }
+      return invocation;
+    }
+
+    std::string display_file(const std::string &file, const fs::path &root,
+                             bool verbose)
+    {
+      if (verbose || root.empty() || file.empty()) return file;
+      const fs::path source(file);
+      if (!source.is_absolute()) return file;
+      // Only shorten a file whose actual identity stays inside the invocation
+      // project. Canonicalizing both sides also handles symlinked project roots.
+      std::error_code ec;
+      const auto actualRoot = fs::weakly_canonical(root, ec);
+      if (ec) return file;
+      const auto actualFile = fs::weakly_canonical(source, ec);
+      if (ec) return file;
+      const auto relative = actualFile.lexically_relative(actualRoot);
+      if (relative.empty() || relative.is_absolute() ||
+          *relative.begin() == fs::path("..")) return file;
+      return relative.generic_string();
+    }
     bool terminal_supports_color(std::ostream &sink) noexcept
     {
-      if (&sink != &std::cerr) return false;
 #ifdef _WIN32
+      if (!style::color_enabled(sink) || &sink != &std::cerr) return false;
       DWORD mode = 0;
       const HANDLE handle = GetStdHandle(STD_ERROR_HANDLE);
       return handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode) &&
         (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
 #else
-      return ::isatty(STDERR_FILENO) != 0;
+      return style::color_enabled(sink);
 #endif
     }
 
@@ -87,10 +129,12 @@ namespace vix::cli::diagnostics
     }
 
     void print_location(std::ostream &sink, const SourceLocation &loc,
-                        bool frame)
+                        bool frame, bool color, const char *underline,
+                        const fs::path &root, bool verbose)
     {
       if (loc.file.empty()) return;
-      sink << "  --> "; print_atom(sink, loc.file);
+      sink << "  "; structure(sink, "-->", style::PROGRESS, color); sink << ' ';
+      print_atom(sink, display_file(loc.file, root, verbose));
       if (loc.line)
       {
         sink << ':' << *loc.line;
@@ -100,16 +144,23 @@ namespace vix::cli::diagnostics
       if (!frame || !loc.line || !loc.sourceLine || loc.basis == ClaimBasis::inferred ||
           loc.sourceLine->find_first_of("\r\n\033") != std::string::npos) return;
       const auto width = std::to_string(*loc.line).size();
-      sink << std::string(width + 1, ' ') << "|\n";
-      sink << std::setw(static_cast<int>(width)) << *loc.line << " | ";
+      sink << std::string(width + 1, ' ');
+      structure(sink, "|", style::PROGRESS, color); sink << '\n';
+      if (color) sink << style::PROGRESS;
+      sink << std::setw(static_cast<int>(width)) << *loc.line;
+      if (color) sink << style::RESET;
+      sink << ' '; structure(sink, "|", style::PROGRESS, color); sink << ' ';
       print_atom(sink, *loc.sourceLine);
       sink << '\n';
       if (can_mark(loc))
       {
         const auto markWidth = loc.endColumn ? *loc.endColumn - *loc.column : 1;
-        sink << std::string(width + 1, ' ') << "| "
-             << std::string(*loc.column - 1, ' ') << '^'
-             << std::string(markWidth - 1, '~');
+        sink << std::string(width + 1, ' ');
+        structure(sink, "|", style::PROGRESS, color);
+        sink << ' ' << std::string(*loc.column - 1, ' ');
+        if (color) sink << underline;
+        sink << '^' << std::string(markWidth - 1, '~');
+        if (color) sink << style::RESET;
         if (!loc.inlineLabel.empty())
         {
           sink << "  ";
@@ -142,38 +193,56 @@ namespace vix::cli::diagnostics
 #endif
     const bool color = !noColor && (options.color == ColorMode::always ||
       (options.color == ColorMode::automatic && terminal_supports_color(sink)));
-    const char *accent = d.severity == Severity::warning ? "\033[1;33m" :
-      d.severity == Severity::note ? "\033[1;36m" : "\033[1;31m";
+    const char *accent = d.severity == Severity::warning ? style::WARNING :
+      d.severity == Severity::note ? style::ACCENT : style::ERROR_TEXT;
     if (color) sink << accent;
     sink << severity_name(d.severity) << '[' << entry.code << ']';
-    if (color) sink << "\033[0m";
+    if (color) sink << style::RESET;
     sink << ": ";
     const auto headingWidth = std::string(severity_name(d.severity)).size() + entry.code.size() + 4;
     print_multiline(sink, d.title, std::string(headingWidth, ' ').c_str());
     sink << '\n';
-    if (d.primary) print_location(sink, *d.primary, true);
+    const auto root = d.primary || !d.related.empty() ? display_root() : fs::path{};
+    if (d.primary) print_location(sink, *d.primary, true, color, accent, root, options.verbose);
     for (const auto &related : d.related)
     {
-      sink << "  = related";
-      if (!related.location.role.empty())
-      { sink << " ("; print_atom(sink, related.location.role); sink << ')'; }
+      const bool compilerNote = related.location.role == "compiler note";
+      sink << "  ";
+      if (compilerNote) structure(sink, "= note:", style::PROGRESS, color);
+      else
+      {
+        if (color) sink << style::PROGRESS;
+        sink << "= related";
+        if (!related.location.role.empty())
+        { sink << " ("; print_atom(sink, related.location.role); sink << ')'; }
+        if (!related.message.empty() && related.message != related.location.role)
+          sink << ':';
+        if (color) sink << style::RESET;
+      }
       if (!related.message.empty() && related.message != related.location.role)
       {
-        sink << ": ";
-        const auto prefixWidth = std::size_t{13} +
+        sink << ' ';
+        const auto prefixWidth = compilerNote ? std::size_t{10} : std::size_t{13} +
           (related.location.role.empty() ? 0 : related.location.role.size() + 3);
         print_multiline(sink, related.message, std::string(prefixWidth, ' ').c_str());
       }
       sink << '\n';
-      print_location(sink, related.location, true);
+      if (options.verbose && compilerNote) sink << "  = provenance: compiler note\n";
+      const bool duplicateFileOnly = !options.verbose && compilerNote && d.primary &&
+        related.location.file == d.primary->file && !related.location.line &&
+        !related.location.column && !related.location.sourceLine;
+      if (!duplicateFileOnly)
+        print_location(sink, related.location, true, color, style::PROGRESS, root, options.verbose);
     }
     for (const auto &note : d.notes)
     {
-      sink << "  = note: "; print_multiline(sink, note, "          "); sink << '\n';
+      sink << "  "; structure(sink, "= note:", style::PROGRESS, color);
+      sink << ' '; print_multiline(sink, note, "          "); sink << '\n';
     }
     for (const auto &help : d.helps)
     {
-      sink << "  = help: "; print_multiline(sink, help, "          "); sink << '\n';
+      sink << "  "; structure(sink, "= help:", style::ACCENT, color);
+      sink << ' '; print_multiline(sink, help, "          "); sink << '\n';
     }
     if (options.verbose)
     {

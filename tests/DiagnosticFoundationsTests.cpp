@@ -6,6 +6,7 @@
 #include <vix/cli/errors/ClangGccParser.hpp>
 
 #include <cstdlib>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -300,16 +301,16 @@ int main()
 #endif
     const bool noColor = priorNoColor.has_value();
     const std::string coloredExpected =
-      "\033[1;31merror[C2001]\033[0m: expected primary-expression\n"
+      "\033[1;91merror[C2001]\033[0m: expected primary-expression\n"
       "              before ';'\n"
-      "  --> main.cpp:12:9\n"
-      "   |\n"
-      "12 | int x = ;\n"
-      "   |         ^\n"
-      "  = related (candidate): candidate declared here\n"
-      "  --> header.hpp:4\n"
-      "  = note: type mismatch\n"
-      "  = help: check the expression\n";
+      "  \033[1;94m-->\033[0m main.cpp:12:9\n"
+      "   \033[1;94m|\033[0m\n"
+      "\033[1;94m12\033[0m \033[1;94m|\033[0m int x = ;\n"
+      "   \033[1;94m|\033[0m         \033[1;91m^\033[0m\n"
+      "  \033[1;94m= related (candidate):\033[0m candidate declared here\n"
+      "  \033[1;94m-->\033[0m header.hpp:4\n"
+      "  \033[1;94m= note:\033[0m type mismatch\n"
+      "  \033[1;96m= help:\033[0m check the expression\n";
     if (!noColor)
       require(colored.str() == coloredExpected,
               "color renderer golden changed");
@@ -338,9 +339,75 @@ int main()
       std::ostringstream noteColor;
       d::present_diagnostic(aligned, d::Category::runtime, noteColor,
         {d::ColorMode::always, false});
-      require(noteColor.str().starts_with("\033[1;36mnote[R0000]\033[0m:"),
+      require(noteColor.str().starts_with("\033[1;96mnote[R0000]\033[0m:"),
         "note severity must have a distinct non-error color");
+
+      d::Diagnostic warning = diag;
+      warning.severity = d::Severity::warning;
+      std::ostringstream warningColor;
+      d::present_diagnostic(warning, d::Category::compiler, warningColor,
+        {d::ColorMode::always, false});
+      require(warningColor.str().starts_with("\033[1;93mwarning[C2001]\033[0m:") &&
+              warningColor.str().find("\033[1;93m^\033[0m") != std::string::npos,
+        "warning heading and underline must share the warning color");
     }
+
+    d::Diagnostic pathFinding = diag;
+    const auto original = (std::filesystem::current_path() / "directory with spaces" /
+                           "main.cpp").string();
+    pathFinding.primary->file = original;
+    std::ostringstream relativePath;
+    d::present_diagnostic(pathFinding, d::Category::compiler, relativePath,
+      {d::ColorMode::never, false});
+    require(relativePath.str().find("--> directory with spaces/main.cpp:12:9") != std::string::npos &&
+            pathFinding.primary->file == original,
+      "project-relative display changed diagnostic evidence or lost spaces");
+    std::ostringstream verbosePath;
+    d::present_diagnostic(pathFinding, d::Category::compiler, verbosePath,
+      {d::ColorMode::never, true});
+    require(verbosePath.str().find("--> " + original + ":12:9") != std::string::npos,
+      "verbose display lost original source path");
+
+    const auto savedDirectory = std::filesystem::current_path();
+    const auto fixture = std::filesystem::temp_directory_path() /
+      ("vix-diagnostic-path-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto nativeFixtureRoot = fixture / "project";
+    std::filesystem::create_directories(nativeFixtureRoot / "nested");
+    std::filesystem::create_directories(nativeFixtureRoot / "src");
+    std::ofstream(nativeFixtureRoot / "vix.toml") << "[project]\nname = \"example\"\n";
+    std::filesystem::create_directory_symlink(nativeFixtureRoot / "src", nativeFixtureRoot / "aliased");
+    std::filesystem::current_path(nativeFixtureRoot / "nested");
+    pathFinding.primary->file = (nativeFixtureRoot / "aliased" / "main.cpp").string();
+    std::ostringstream nativePath;
+    d::present_diagnostic(pathFinding, d::Category::compiler, nativePath,
+      {d::ColorMode::never, false});
+    require(nativePath.str().find("--> src/main.cpp:12:9") != std::string::npos,
+      "nested native invocation or symlinked source path was not project-relative");
+    pathFinding.primary->file = (fixture / "outside.hpp").string();
+    std::ostringstream externalPath;
+    d::present_diagnostic(pathFinding, d::Category::compiler, externalPath,
+      {d::ColorMode::never, false});
+    require(externalPath.str().find("--> " + pathFinding.primary->file + ":12:9") !=
+              std::string::npos,
+      "external source path lost its full identity");
+    std::filesystem::current_path(savedDirectory);
+    std::filesystem::remove_all(fixture);
+
+    d::Diagnostic compilerNote = diag;
+    compilerNote.related = {{d::SourceLocation{"main.cpp", std::nullopt, std::nullopt,
+      std::nullopt, d::ClaimBasis::backend_reported, "compiler note", std::nullopt,
+      false, {}}, "In instantiation of T = int"},
+      {d::SourceLocation{"main.cpp", 20, 4, std::nullopt,
+      d::ClaimBasis::backend_reported, "compiler note", std::nullopt,
+      false, {}}, "required from here"}};
+    std::ostringstream noteDisplay;
+    d::present_diagnostic(compilerNote, d::Category::compiler, noteDisplay,
+      {d::ColorMode::never, false});
+    require(noteDisplay.str().find("= note: In instantiation of T = int\n") != std::string::npos &&
+            noteDisplay.str().find("= note: required from here\n  --> main.cpp:20:4") != std::string::npos &&
+            noteDisplay.str().find("--> main.cpp\n") == std::string::npos,
+      "compiler note display dropped a location or repeated a redundant file-only location");
 
     d::Diagnostic unknown;
     unknown.identity = "compiler.unknown_backend";

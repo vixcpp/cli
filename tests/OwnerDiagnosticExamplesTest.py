@@ -57,18 +57,18 @@ def main():
                             f"Vix guessed a missing header for {name}", output)
                 if name == "no_type_named.cpp":
                     require(output.count("error[") == 2 and "error[C1002]" in output and
-                            "related (compiler note):" in output,
+                            "= note:" in output,
                             f"Vix lost {compiler} instantiation context or an independent error", output)
                 if name == "substitution_failure.cpp":
                     require("substitution fail" in output and
-                            "related (compiler note):" in output,
+                            "= note:" in output,
                             f"Vix lost {compiler} substitution evidence", output)
                     if compiler == "g++":
                         require(output.count("error[") == 2 and "error[C4004]" in output and
                                 "In substitution of" in output and "required from here" in output,
                                 "Vix lost GCC substitution context or independent finding", output)
                 if name == "template_argument_mismatch.cpp":
-                    require("related (compiler note):" in output,
+                    require("= note:" in output,
                             f"Vix lost {compiler} template-parameter note", output)
         (work / "missing_header.cpp").write_text(
             "#include <missing_vix_header_xyz>\nint main() { return 0; }\n")
@@ -109,7 +109,7 @@ def main():
                     f"Vix lost ordinary overload classification for {compiler}", output)
             status, output = run((str(cli), "run", "invalid_member_type.cpp"), work, compiler_env)
             require(status != 0 and "error[C4004]" in output and
-                    "related (compiler note):" in output,
+                    "= note:" in output,
                     f"Vix lost instantiated missing-type evidence for {compiler}", output)
             status, output = run((str(cli), "run", "unique_copy.cpp"), work, compiler_env)
             ownership_help = "= help: use std::move to transfer ownership or pass the std::unique_ptr by reference"

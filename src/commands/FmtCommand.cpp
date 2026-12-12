@@ -36,8 +36,9 @@ namespace vix::commands::FmtCommand
       // Progress is not a diagnostic; make untrusted path controls visible.
       std::ostringstream out;
       out << '"';
-      for (const unsigned char byte : path.string())
+      for (const char character : path.string())
       {
+        const auto byte = static_cast<unsigned char>(character);
         if (byte < 32 || byte == 127)
           out << "\\x" << std::hex << std::setw(2) << std::setfill('0')
               << static_cast<unsigned>(byte);

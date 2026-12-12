@@ -26,9 +26,12 @@ namespace vix::cli::formatting
     }
     std::string decode(std::string_view value)
     {
-      for (const unsigned char byte : value)
+      for (const char character : value)
+      {
+        const auto byte = static_cast<unsigned char>(character);
         require(byte >= 32 || byte == '\t' || byte == '\r' || byte == '\n',
                 "Invalid XML text character");
+      }
       std::string result;
       while (!value.empty())
       {

@@ -169,7 +169,12 @@ namespace vix::cli::project::native
     {
       constexpr char digits[] = "0123456789abcdef";
       std::string out; out.reserve(value.size() * 2);
-      for (unsigned char c : value) { out.push_back(digits[c >> 4]); out.push_back(digits[c & 15]); }
+      for (const char character : value)
+      {
+        const auto byte = static_cast<unsigned char>(character);
+        out.push_back(digits[byte >> 4]);
+        out.push_back(digits[byte & 15]);
+      }
       return out;
     }
     struct RecoveryManifest

@@ -43,14 +43,17 @@ namespace vix::cli::project::native
       {
         auto port = host.substr(port_start);
         if (port.empty() || port.front() != ':' || port.size() < 2 || port.size() > 6 ||
-            !std::all_of(port.begin() + 1, port.end(), [](unsigned char c) { return c >= '0' && c <= '9'; }))
+            !std::all_of(port.begin() + 1, port.end(), [](char c) { return c >= '0' && c <= '9'; }))
           return false;
         unsigned number = 0;
         for (std::size_t i = 1; i < port.size(); ++i) number = number * 10 + static_cast<unsigned>(port[i] - '0');
         if (number == 0 || number > 65535) return false;
       }
-      for (unsigned char c : value)
+      for (const char character : value)
+      {
+        const auto c = static_cast<unsigned char>(character);
         if (c <= 0x20 || c == 0x7f || c == '\\' || c == '<' || c == '>') return false;
+      }
       return true;
     }
 
@@ -69,8 +72,11 @@ namespace vix::cli::project::native
       auto identifier = [](std::string_view item)
       {
         if (item.empty() || item == "AND" || item == "OR" || item == "WITH") return false;
-        for (unsigned char c : item)
+        for (const char character : item)
+        {
+          const auto c = static_cast<unsigned char>(character);
           if (!(std::isalnum(c) || c == '-' || c == '.' || c == '+' || c == ':')) return false;
+        }
         return std::isalnum(static_cast<unsigned char>(item.front())) != 0;
       };
       std::function<bool(unsigned)> expression;

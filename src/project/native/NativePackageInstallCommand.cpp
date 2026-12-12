@@ -161,8 +161,7 @@ namespace vix::cli::project::native
     }
     else
     {
-      const auto configPath = registry_runtime_configuration_path();
-      const auto configuration = load_registry_runtime_configuration(configPath);
+      const auto configuration = load_active_registry_runtime_configuration();
       if (!configuration.valid())
       {
         present_simple("registry.unrecognized",

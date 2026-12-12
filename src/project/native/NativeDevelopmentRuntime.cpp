@@ -758,7 +758,7 @@ namespace vix::cli::project::native
           std::vector<RegistryDefinition> definitions;
           if (registrySourceRequired)
           {
-            const auto runtime = load_registry_runtime_configuration(registry_runtime_configuration_path());
+            const auto runtime = load_active_registry_runtime_configuration();
             if (!runtime.valid())
             {
               diagnostic = runtime.diagnostic;

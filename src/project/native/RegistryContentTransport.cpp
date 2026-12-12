@@ -3,6 +3,7 @@
 #include <vix/cli/project/native/RegistryContentLayout.hpp>
 
 #include <array>
+#include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -117,6 +118,36 @@ namespace vix::cli::project::native
           return false;
       }
       return true;
+    }
+
+    [[nodiscard]] bool valid_attributed_path(std::string_view path) noexcept
+    {
+      constexpr std::string_view prefix = "api/v1/catalog/";
+      if (!path.starts_with(prefix) || !path.ends_with("/download") || path.size() > 300)
+        return false;
+      path.remove_prefix(prefix.size());
+      const auto publisher_end = path.find('/');
+      if (publisher_end == path.npos) return false;
+      const auto publisher = path.substr(0, publisher_end);
+      path.remove_prefix(publisher_end + 1);
+      const auto package_end = path.find('/');
+      if (package_end == path.npos) return false;
+      const auto package = path.substr(0, package_end);
+      path.remove_prefix(package_end + 1);
+      if (!path.starts_with("versions/")) return false;
+      path.remove_prefix(9);
+      const auto version_end = path.find('/');
+      if (version_end == path.npos || path.substr(version_end) != "/download") return false;
+      const auto version = path.substr(0, version_end);
+      const auto name = [](std::string_view part)
+      {
+        return !part.empty() && std::all_of(part.begin(), part.end(), [](char ch)
+          { return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-'; });
+      };
+      return name(publisher) && name(package) && !version.empty() &&
+        std::all_of(version.begin(), version.end(), [](char ch)
+          { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                   (ch >= '0' && ch <= '9') || ch == '.' || ch == '-'; });
     }
 
     [[nodiscard]] RegistryContentTransportResult configuration_error(std::string message)
@@ -364,6 +395,17 @@ namespace vix::cli::project::native
     const RegistryPackageContentRequest &request)
   {
     const std::string objectPath = registry_format1_content_object_path(request.expectedContent);
+    if (location.descriptor.starts_with("https://"))
+    {
+      auto version = std::to_string(request.version.major) + "." +
+          std::to_string(request.version.minor) + "." + std::to_string(request.version.patch);
+      if (request.version.prerelease) version += "-" + *request.version.prerelease;
+      const auto attributed = "api/v1/catalog/" + request.identity.publisher + "/" +
+          request.identity.name + "/versions/" + version + "/download";
+      auto result = transport_.fetch(location, attributed, maximumBytes_);
+      if (result.status != RegistryContentTransportStatus::not_found)
+        return {result.status, std::move(result.bytes), std::move(result.diagnostic)};
+    }
     auto result = transport_.fetch(location, objectPath, maximumBytes_);
     return {result.status, std::move(result.bytes), std::move(result.diagnostic)};
   }
@@ -419,8 +461,8 @@ namespace vix::cli::project::native
     std::string_view relativeObjectPath,
     std::uint64_t maximumBytes)
   {
-    if (!valid_object_path(relativeObjectPath))
-      return configuration_error("Registry content object path is not a format-1 digest path");
+    if (!valid_object_path(relativeObjectPath) && !valid_attributed_path(relativeObjectPath))
+      return configuration_error("Registry content path is not a supported package object path");
     const auto initialUrl = https_object_url(location.descriptor, relativeObjectPath);
     if (!initialUrl)
       return configuration_error("HTTPS Registry content location is malformed or unsupported");

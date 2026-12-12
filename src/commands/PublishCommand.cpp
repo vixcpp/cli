@@ -17,7 +17,8 @@ namespace vix::commands
       << "Usage:\n"
       << "  vix publish\n\n"
       << "Publish the current Registry package described by vix.package.toml.\n"
-      << "Configure its Registry in publishing.toml and provide the configured token environment variable.\n";
+      << "The official Registry uses browser authorization. Set VIX_REGISTRY_TOKEN for CI.\n"
+      << "Private Registries may use publishing.toml and a configured token environment variable.\n";
     return 0;
   }
 }

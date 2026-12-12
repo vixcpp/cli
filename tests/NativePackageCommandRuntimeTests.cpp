@@ -289,8 +289,18 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     clear_environment("VIX_REGISTRY_CONFIG");
     CHECK(registry_runtime_configuration_path() == root / "xdg-config/vix/registries.toml");
     CHECK(metadata_state_path() == root / "xdg-state/vix/metadata");
+    auto official = load_active_registry_runtime_configuration();
+    CHECK(official.valid() && official.configuration->registries.size() == 1);
+    CHECK(official.configuration->registries[0].id == "vix");
+    CHECK(official.configuration->registries[0].locations[0].descriptor ==
+      "https://api.registry.vixcpp.com");
+    CHECK(official.configuration->trustedKeys.empty());
     set_environment("VIX_REGISTRY_CONFIG", path.string());
     CHECK(registry_runtime_configuration_path() == path);
+    auto overridden = load_active_registry_runtime_configuration();
+    CHECK(overridden.valid() && overridden.configuration->registries.size() == 2);
+    CHECK(overridden.configuration->registries[0].locations[0].descriptor ==
+      "https://mirror.example");
     clear_environment("VIX_REGISTRY_CONFIG");
     set_environment("XDG_CONFIG_HOME", "");
     CHECK(registry_runtime_configuration_path() == root / ".config/vix/registries.toml");

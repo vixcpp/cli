@@ -180,6 +180,11 @@ namespace
     assert(loaded.directory->find("community") == nullptr);
     assert(loaded.directory->find("vix")->endpoint == "https://registry.example/v1");
     assert(loaded.directory->find("acme")->tokenEnv == "ACME_VIX_TOKEN");
+    fixture.write(".vix/browser-publishing.toml",
+      "format = 1\n[registries.vix]\nendpoint = \"https://api.registry.vixcpp.com\"\n");
+    const auto browser = load_registry_publication_directory(fixture.root / ".vix/browser-publishing.toml");
+    assert(browser.valid() && browser.directory->find("vix") &&
+      browser.directory->find("vix")->tokenEnv.empty());
 
     fixture.write("vix.package.toml",
       "format = 1\n\n[package]\nsource = \"registry\"\nregistry = \"acme\"\n"

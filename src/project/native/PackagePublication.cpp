@@ -17,8 +17,10 @@
 #include <vix/cli/util/Ui.hpp>
 #include <vix/cli/util/OperationProgress.hpp>
 #include <iterator>
+#include <chrono>
 #include <string_view>
 #include <system_error>
+#include <thread>
 
 namespace vix::cli::project::native
 {
@@ -299,6 +301,88 @@ namespace vix::cli::project::native
         diagnostic += ": " + response.diagnostic;
       return failure(code, std::move(diagnostic), std::move(prepared.submission));
     }
+
+    std::optional<std::string> browser_publication_grant(
+      const PublicationTarget &target, const PackagePublicationSubmission &submission,
+      std::string &error)
+    {
+      if (env_value("CI"))
+      {
+        error = "interactive authorization is disabled in CI; configure a publication token";
+        return std::nullopt;
+      }
+      try
+      {
+        auto base = target.endpoint;
+        while (!base.empty() && base.back() == '/') base.pop_back();
+        vix::requests::RequestOptions options;
+        options.headers.set("Accept", "application/json");
+        options.follow_redirects = false;
+        options.verify_tls = true;
+        vix::requests::Client client;
+        json request = {{"registry", submission.identity.registry},
+                        {"publisher", submission.identity.publisher},
+                        {"package", submission.identity.name},
+                        {"version", version_text(submission.version)},
+                        {"content_id", submission.contentId.digest()}};
+        auto start = client.post(base + "/api/v1/authorizations",
+                                 vix::requests::json_body(request.dump()), options);
+        auto reply = response_json(start.body());
+        if (start.status_code() != 201 || !reply || !reply->is_object() ||
+            !reply->contains("authorization_url") || !(*reply)["authorization_url"].is_string() ||
+            !reply->contains("code") || !(*reply)["code"].is_string() ||
+            !reply->contains("poll_token") || !(*reply)["poll_token"].is_string())
+        {
+          error = "Registry could not initiate browser authorization";
+          return std::nullopt;
+        }
+        const auto url = (*reply)["authorization_url"].get<std::string>();
+        const auto code = (*reply)["code"].get<std::string>();
+        const auto poll = (*reply)["poll_token"].get<std::string>();
+        if (!url.starts_with("https://") || url.find_first_of("\r\n") != std::string::npos ||
+            code.size() != 11 || !poll.starts_with("vixpoll_") ||
+            poll.size() != 72)
+        {
+          error = "Registry returned malformed authorization details";
+          return std::nullopt;
+        }
+        style::message(std::cout, style::MessageKind::progress, "Authorization required");
+        std::cout << "Visit " << url << '\n' << "Code: " << code << '\n';
+        std::cout.flush();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+          std::this_thread::sleep_for(std::chrono::seconds(2));
+          auto check = client.post(base + "/api/v1/authorizations/poll",
+                                   vix::requests::json_body(json{{"poll_token", poll}}.dump()), options);
+          auto state = response_json(check.body());
+          if (check.status_code() == 429) continue;
+          if (check.status_code() != 200 || !state || !state->is_object() ||
+              !state->contains("status") || !(*state)["status"].is_string())
+          {
+            error = "Registry authorization polling failed";
+            return std::nullopt;
+          }
+          const auto value = (*state)["status"].get<std::string>();
+          if (value == "approved" && state->contains("publication_token") &&
+              (*state)["publication_token"].is_string())
+            return (*state)["publication_token"].get<std::string>();
+          if (value == "denied" || value == "consumed")
+          {
+            error = value == "denied" ? "publication authorization was denied" :
+                                          "publication authorization has already been used";
+            return std::nullopt;
+          }
+        }
+        error = "publication authorization expired";
+        return std::nullopt;
+      }
+      catch (const std::exception &)
+      {
+        error = "Registry authorization connection failed";
+        return std::nullopt;
+      }
+    }
   }
 
   PackagePublicationResult prepare_package_publication(const fs::path &packageRoot)
@@ -443,9 +527,9 @@ namespace vix::cli::project::native
         const auto tokenEnv = table->get("token_env") ? table->get("token_env")->value<std::string>() : std::nullopt;
         if (!endpoint || !valid_endpoint(*endpoint))
           throw std::runtime_error("publication endpoint must be an HTTPS base URL");
-        if (!tokenEnv || !valid_token_environment_name(*tokenEnv))
+        if (tokenEnv && !valid_token_environment_name(*tokenEnv))
           throw std::runtime_error("publication token_env must be a valid environment-variable name");
-        directory.targets.push_back({registryId, *endpoint, *tokenEnv});
+        directory.targets.push_back({registryId, *endpoint, tokenEnv.value_or("")});
       }
       return {std::move(directory), PackagePublicationErrorCode::none, {}};
     }
@@ -486,26 +570,68 @@ namespace vix::cli::project::native
       style::error("vix: usage: vix publish", diagnostics::Category::arguments);
       return 2;
     }
-    const auto configPath = registry_publication_configuration_path();
-    const auto configuration = load_registry_publication_directory(configPath);
-    if (!configuration.valid())
+    util::OperationProgress progress{"Publishing package"};
+    auto prepared = prepare_package_publication(packageRoot);
+    if (!prepared.valid() || !prepared.submission)
     {
       diagnostics::Diagnostic finding;
       finding.identity = "package.unrecognized";
-      finding.domainCode = "PackagePublicationErrorCode:" + std::to_string(static_cast<int>(configuration.code));
+      finding.domainCode = "PackagePublicationErrorCode:" + std::to_string(static_cast<int>(prepared.code));
       finding.origin = "package publication";
-      finding.title = configuration.diagnostic;
+      finding.title = prepared.diagnostic;
+      progress.finish();
       diagnostics::present_diagnostic(finding, diagnostics::Category::package, std::cerr);
       return 1;
     }
-    RequestsPackagePublicationTransport transport;
-    util::OperationProgress progress{"Publishing package"};
-    const auto result = submit_package_publication(packageRoot, *configuration.directory,
-      [](std::string_view name) -> std::optional<std::string>
+    const auto configPath = registry_publication_configuration_path();
+    const bool explicitConfig = env_value("VIX_PUBLISH_CONFIG").has_value();
+    const bool hasConfig = !configPath.empty() && fs::is_regular_file(configPath);
+    RegistryPublicationDirectory directory;
+    if (hasConfig || explicitConfig)
+    {
+      auto configuration = load_registry_publication_directory(configPath);
+      if (!configuration.valid())
       {
-        const std::string key{name};
-        return env_value(key.c_str());
-      }, transport);
+        progress.finish();
+        style::error(configuration.diagnostic, diagnostics::Category::package);
+        return 1;
+      }
+      directory = std::move(*configuration.directory);
+    }
+    else if (prepared.submission->identity.registry == "vix")
+      directory.targets.push_back({"vix", "https://api.registry.vixcpp.com", ""});
+    const auto *target = directory.find(prepared.submission->identity.registry);
+    if (!target)
+    {
+      progress.finish();
+      style::error("no publication target configured for Registry " +
+                   prepared.submission->identity.registry, diagnostics::Category::package);
+      return 1;
+    }
+    std::optional<std::string> token;
+    if (!target->tokenEnv.empty()) token = env_value(target->tokenEnv.c_str());
+    else token = env_value("VIX_REGISTRY_TOKEN");
+    if (!token && target->tokenEnv.empty())
+    {
+      progress.finish();
+      std::string authorizationError;
+      token = browser_publication_grant(*target, *prepared.submission, authorizationError);
+      if (!token)
+      {
+        style::error(authorizationError, diagnostics::Category::package);
+        return 1;
+      }
+      style::message(std::cout, style::MessageKind::success, "Authorization approved");
+    }
+    if (!token)
+    {
+      progress.finish();
+      style::error("credential environment variable " + target->tokenEnv + " is not set",
+                   diagnostics::Category::package);
+      return 1;
+    }
+    RequestsPackagePublicationTransport transport;
+    const auto result = submit_prepared(std::move(prepared), *target, *token, transport);
     progress.finish();
     if (!result.valid())
     {

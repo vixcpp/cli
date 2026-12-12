@@ -227,9 +227,7 @@ namespace vix::cli::project::native
 
     RegistryRuntimeConfigurationResult load_default_registry_config()
     {
-      const auto path = registry_runtime_configuration_path();
-      if (path.empty()) return {RegistryRuntimeConfiguration{}, {}};
-      return load_registry_runtime_configuration(path);
+      return load_active_registry_runtime_configuration();
     }
 
     std::unique_ptr<OnlinePackageMetadataRuntime> make_runtime(
@@ -268,6 +266,20 @@ namespace vix::cli::project::native
           const auto config = load_default_registry_config();
           if (!config.valid())
             return {false, {}, "invalid Registry runtime configuration: " + config.diagnostic};
+          if (identity.registry == "vix")
+          {
+            const auto authority = std::find_if(config.configuration->authorities.begin(),
+                config.configuration->authorities.end(), [](const auto &entry)
+                { return entry.registryId == "vix"; });
+            const auto trusted = authority == config.configuration->authorities.end() ?
+                config.configuration->trustedKeys.end() :
+                std::find_if(config.configuration->trustedKeys.begin(),
+                    config.configuration->trustedKeys.end(), [&](const auto &entry)
+                    { return entry.authorityId == authority->authorityId && !entry.keys.empty(); });
+            if (trusted == config.configuration->trustedKeys.end())
+              return {false, {}, "official Registry trust is not configured; install its verified "
+                      "Ed25519 public key in registries.toml before acquiring packages"};
+          }
           std::string error;
           registry_ = make_runtime(*config.configuration, error);
           if (!registry_)
@@ -584,6 +596,21 @@ namespace vix::cli::project::native
     {
       return {std::nullopt, error.what()};
     }
+  }
+
+  RegistryRuntimeConfigurationResult load_active_registry_runtime_configuration()
+  {
+    auto result = load_registry_runtime_configuration(registry_runtime_configuration_path());
+    if (!result.valid()) return result;
+    auto &configuration = *result.configuration;
+    const auto found = std::find_if(configuration.registries.begin(), configuration.registries.end(),
+      [](const auto &entry) { return entry.id == "vix"; });
+    if (found == configuration.registries.end())
+    {
+      configuration.registries.push_back({"vix", {{"https://api.registry.vixcpp.com"}}, {}});
+      configuration.authorities.push_back({"vix", "vix-authority"});
+    }
+    return result;
   }
 
   struct OnlinePackageMetadataRuntime::Impl

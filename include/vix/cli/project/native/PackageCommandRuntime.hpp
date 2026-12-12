@@ -60,6 +60,8 @@ namespace vix::cli::project::native
   [[nodiscard]] std::filesystem::path metadata_state_path();
   [[nodiscard]] RegistryRuntimeConfigurationResult load_registry_runtime_configuration(
     const std::filesystem::path &path);
+  // Adds the official Registry route while leaving authority trust explicit.
+  [[nodiscard]] RegistryRuntimeConfigurationResult load_active_registry_runtime_configuration();
 
   class OnlinePackageMetadataRuntime final : public GitDefaultBranchSource
   {

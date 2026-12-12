@@ -22,8 +22,6 @@ on:
       - "README_REPL.md"
       - "CHANGELOG.md"
       - "CONTRIBUTING.md"
-      - "cmd.md"
-      - "vix.json"
 
   pull_request:
     branches:
@@ -46,8 +44,6 @@ on:
       - "README_REPL.md"
       - "CHANGELOG.md"
       - "CONTRIBUTING.md"
-      - "cmd.md"
-      - "vix.json"
 
   workflow_dispatch:
 
@@ -60,10 +56,6 @@ concurrency:
 
 env:
   BUILD_JOBS: 2
-  VIX_GIT_BRANCH: dev
-  # Keep these aligned with the current-generation Vix root submodule pins.
-  VIX_LOG_COMMIT: d25d1d485db3d110115ea999f6e1bef05be944ec
-  VIX_REQUESTS_COMMIT: 588c52cc57e25e8aec415307190234e7c0ab0c50
   VIX_DEPENDENCY_ARTIFACT: cli-sibling-dependencies
   VIX_DEPENDENCY_ARCHIVE: vix-cli-dependencies.tar.gz
   DEPS: >
@@ -81,7 +73,6 @@ env:
     git
     curl
     ca-certificates
-    libasio-dev
     nlohmann-json3-dev
     libspdlog-dev
     libfmt-dev
@@ -108,118 +99,11 @@ jobs:
           set -euxo pipefail
 
           sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends \
-            git \
-            ca-certificates \
-            libasio-dev
+          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends git ca-certificates
 
-          test -f /usr/include/asio.hpp
-
-      - name: Clone sibling repositories
+      - name: Fetch validated sibling graph
         shell: bash
-        run: |
-          set -euxo pipefail
-
-          MODULES=(
-            error
-            path
-            fs
-            io
-            log
-            env
-            os
-            process
-            utils
-            json
-            async
-            core
-            reply
-            template
-            net
-            requests
-            crypto
-            sync
-            cache
-            p2p
-            time
-            agent
-            engine
-            note
-          )
-
-          clone_vix_module() {
-            local module="$1"
-            local destination="$GITHUB_WORKSPACE/../$module"
-            local repository="https://github.com/vixcpp/${module}.git"
-            local branch="${VIX_GIT_BRANCH}"
-
-            rm -rf "$destination"
-
-            if [ "$module" = "requests" ] || [ "$module" = "log" ]; then
-              local revision
-              if [ "$module" = "requests" ]; then
-                revision="${VIX_REQUESTS_COMMIT}"
-              else
-                revision="${VIX_LOG_COMMIT}"
-              fi
-              git init "$destination"
-              git -C "$destination" remote add origin "$repository"
-              git -C "$destination" fetch --depth 1 origin "$revision"
-              git -C "$destination" checkout --detach FETCH_HEAD
-              return
-            fi
-
-            if ! git ls-remote \
-              --exit-code \
-              --heads \
-              "$repository" \
-              "$branch" \
-              >/dev/null 2>&1
-            then
-              branch="main"
-            fi
-
-            if [ "$module" = "async" ]; then
-              git clone \
-                --depth 1 \
-                --branch "$branch" \
-                --recurse-submodules \
-                "$repository" \
-                "$destination"
-            else
-              git clone \
-                --depth 1 \
-                --branch "$branch" \
-                "$repository" \
-                "$destination"
-            fi
-          }
-
-          for module in "${MODULES[@]}"; do
-            clone_vix_module "$module"
-          done
-
-          git -C "$GITHUB_WORKSPACE/../async" \
-            submodule update \
-            --init \
-            --recursive \
-            --depth 1 \
-            || true
-
-      - name: Prepare module-local Asio headers
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          for module in async p2p; do
-            target="$GITHUB_WORKSPACE/../${module}/third_party/asio/include"
-
-            rm -rf "$target"
-            mkdir -p "$target"
-            cp -R /usr/include/asio* "$target/"
-
-            test -f "$target/asio.hpp"
-          done
+        run: bash scripts/ci-prepare-siblings.sh fetch
 
       - name: Verify mandatory CLI graph
         shell: bash
@@ -279,8 +163,6 @@ jobs:
             printf '%s %s\n' "$module" "$(git -C "$GITHUB_WORKSPACE/../$module" rev-parse HEAD)" \
               | tee -a "$GITHUB_WORKSPACE/dependency-revisions.txt"
           done
-          grep -Fx "log ${VIX_LOG_COMMIT}" "$GITHUB_WORKSPACE/dependency-revisions.txt"
-          grep -Fx "requests ${VIX_REQUESTS_COMMIT}" "$GITHUB_WORKSPACE/dependency-revisions.txt"
 
           tar \
             --exclude='*/.git' \
@@ -347,15 +229,19 @@ jobs:
         include:
           - compiler: gcc
             build_type: Debug
+            test_suite: "OFF"
 
           - compiler: gcc
             build_type: Release
+            test_suite: "ON"
 
           - compiler: clang
             build_type: Debug
+            test_suite: "OFF"
 
           - compiler: clang
             build_type: Release
+            test_suite: "OFF"
 
     steps:
       - name: Checkout CLI repository
@@ -371,7 +257,6 @@ jobs:
           sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
           sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends $DEPS
 
-          test -f /usr/include/asio.hpp
 
       - name: Download sibling dependencies
         uses: actions/download-artifact@v4
@@ -393,8 +278,9 @@ jobs:
           test -f ../reply/CMakeLists.txt
           test -f ../requests/CMakeLists.txt
           test -f ../note/CMakeLists.txt
-          grep -Fx "log ${VIX_LOG_COMMIT}" .ci-dependencies/dependency-revisions.txt
-          grep -Fx "requests ${VIX_REQUESTS_COMMIT}" .ci-dependencies/dependency-revisions.txt
+          grep -v "^#" scripts/ci-sibling-revisions.txt | sed "/^$/d" | sort > expected-revisions.txt
+          sort .ci-dependencies/dependency-revisions.txt > actual-revisions.txt
+          cmp expected-revisions.txt actual-revisions.txt
 
       - name: Select compiler
         shell: bash
@@ -418,40 +304,29 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DVIX_ENABLE_LTO=OFF \
-            -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_CLI_ENABLE_DESKTOP=OFF \
+            -DVIX_CLI_BUILD_TESTS=${{ matrix.test_suite }} \
             -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_EXAMPLES=OFF \
-            -DVIX_AI_AGENT_ENABLE_INSTALL=OFF \
-            -DVIX_NOTE_BUILD_TESTS=OFF \
-            -DVIX_NOTE_BUILD_EXAMPLES=OFF \
-            -DVIX_NOTE_INSTALL=OFF \
-            -DVIX_PROCESS_BUILD_TESTS=OFF \
-            -DVIX_PROCESS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF \
-            -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_INSTALL=OFF \
-            -DVIX_CRYPTO_BUILD_TESTS=OFF \
-            -DVIX_CRYPTO_BUILD_EXAMPLES=OFF \
-            -DVIX_P2P_BUILD_TESTS=OFF \
-           -DVIX_CORE_WITH_OPENSSL=OFF \
+            -DVIX_CORE_WITH_OPENSSL=OFF \
             -DVIX_CORE_WITH_TEMPLATE=AUTO \
             -DVIX_CORE_WITH_UI=OFF \
             -DVIX_CORE_ENABLE_INSTALL=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF \
-            -DVIX_ENABLE_HTTP_COMPRESSION=OFF
+            -DVIX_CORE_WITH_MYSQL=OFF
 
       - name: Build CLI
         shell: bash
         run: |
           set -euxo pipefail
 
-          cmake --build build \
-            --target vix_cli \
-            -j"${BUILD_JOBS}" \
-            2>&1 \
-            | tee build.log
+          if [ "${{ matrix.test_suite }}" = ON ]; then
+            cmake --build build -j"${BUILD_JOBS}" 2>&1 | tee build.log
+          else
+            cmake --build build --target vix_cli -j"${BUILD_JOBS}" 2>&1 | tee build.log
+          fi
+
+      - name: Run CLI regression suite
+        if: matrix.test_suite == 'ON'
+        shell: bash
+        run: ctest --test-dir build --output-on-failure -j"${BUILD_JOBS}"
 
       - name: Reject CLI compiler warnings
         shell: bash
@@ -495,6 +370,54 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  sanitizer:
+    name: ASan and UBSan regression checks
+    needs: prepare-dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.VIX_DEPENDENCY_ARTIFACT }}
+          path: .ci-dependencies
+      - name: Restore sibling dependencies
+        shell: bash
+        run: |
+          set -euxo pipefail
+          tar -xzf ".ci-dependencies/${VIX_DEPENDENCY_ARCHIVE}" -C "$GITHUB_WORKSPACE/.."
+          test -f ../engine/CMakeLists.txt
+      - name: Configure instrumented CLI
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake -S . -B build-sanitizer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DVIX_CLI_BUILD_TESTS=ON \
+            -DVIX_ENGINE_BUILD_TESTS=OFF \
+            -DVIX_CORE_WITH_OPENSSL=OFF \
+            -DVIX_CORE_WITH_UI=OFF \
+            '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' \
+            '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined'
+      - name: Build instrumented CLI and tests
+        shell: bash
+        run: cmake --build build-sanitizer -j"${BUILD_JOBS}"
+      - name: Run instrumented diagnostic and package regressions
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          ctest --test-dir build-sanitizer --output-on-failure -j"${BUILD_JOBS}" \
+            -R 'vix_cli_(diagnostic_foundations|sanitizer_evidence|native_resolver|native_package_command_runtime|native_registry_|registry_reference_authority)'
+
   runtime-smoke:
     name: Runtime smoke checks
     needs: prepare-dependencies
@@ -536,28 +459,12 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DVIX_ENABLE_LTO=OFF \
             -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_CLI_ENABLE_DESKTOP=OFF \
             -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_EXAMPLES=OFF \
-            -DVIX_AI_AGENT_ENABLE_INSTALL=OFF \
-            -DVIX_NOTE_BUILD_TESTS=OFF \
-            -DVIX_NOTE_BUILD_EXAMPLES=OFF \
-            -DVIX_NOTE_INSTALL=OFF \
-            -DVIX_PROCESS_BUILD_TESTS=OFF \
-            -DVIX_PROCESS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF \
-            -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_INSTALL=OFF \
-            -DVIX_CRYPTO_BUILD_TESTS=OFF \
-            -DVIX_CRYPTO_BUILD_EXAMPLES=OFF \
-            -DVIX_P2P_BUILD_TESTS=OFF \
             -DVIX_CORE_WITH_OPENSSL=OFF \
             -DVIX_CORE_WITH_TEMPLATE=AUTO \
             -DVIX_CORE_WITH_UI=OFF \
             -DVIX_CORE_ENABLE_INSTALL=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF \
-            -DVIX_ENABLE_HTTP_COMPRESSION=OFF
+            -DVIX_CORE_WITH_MYSQL=OFF
 
       - name: Build runtime CLI
         shell: bash
@@ -643,28 +550,12 @@ jobs:
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DVIX_ENABLE_LTO=OFF \
             -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_CLI_ENABLE_DESKTOP=OFF \
             -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_EXAMPLES=OFF \
-            -DVIX_AI_AGENT_ENABLE_INSTALL=OFF \
-            -DVIX_NOTE_BUILD_TESTS=OFF \
-            -DVIX_NOTE_BUILD_EXAMPLES=OFF \
-            -DVIX_NOTE_INSTALL=OFF \
-            -DVIX_PROCESS_BUILD_TESTS=OFF \
-            -DVIX_PROCESS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF \
-            -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_INSTALL=OFF \
-            -DVIX_CRYPTO_BUILD_TESTS=OFF \
-            -DVIX_CRYPTO_BUILD_EXAMPLES=OFF \
-            -DVIX_P2P_BUILD_TESTS=OFF \
             -DVIX_CORE_WITH_OPENSSL=OFF \
             -DVIX_CORE_WITH_TEMPLATE=AUTO \
             -DVIX_CORE_WITH_UI=OFF \
             -DVIX_CORE_ENABLE_INSTALL=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF \
-            -DVIX_ENABLE_HTTP_COMPRESSION=OFF
+            -DVIX_CORE_WITH_MYSQL=OFF
 
       - name: Build analysis target
         shell: bash
@@ -779,28 +670,12 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DVIX_ENABLE_LTO=OFF \
             -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_CLI_ENABLE_DESKTOP=OFF \
             -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_EXAMPLES=OFF \
-            -DVIX_AI_AGENT_ENABLE_INSTALL=OFF \
-            -DVIX_NOTE_BUILD_TESTS=OFF \
-            -DVIX_NOTE_BUILD_EXAMPLES=OFF \
-            -DVIX_NOTE_INSTALL=OFF \
-            -DVIX_PROCESS_BUILD_TESTS=OFF \
-            -DVIX_PROCESS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF \
-            -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_INSTALL=OFF \
-            -DVIX_CRYPTO_BUILD_TESTS=OFF \
-            -DVIX_CRYPTO_BUILD_EXAMPLES=OFF \
-            -DVIX_P2P_BUILD_TESTS=OFF \
             -DVIX_CORE_WITH_OPENSSL=OFF \
             -DVIX_CORE_WITH_TEMPLATE=AUTO \
             -DVIX_CORE_WITH_UI=OFF \
             -DVIX_CORE_ENABLE_INSTALL=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF \
-            -DVIX_ENABLE_HTTP_COMPRESSION=OFF
+            -DVIX_CORE_WITH_MYSQL=OFF
 
       - name: Build Valgrind target
         shell: bash
@@ -878,28 +753,12 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DVIX_ENABLE_LTO=OFF \
             -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_CLI_ENABLE_DESKTOP=OFF \
             -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_EXAMPLES=OFF \
-            -DVIX_AI_AGENT_ENABLE_INSTALL=OFF \
-            -DVIX_NOTE_BUILD_TESTS=OFF \
-            -DVIX_NOTE_BUILD_EXAMPLES=OFF \
-            -DVIX_NOTE_INSTALL=OFF \
-            -DVIX_PROCESS_BUILD_TESTS=OFF \
-            -DVIX_PROCESS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF \
-            -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_INSTALL=OFF \
-            -DVIX_CRYPTO_BUILD_TESTS=OFF \
-            -DVIX_CRYPTO_BUILD_EXAMPLES=OFF \
-            -DVIX_P2P_BUILD_TESTS=OFF \
             -DVIX_CORE_WITH_OPENSSL=OFF \
             -DVIX_CORE_WITH_TEMPLATE=AUTO \
             -DVIX_CORE_WITH_UI=OFF \
             -DVIX_CORE_ENABLE_INSTALL=OFF \
             -DVIX_CORE_WITH_MYSQL=OFF \
-            -DVIX_ENABLE_HTTP_COMPRESSION=OFF \
             -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/.ci-install"
 
       - name: Build installable CLI
@@ -996,28 +855,12 @@ jobs:
             -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
             -DVIX_ENABLE_LTO=${{ matrix.lto }} \
             -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_CLI_ENABLE_DESKTOP=OFF \
             -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_TESTS=OFF \
-            -DVIX_AI_AGENT_BUILD_EXAMPLES=OFF \
-            -DVIX_AI_AGENT_ENABLE_INSTALL=OFF \
-            -DVIX_NOTE_BUILD_TESTS=OFF \
-            -DVIX_NOTE_BUILD_EXAMPLES=OFF \
-            -DVIX_NOTE_INSTALL=OFF \
-            -DVIX_PROCESS_BUILD_TESTS=OFF \
-            -DVIX_PROCESS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF \
-            -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_REQUESTS_INSTALL=OFF \
-            -DVIX_CRYPTO_BUILD_TESTS=OFF \
-            -DVIX_CRYPTO_BUILD_EXAMPLES=OFF \
-            -DVIX_P2P_BUILD_TESTS=OFF \
             -DVIX_CORE_WITH_OPENSSL=OFF \
             -DVIX_CORE_WITH_TEMPLATE=AUTO \
             -DVIX_CORE_WITH_UI=OFF \
             -DVIX_CORE_ENABLE_INSTALL=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF \
-            -DVIX_ENABLE_HTTP_COMPRESSION=OFF
+            -DVIX_CORE_WITH_MYSQL=OFF
 
       - name: Build CLI variant
         shell: bash
@@ -1032,6 +875,7 @@ jobs:
     needs:
       - prepare-dependencies
       - build
+      - sanitizer
       - runtime-smoke
       - static-analysis
       - valgrind
@@ -1047,6 +891,8 @@ jobs:
           echo "- Mandatory sibling graph, including vix::engine"
           echo "- GCC and Clang Debug/Release builds"
           echo "- Compiler warning enforcement on CLI sources"
+          echo "- ASan and UBSan diagnostic and package regressions"
+          echo "- Current CLI regression suite (Engine, packages, Registry and diagnostics)"
           echo "- Runtime command smoke checks"
           echo "- clang-tidy and cppcheck"
           echo "- Valgrind definite/indirect leak checks"

@@ -10,13 +10,13 @@ on:
       - integration/**
     paths:
       - ".github/workflows/cli-release-check.yml"
-      - ".github/workflows/cli-ci.yml"
       - "CMakeLists.txt"
+      - "main.cpp"
       - "include/**"
       - "src/**"
       - "cmake/**"
       - "scripts/**"
-      - "vix.json"
+      - "tests/**"
       - "README.md"
       - "CHANGELOG.md"
 
@@ -29,13 +29,13 @@ on:
       - integration/**
     paths:
       - ".github/workflows/cli-release-check.yml"
-      - ".github/workflows/cli-ci.yml"
       - "CMakeLists.txt"
+      - "main.cpp"
       - "include/**"
       - "src/**"
       - "cmake/**"
       - "scripts/**"
-      - "vix.json"
+      - "tests/**"
       - "README.md"
       - "CHANGELOG.md"
 
@@ -50,10 +50,6 @@ concurrency:
 
 env:
   BUILD_JOBS: 2
-  VIX_GIT_BRANCH: dev
-  # Keep these aligned with the current-generation Vix root submodule pins.
-  VIX_LOG_COMMIT: d25d1d485db3d110115ea999f6e1bef05be944ec
-  VIX_REQUESTS_COMMIT: 588c52cc57e25e8aec415307190234e7c0ab0c50
 
 jobs:
   cross-platform:
@@ -90,9 +86,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Setup CMake
-        uses: lukka/get-cmake@latest
-
       - name: Install deps (Linux x86_64)
         if: runner.os == 'Linux' && matrix.arch == 'x86_64'
         shell: bash
@@ -108,7 +101,6 @@ jobs:
             git \
             curl \
             ca-certificates \
-            libasio-dev \
             nlohmann-json3-dev \
             libssl-dev \
             zlib1g-dev \
@@ -131,7 +123,6 @@ jobs:
             git \
             curl \
             ca-certificates \
-            libasio-dev \
             nlohmann-json3-dev \
             libssl-dev \
             zlib1g-dev \
@@ -169,7 +160,6 @@ jobs:
         run: |
           cd $env:GITHUB_WORKSPACE
           & "$env:VCPKG_ROOT\vcpkg.exe" install `
-            asio `
             nlohmann-json `
             openssl `
             sqlite3 `
@@ -179,239 +169,9 @@ jobs:
             --triplet x64-windows
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Fetch sibling modules (Unix)
-        if: runner.os != 'Windows'
+      - name: Fetch validated sibling graph
         shell: bash
-        run: |
-          set -euxo pipefail
-
-          rm -rf \
-            ../error \
-            ../path \
-            ../fs \
-            ../io \
-            ../env \
-            ../os \
-            ../process \
-            ../utils \
-            ../json \
-            ../async \
-            ../core \
-            ../reply \
-            ../template \
-            ../net \
-            ../requests \
-            ../crypto \
-            ../sync \
-            ../cache \
-            ../p2p \
-            ../agent \
-            ../websocket \
-            ../db \
-            ../log \
-            ../engine \
-            ../note
-
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/error.git ../error
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/path.git ../path
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/fs.git ../fs
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/io.git ../io
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/env.git ../env
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/os.git ../os
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/process.git ../process
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/utils.git ../utils
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/json.git ../json
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" --recurse-submodules https://github.com/vixcpp/async.git ../async
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/core.git ../core
-          git init ../log
-          git -C ../log remote add origin https://github.com/vixcpp/log.git
-          git -C ../log fetch --depth 1 origin "$VIX_LOG_COMMIT"
-          git -C ../log checkout --detach FETCH_HEAD
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/reply.git ../reply || true
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/template.git ../template || true
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/net.git ../net
-          git init ../requests
-          git -C ../requests remote add origin https://github.com/vixcpp/requests.git
-          git -C ../requests fetch --depth 1 origin "$VIX_REQUESTS_COMMIT"
-          git -C ../requests checkout --detach FETCH_HEAD
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/crypto.git ../crypto
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/sync.git ../sync || true
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/cache.git ../cache || true
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/p2p.git ../p2p || true
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/agent.git ../agent || true
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/websocket.git ../websocket || true
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/db.git ../db || true
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/engine.git ../engine
-          git clone --depth 1 --branch "${VIX_GIT_BRANCH}" https://github.com/vixcpp/note.git ../note
-          : > dependency-revisions.txt
-          for module in error path fs io log env os process utils json async core reply template net requests crypto sync cache p2p agent websocket db engine note; do
-            if [ -d "../$module" ]; then
-              printf '%s %s\n' "$module" "$(git -C "../$module" rev-parse HEAD)" >> dependency-revisions.txt
-            else
-              printf '%s %s\n' "$module" unavailable >> dependency-revisions.txt
-            fi
-          done
-          grep -Fx "log ${VIX_LOG_COMMIT}" dependency-revisions.txt
-          grep -Fx "requests ${VIX_REQUESTS_COMMIT}" dependency-revisions.txt
-
-      - name: Fetch sibling modules (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-
-          $modules = @(
-            "error",
-            "path",
-            "fs",
-            "io",
-            "env",
-            "os",
-            "process",
-            "utils",
-            "json",
-            "async",
-            "core",
-            "reply",
-            "template",
-            "net",
-            "log",
-            "requests",
-            "crypto",
-            "sync",
-            "cache",
-            "p2p",
-            "agent",
-            "websocket",
-            "db",
-            "engine",
-            "note"
-          )
-
-          foreach ($m in $modules) {
-            $target = Join-Path ".." $m
-            if (Test-Path $target) {
-              Remove-Item -Recurse -Force $target
-            }
-          }
-
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/error.git ..\error
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/path.git ..\path
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/fs.git ..\fs
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/io.git ..\io
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/env.git ..\env
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/os.git ..\os
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/process.git ..\process
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/utils.git ..\utils
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/json.git ..\json
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" --recurse-submodules https://github.com/vixcpp/async.git ..\async
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/core.git ..\core
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/reply.git ..\reply
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/template.git ..\template
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/net.git ..\net
-          git init ..\log
-          git -C ..\log remote add origin https://github.com/vixcpp/log.git
-          git -C ..\log fetch --depth 1 origin "$env:VIX_LOG_COMMIT"
-          git -C ..\log checkout --detach FETCH_HEAD
-          git init ..\requests
-          git -C ..\requests remote add origin https://github.com/vixcpp/requests.git
-          git -C ..\requests fetch --depth 1 origin "$env:VIX_REQUESTS_COMMIT"
-          git -C ..\requests checkout --detach FETCH_HEAD
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/crypto.git ..\crypto
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/sync.git ..\sync
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/cache.git ..\cache
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/p2p.git ..\p2p
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/agent.git ..\agent
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/websocket.git ..\websocket
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/db.git ..\db
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/engine.git ..\engine
-          git clone --depth 1 --branch "$env:VIX_GIT_BRANCH" https://github.com/vixcpp/note.git ..\note
-          $dependencyModules = @("error", "path", "fs", "io", "log", "env", "os", "process", "utils", "json", "async", "core", "reply", "template", "net", "requests", "crypto", "sync", "cache", "p2p", "agent", "websocket", "db", "engine", "note")
-          $revisionLines = foreach ($module in $dependencyModules) {
-            $revision = git -C "..\$module" rev-parse HEAD
-            if ($LASTEXITCODE -ne 0) { throw "Unable to record revision for $module" }
-            "$module $revision"
-          }
-          $revisionLines | Out-File -FilePath dependency-revisions.txt -Encoding ascii
-          if ((Get-Content dependency-revisions.txt) -notcontains "log $env:VIX_LOG_COMMIT") { throw "Log revision mismatch" }
-          if ((Get-Content dependency-revisions.txt) -notcontains "requests $env:VIX_REQUESTS_COMMIT") { throw "Requests revision mismatch" }
-
-      - name: Prepare Asio for modules (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-
-          $asioSource = ""
-
-          $vcpkgAsio = Join-Path $env:VCPKG_ROOT "installed\x64-windows\include\asio.hpp"
-
-          if (Test-Path $vcpkgAsio) {
-            $asioSource = Join-Path $env:VCPKG_ROOT "installed\x64-windows\include"
-          } else {
-            git clone --depth 1 --branch asio-1-30-2 https://github.com/chriskohlhoff/asio.git "$env:TEMP\asio"
-            $asioSource = "$env:TEMP\asio\asio\include"
-          }
-
-          if (!(Test-Path (Join-Path $asioSource "asio.hpp"))) {
-            Write-Host "asio.hpp not found in $asioSource"
-            exit 1
-          }
-
-          $modules = @(
-            "..\async",
-            "..\p2p",
-            "..\websocket"
-          )
-
-          foreach ($module in $modules) {
-            if (Test-Path $module) {
-              $target = Join-Path $module "third_party\asio\include"
-
-              if (Test-Path $target) {
-                Remove-Item -Recurse -Force $target
-              }
-
-              New-Item -ItemType Directory -Force -Path $target | Out-Null
-              Copy-Item -Recurse -Force "$asioSource\*" $target
-
-              if (!(Test-Path (Join-Path $target "asio.hpp"))) {
-                Write-Host "asio.hpp was not copied into $target"
-                exit 1
-              }
-            }
-          }
-
-      - name: Prepare Asio for modules (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          ASIO_SOURCE=""
-
-          if [ -f /usr/include/asio.hpp ]; then
-            ASIO_SOURCE="/usr/include"
-          elif [ -f /opt/homebrew/include/asio.hpp ]; then
-            ASIO_SOURCE="/opt/homebrew/include"
-          elif [ -f /usr/local/include/asio.hpp ]; then
-            ASIO_SOURCE="/usr/local/include"
-          else
-            git clone --depth 1 --branch asio-1-30-2 https://github.com/chriskohlhoff/asio.git /tmp/asio
-            ASIO_SOURCE="/tmp/asio/asio/include"
-          fi
-
-          test -f "$ASIO_SOURCE/asio.hpp"
-
-          for module in ../async ../p2p ../websocket; do
-            if [ -d "$module" ]; then
-              mkdir -p "$module/third_party/asio"
-              rm -rf "$module/third_party/asio/include"
-              mkdir -p "$module/third_party/asio/include"
-              cp -R "$ASIO_SOURCE/"* "$module/third_party/asio/include/"
-              test -f "$module/third_party/asio/include/asio.hpp"
-            fi
-          done
+        run: bash scripts/ci-prepare-siblings.sh fetch
 
       - name: Verify sibling layout (Unix)
         if: runner.os != 'Windows'
@@ -481,16 +241,11 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
             -DVIX_ENABLE_LTO=OFF
-            -DVIX_CLI_ENABLE_DESKTOP=OFF
+            -DVIX_CORE_WITH_OPENSSL=OFF
             -DVIX_CORE_WITH_UI=OFF
             -DVIX_CORE_ENABLE_INSTALL=OFF
             -DVIX_ENGINE_BUILD_TESTS=OFF
-            -DVIX_DB_USE_MYSQL=OFF
             -DVIX_CORE_WITH_MYSQL=OFF
-            -DVIX_ENABLE_HTTP_COMPRESSION=OFF
-            -DVIX_NOTE_BUILD_TESTS=OFF
-            -DVIX_NOTE_BUILD_EXAMPLES=OFF
-            -DVIX_NOTE_INSTALL=OFF
           )
 
           if [ "${{ runner.os }}" = "macOS" ]; then
@@ -514,16 +269,11 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON `
             -DVIX_ENABLE_LTO=OFF `
-            -DVIX_CLI_ENABLE_DESKTOP=OFF `
+            -DVIX_CORE_WITH_OPENSSL=OFF `
             -DVIX_CORE_WITH_UI=OFF `
             -DVIX_CORE_ENABLE_INSTALL=OFF `
             -DVIX_ENGINE_BUILD_TESTS=OFF `
-            -DVIX_DB_USE_MYSQL=OFF `
             -DVIX_CORE_WITH_MYSQL=OFF `
-            -DVIX_ENABLE_HTTP_COMPRESSION=OFF `
-            -DVIX_NOTE_BUILD_TESTS=OFF `
-            -DVIX_NOTE_BUILD_EXAMPLES=OFF `
-            -DVIX_NOTE_INSTALL=OFF `
             -DVCPKG_TARGET_TRIPLET=x64-windows `
             -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake"
       - name: Build CLI
@@ -559,7 +309,7 @@ jobs:
             exit 1
           fi
 
-          "$BIN" --version || "$BIN" version || true
+          "$BIN" --version
           "$BIN" --help >/tmp/vix-help.txt
           head -n 40 /tmp/vix-help.txt
           "$BIN" upgrade --help >/tmp/vix-upgrade-help.txt

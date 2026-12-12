@@ -9,6 +9,7 @@ mode="${1:-fetch}"
 mkdir -p "$destination"
 while read -r module revision; do
   [[ -z "$module" || "$module" == \#* ]] && continue
+  revision="${revision%$'\r'}"
   [[ "$module" =~ ^[a-z0-9_]+$ && "$revision" =~ ^[0-9a-f]{40}$ ]] || {
     echo "Invalid sibling revision: $module $revision" >&2
     exit 1

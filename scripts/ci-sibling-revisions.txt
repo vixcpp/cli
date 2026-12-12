@@ -1,11 +1,11 @@
-# Validated Vix next sibling graph (root 662758ccb901394df8e0fee9584c2829ed4c17dd).
+# Published, locally validated Vix sibling graph for standalone CLI CI.
 # Update these pins together with the CLI's tested Engine and SDK graph.
 agent f2c98b8a27b6b99203b7960ad8da7785e16d3d0e
 async 714bf5ddf22104c7458100dc55dfab717789e57b
 cache 80372a54cf21997174be252c11ebb74de4ea58a6
 core 4a13a6dcce4e749732c496d17548702646b82559
 crypto d602f1873e67c634b6fb976090ed02e9fff14f22
-engine b191ce67b97ed3dc9fab0fa8e4ff6b0f1472c55a
+engine db1bfba157d77278ae8c8a7c892e058066c8f995
 env 184e34548e308d00177dba71bf66322857fb7fe9
 error ad3714089abf08912df1fcf55c31bd293ee431ac
 fs f615843b9e33845719ba2dc230cd67aefabbd146

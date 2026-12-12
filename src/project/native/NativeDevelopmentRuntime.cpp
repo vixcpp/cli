@@ -1018,9 +1018,9 @@ namespace vix::cli::project::native
           if (!preset->buildType.empty())
             configure.push_back("-DCMAKE_BUILD_TYPE=" + preset->buildType);
           configure.push_back("-DCMAKE_EXPORT_COMPILE_COMMANDS=ON");
-          const auto configured = hooks && hooks->forwardInterrupts
-                                      ? execute(std::move(configure), root, hooks)
-                                      : execute(std::move(configure));
+          const bool forwardInterrupts = hooks && hooks->forwardInterrupts;
+          const auto configured = execute(std::move(configure),
+            forwardInterrupts ? root : fs::path{}, forwardInterrupts ? hooks : nullptr);
           if (!configured.success())
           {
             diagnostic = configured.errorMessage.empty() ? configured.output : configured.errorMessage;

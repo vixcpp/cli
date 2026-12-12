@@ -482,8 +482,11 @@ namespace vix::cli::project::native
       return mutation_failure(mutation.issues.front().code == NativeProjectMutationErrorCode::requirement_not_found
         ? NativeDependencyMutationCode::requirement_not_found : NativeDependencyMutationCode::invalid_project,
         mutation.issues.front().subject, mutation.issues.front().message);
-    auto result = candidate.packages.empty() ? commit_empty(*parsed.value, std::move(candidate)) :
-      prune_locked_and_commit(*parsed.value, std::move(candidate), rootAlias);
+    NativeDependencyMutationResult result;
+    if (candidate.packages.empty())
+      result = commit_empty(*parsed.value, std::move(candidate));
+    else
+      result = prune_locked_and_commit(*parsed.value, std::move(candidate), rootAlias);
     if (result.valid()) { result.action = NativeDependencyMutationAction::removed; result.alias = std::string{rootAlias}; result.packageName = displayName; }
     return result;
   }
@@ -524,8 +527,11 @@ namespace vix::cli::project::native
     if (!mutation.valid())
       return mutation_failure(NativeDependencyMutationCode::invalid_requirement, "root requirement",
                               mutation.issues.front().message);
-    auto result = candidate.packages.empty() ? commit_empty(*parsed.value, std::move(candidate)) :
-      prune_locked_and_commit(*parsed.value, std::move(candidate), alias);
+    NativeDependencyMutationResult result;
+    if (candidate.packages.empty())
+      result = commit_empty(*parsed.value, std::move(candidate));
+    else
+      result = prune_locked_and_commit(*parsed.value, std::move(candidate), alias);
     if (result.valid()) { result.action = NativeDependencyMutationAction::removed; result.alias = alias; result.packageName = displayName; }
     return result;
   }

@@ -233,7 +233,7 @@ jobs:
 
           - compiler: gcc
             build_type: Release
-            test_suite: "ON"
+            test_suite: "OFF"
 
           - compiler: clang
             build_type: Debug
@@ -317,16 +317,7 @@ jobs:
         run: |
           set -euxo pipefail
 
-          if [ "${{ matrix.test_suite }}" = ON ]; then
-            cmake --build build -j"${BUILD_JOBS}" 2>&1 | tee build.log
-          else
-            cmake --build build --target vix_cli -j"${BUILD_JOBS}" 2>&1 | tee build.log
-          fi
-
-      - name: Run CLI regression suite
-        if: matrix.test_suite == 'ON'
-        shell: bash
-        run: ctest --test-dir build --output-on-failure -j"${BUILD_JOBS}"
+          cmake --build build --target vix_cli -j"${BUILD_JOBS}" 2>&1 | tee build.log
 
       - name: Reject CLI compiler warnings
         shell: bash
@@ -369,6 +360,89 @@ jobs:
             build/CMakeFiles/CMakeConfigureLog.yaml
           if-no-files-found: warn
           retention-days: 14
+
+  full-root-regressions:
+    name: Complete CLI contracts in Vix root
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Checkout current CLI
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Checkout Vix integration root and pinned modules
+        uses: actions/checkout@v4
+        with:
+          repository: vixcpp/vix
+          ref: next
+          submodules: recursive
+          path: vix-root
+          persist-credentials: false
+      - name: Use the CLI commit under test
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git -C vix-root/modules/cli fetch --no-tags origin "$GITHUB_SHA"
+          git -C vix-root/modules/cli checkout --detach "$GITHUB_SHA"
+          test "$(git -C vix-root/modules/cli rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Install full Toolchain test dependencies
+        shell: bash
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends $DEPS libbrotli-dev libcurl4-openssl-dev
+      - name: Stage the matching native SDK
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake -S vix-root -B vix-root/sdk-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVIX_BUILD_TESTS=OFF \
+            -DVIX_BUILD_EXAMPLES=OFF \
+            -DVIX_ENABLE_INSTALL=ON
+          cmake --build vix-root/sdk-build --target vix_canonical_architecture -j"${BUILD_JOBS}"
+          cmake --install vix-root/sdk-build --prefix "$GITHUB_WORKSPACE/vix-root/.ci-sdk"
+          test -f vix-root/.ci-sdk/include/vix/Print.hpp
+          echo "VIX_SELECTED_SDK_PREFIX=$GITHUB_WORKSPACE/vix-root/.ci-sdk" >> "$GITHUB_ENV"
+          echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/vix-root/.ci-sdk" >> "$GITHUB_ENV"
+      - name: Build complete CLI regression suite
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake -S vix-root/modules/cli -B vix-root/cli-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVIX_CLI_BUILD_TESTS=ON \
+            -DVIX_REQUESTS_BUILD_TESTS=OFF \
+            -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
+            -DVIX_CORE_WITH_UI=OFF \
+            -DVIX_CORE_FETCH_UI=OFF \
+            -DVIX_CORE_WITH_MYSQL=OFF
+          cmake --build vix-root/cli-build -j"${BUILD_JOBS}"
+      - name: Run every registered CLI regression
+        shell: bash
+        run: |
+          set -euxo pipefail
+          ctest --test-dir vix-root/cli-build --show-only | tee cli-tests.txt
+          grep -Fq 'vix_cli_all_contracts' cli-tests.txt
+          ctest --test-dir vix-root/cli-build --output-on-failure --parallel 1 --timeout 240
+      - name: Build and check instrumented diagnostics
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          set -euxo pipefail
+          cmake -S vix-root/modules/cli -B vix-root/cli-sanitizer -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DVIX_CLI_BUILD_TESTS=ON \
+            -DVIX_ENGINE_BUILD_TESTS=OFF \
+            -DVIX_CORE_WITH_OPENSSL=OFF \
+            -DVIX_CORE_WITH_UI=OFF \
+            '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' \
+            '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined'
+          cmake --build vix-root/cli-sanitizer -j"${BUILD_JOBS}"
+          ctest --test-dir vix-root/cli-sanitizer --output-on-failure \
+            -R '^vix_cli_diagnostic_foundations_tests$'
 
   sanitizer:
     name: ASan and UBSan regression checks
@@ -416,7 +490,7 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           ctest --test-dir build-sanitizer --output-on-failure -j"${BUILD_JOBS}" \
-            -R 'vix_cli_(diagnostic_foundations|sanitizer_evidence|native_resolver|native_package_command_runtime|native_registry_|registry_reference_authority)'
+            -R 'vix_cli_(sanitizer_evidence|native_resolver|native_package_command_runtime|native_registry_|registry_reference_authority)'
 
   runtime-smoke:
     name: Runtime smoke checks
@@ -875,6 +949,7 @@ jobs:
     needs:
       - prepare-dependencies
       - build
+      - full-root-regressions
       - sanitizer
       - runtime-smoke
       - static-analysis

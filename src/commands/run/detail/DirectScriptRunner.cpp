@@ -19,6 +19,7 @@
 #include <vix/cli/commands/helpers/TextHelpers.hpp>
 #include <vix/cli/commands/run/RunScriptHelpers.hpp>
 #include <vix/cli/commands/run/detail/DirectScriptRunner.hpp>
+#include <vix/cli/util/Fs.hpp>
 #include <vix/cli/errors/RawLogDetectors.hpp>
 #include <vix/engine/DependencyFile.hpp>
 #include <vix/engine/Engine.hpp>
@@ -470,21 +471,8 @@ namespace vix::commands::RunCommand::detail
         const auto modified = fs::last_write_time(resolved, ec);
         if (ec)
           return "unreadable:" + resolved.string();
-        // libc++ may use a 128-bit file-clock count, which std::to_string
-        // cannot represent. Keep every tick in the compiler fingerprint.
-        auto ticks = modified.time_since_epoch().count();
-        const bool negative = ticks < 0;
-        std::string timestamp;
-        do
-        {
-          const auto digit = ticks % 10;
-          timestamp.push_back(static_cast<char>('0' + static_cast<int>(negative ? -digit : digit)));
-          ticks /= 10;
-        } while (ticks != 0);
-        if (negative)
-          timestamp.push_back('-');
-        std::reverse(timestamp.begin(), timestamp.end());
-        return resolved.string() + ":" + std::to_string(size) + ":" + timestamp;
+        return resolved.string() + ":" + std::to_string(size) + ":" +
+               vix::cli::util::file_time_ticks_decimal(modified);
       }
       return compiler_query(compiler, {"-dumpfullversion", "-dumpversion"});
 #endif

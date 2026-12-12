@@ -5,6 +5,7 @@
 #include <vix/cli/project/native/SdkUsage.hpp>
 #include <vix/cli/build/ElfDynamicInfo.hpp>
 #include <vix/cli/build/StandaloneArtifactPublication.hpp>
+#include <vix/cli/util/Fs.hpp>
 #include <vix/engine/DependencyFile.hpp>
 #include <vix/engine/ObjectCache.hpp>
 #include <vix/engine/CompileCommands.hpp>
@@ -52,7 +53,7 @@ namespace vix::cli::project::native
         ec.clear();
         const auto changed = fs::last_write_time(path, ec);
         material += ec ? "missing" :
-            std::to_string(changed.time_since_epoch().count());
+            vix::cli::util::file_time_ticks_decimal(changed);
         material.push_back('\n');
       }
       return material;

@@ -23,6 +23,7 @@
 #include <vix/cli/commands/run/detail/ScriptProbe.hpp>
 #include <vix/cli/errors/RawLogDetectors.hpp>
 #include <vix/cli/util/Ui.hpp>
+#include <vix/cli/util/Fs.hpp>
 #include <vix/engine/DependencyFile.hpp>
 #include <vix/engine/Process.hpp>
 #include <vix/env/Legacy.hpp>
@@ -269,9 +270,7 @@ namespace vix::commands::RunCommand::detail
       if (ec)
         return {};
       return absolute.string() + "|" + std::to_string(size) + "|" +
-             // libc++ on macOS may represent file-clock ticks with an extended
-             // integer type, for which std::to_string has no unambiguous overload.
-             std::to_string(static_cast<long long>(mtime.time_since_epoch().count()));
+             vix::cli::util::file_time_ticks_decimal(mtime);
     }
 
     std::string cmake_graph_content_fingerprint(const fs::path &path)

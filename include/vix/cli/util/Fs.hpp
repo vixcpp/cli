@@ -13,6 +13,7 @@
 #ifndef VIX_CLI_FS_HPP
 #define VIX_CLI_FS_HPP
 
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -21,6 +22,25 @@
 namespace vix::cli::util
 {
   namespace fs = std::filesystem;
+
+  // Preserve the full file-clock representation, including libc++'s
+  // extended-width count, in cache and compiler identity material.
+  inline std::string file_time_ticks_decimal(fs::file_time_type time)
+  {
+    auto ticks = time.time_since_epoch().count();
+    const bool negative = ticks < 0;
+    std::string result;
+    do
+    {
+      const auto digit = ticks % 10;
+      result.push_back(static_cast<char>('0' + static_cast<int>(negative ? -digit : digit)));
+      ticks /= 10;
+    } while (ticks != 0);
+    if (negative)
+      result.push_back('-');
+    std::reverse(result.begin(), result.end());
+    return result;
+  }
 
   bool file_exists(const fs::path &p);
   bool dir_exists(const fs::path &p);

@@ -17,7 +17,6 @@
 #include <vix/cli/build/BuildStyle.hpp>
 
 #include <cctype>
-#include <cstdlib>
 #include <iostream>
 #include <optional>
 #include <regex>
@@ -44,7 +43,7 @@ namespace vix::cli::build
   {
     bool output_is_tty(std::ostream &out) noexcept
     {
-      if (&out != &std::cout || std::getenv("NO_COLOR") != nullptr)
+      if (&out != &std::cout || !style::color_enabled(out))
         return false;
 #ifdef _WIN32
       if (_isatty(_fileno(stdout)) == 0)
@@ -54,7 +53,7 @@ namespace vix::cli::build
       return handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode) &&
           (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
 #else
-      return ::isatty(STDOUT_FILENO) != 0;
+      return true;
 #endif
     }
 

@@ -53,6 +53,7 @@ namespace vix
     std::optional<fs::path> running_executable_path(const char *argumentZero)
     {
 #ifdef _WIN32
+      (void)argumentZero;
       std::wstring path(32768, L'\0');
       const DWORD length =
           GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));

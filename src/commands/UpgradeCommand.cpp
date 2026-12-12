@@ -38,6 +38,7 @@ namespace vix::commands
     std::optional<fs::path> environment_path(const wchar_t *wideName, const char *narrowName)
     {
 #ifdef _WIN32
+      (void)narrowName;
       const DWORD size = GetEnvironmentVariableW(wideName, nullptr, 0);
       if (size == 0)
         return std::nullopt;

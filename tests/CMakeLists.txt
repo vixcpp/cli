@@ -51,14 +51,12 @@ add_executable(vix_cli_code_frame_style_tests
 target_include_directories(vix_cli_code_frame_style_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_link_libraries(vix_cli_code_frame_style_tests PRIVATE vix::env)
 add_test(NAME vix_cli_code_frame_style_tests COMMAND vix_cli_code_frame_style_tests)
 
 add_executable(vix_cli_style_windows_macro_compile_test StyleWindowsMacroCompileTest.cpp)
 target_include_directories(vix_cli_style_windows_macro_compile_test PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_link_libraries(vix_cli_style_windows_macro_compile_test PRIVATE vix::env)
 add_test(NAME vix_cli_style_windows_macro_compile_test
   COMMAND vix_cli_style_windows_macro_compile_test
 )

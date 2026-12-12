@@ -36,6 +36,10 @@ class ScriptConfigureOutput(unittest.TestCase):
             )
             env = dict(os.environ, HOME=str(root), XDG_CACHE_HOME=str(root / "cache"),
                        VIX_ROOT=str(sdk), NO_COLOR="1", CCACHE_DISABLE="1")
+            # This fixture deliberately exercises generated CMake discovery.
+            # A CI job may have selected a complete native SDK for other tests.
+            env.pop("VIX_SELECTED_SDK_PREFIX", None)
+            env.pop("CMAKE_PREFIX_PATH", None)
             result = subprocess.run(
                 [VIX, str(source), "--diagnostics=off"], cwd=root, env=env,
                 capture_output=True, timeout=60

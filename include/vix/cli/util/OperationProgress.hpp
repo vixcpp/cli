@@ -39,15 +39,15 @@ namespace vix::cli::util
       Clock::time_point ended;
       std::size_t running{0};
       bool announced{false};
-      bool printed{false};
       bool completed{false};
     };
 
   public:
     explicit OperationProgress(std::string operation, std::ostream &out = std::cerr,
-                               bool quiet = false, bool verbose = false)
+                               bool quiet = false, bool verbose = false,
+                               bool showInVerbose = false)
       : operation_(std::move(operation)), out_(out),
-        enabled_(!quiet_progress && !verbose_progress && !quiet && !verbose),
+        enabled_(!quiet_progress && (!verbose_progress || showInVerbose) && !quiet && !verbose),
         interactive_([&out]
         {
 #ifdef _WIN32
@@ -78,10 +78,17 @@ namespace vix::cli::util
       std::lock_guard lock(mutex_);
       clear_live_locked();
       if (!enabled_) return;
-      for (const auto &label : order_) print_completed_locked(label);
+      const auto now = Clock::now();
+      for (const auto &label : order_)
+      {
+        const auto &activity = activities_.at(label);
+        const auto ending = activity.completed ? activity.ended : now;
+        style::message(out_, style::MessageKind::progress,
+          label + " " + duration(activity.started, ending) +
+          (activity.completed ? "" : " (incomplete)"));
+      }
       if (order_.empty() && genericAnnounced_)
       {
-        const auto now = Clock::now();
         std::string summary = operation_ + " " + duration(started_, now);
         if (bytes_)
         {
@@ -101,7 +108,16 @@ namespace vix::cli::util
     {
       std::lock_guard lock(mutex_);
       clear_live_locked();
-      for (const auto &label : order_) print_completed_locked(label);
+      for (const auto &label : order_)
+      {
+        const auto &activity = activities_.at(label);
+        if (activity.completed)
+          style::message(out_, style::MessageKind::progress,
+            label + " " + duration(activity.started, activity.ended));
+      }
+      order_.clear();
+      activities_.clear();
+      taskLabels_.clear();
       operation_ = std::move(operation);
       started_ = Clock::now();
       genericAnnounced_ = false;
@@ -118,14 +134,13 @@ namespace vix::cli::util
       {
         const auto label = activity_label(event.taskId);
         if (label.empty()) return;
-        if (label.starts_with("Linking "))
-          print_completed_locked("Compiling " + label.substr(8));
         auto [it, inserted] = activities_.try_emplace(label);
         if (inserted)
         {
           it->second.started = now;
           order_.push_back(label);
         }
+        it->second.completed = false;
         ++it->second.running;
         taskLabels_[event.taskId] = label;
       }
@@ -135,10 +150,11 @@ namespace vix::cli::util
         if (task == taskLabels_.end()) return;
         auto &activity = activities_.at(task->second);
         if (activity.running > 0) --activity.running;
-        activity.ended = now;
-        activity.completed = true;
-        if (activity.running == 0 && !task->second.starts_with("Compiling "))
-          print_completed_locked(task->second);
+        if (activity.running == 0)
+        {
+          activity.ended = now;
+          activity.completed = true;
+        }
         taskLabels_.erase(task);
       }
       changed_.notify_all();
@@ -173,57 +189,76 @@ namespace vix::cli::util
       return value.str();
     }
 
-    std::string active_label_locked() const
+    std::string truncate_locked(std::string text) const
     {
-      for (auto it = order_.rbegin(); it != order_.rend(); ++it)
-        if (activities_.at(*it).running) return *it;
-      return operation_;
-    }
-
-    std::string live_text_locked(Clock::time_point now) const
-    {
-      const auto label = active_label_locked();
-      const auto activity = activities_.find(label);
-      const auto from = activity == activities_.end() ? started_ : activity->second.started;
-      std::string suffix = duration(from, now);
-      if (bytes_ && activity == activities_.end())
-        suffix += " " + std::to_string(bytes_) + " bytes";
-      std::string name = label;
 #ifndef _WIN32
       if (interactive_)
       {
         winsize size{};
         const int fd = &out_ == &std::cout ? STDOUT_FILENO : STDERR_FILENO;
         const std::size_t width = ::ioctl(fd, TIOCGWINSZ, &size) == 0 && size.ws_col ? size.ws_col : 80;
-        if (width <= suffix.size() + 1)
-          return suffix.substr(0, width > 1 ? width - 1 : 0);
-        const auto available = width > suffix.size() + 2 ? width - suffix.size() - 2 : 0;
-        if (name.size() > available)
-          name = available > 3 ? name.substr(0, available - 3) + "..." : name.substr(0, available);
+        if (text.size() >= width)
+          text = width > 4 ? text.substr(0, width - 4) + "..." : text.substr(0, width > 1 ? width - 1 : 0);
       }
 #endif
-      return name.empty() ? suffix : name + " " + suffix;
+      return text;
     }
 
     void clear_live_locked()
     {
-      if (interactive_ && liveDisplayed_)
+      if (interactive_ && renderedRows_)
       {
-        out_ << "\r\033[2K" << std::flush;
-        liveDisplayed_ = false;
+        for (std::size_t row = 0; row < renderedRows_; ++row)
+        {
+          out_ << "\r\033[2K";
+          if (row + 1 < renderedRows_) out_ << "\033[1A";
+        }
+        out_ << std::flush;
+        renderedRows_ = 0;
       }
     }
 
-    void print_completed_locked(const std::string &label)
+    void render_live_locked(Clock::time_point now)
     {
-      const auto found = activities_.find(label);
-      if (found == activities_.end()) return;
-      auto &activity = found->second;
-      if (activity.printed || !activity.completed || activity.running) return;
       clear_live_locked();
-      style::message(out_, style::MessageKind::progress,
-                     label + " " + duration(activity.started, activity.ended));
-      activity.printed = true;
+      std::size_t capacity = 8;
+#ifndef _WIN32
+      winsize size{};
+      const int fd = &out_ == &std::cout ? STDOUT_FILENO : STDERR_FILENO;
+      if (::ioctl(fd, TIOCGWINSZ, &size) == 0 && size.ws_row > 2)
+        capacity = std::min(capacity, static_cast<std::size_t>(size.ws_row - 2));
+#endif
+      std::vector<std::string> lines;
+      if (order_.empty())
+      {
+        lines.push_back(operation_ + "... " + duration(started_, now));
+        genericAnnounced_ = true;
+      }
+      else
+      {
+        const auto first = order_.size() > capacity ?
+          order_.size() - capacity + (capacity > 1 ? 1 : 0) : 0;
+        if (first && capacity > 1)
+          lines.push_back("... " + std::to_string(first) + " earlier activities");
+        for (std::size_t index = first; index < order_.size(); ++index)
+        {
+          const auto &label = order_[index];
+          const auto &activity = activities_.at(label);
+          lines.push_back(label + " " + duration(activity.started,
+            activity.completed ? activity.ended : now));
+        }
+      }
+      for (std::size_t index = 0; index < lines.size(); ++index)
+      {
+        if (index) out_ << '\n';
+        const auto line = truncate_locked(lines[index]);
+        const auto split = line.find(' ');
+        if (style::color_enabled(out_) && !line.starts_with("...") && split != std::string::npos)
+          out_ << style::PROGRESS << line.substr(0, split) << style::RESET << line.substr(split);
+        else out_ << line;
+      }
+      out_ << std::flush;
+      renderedRows_ = lines.size();
     }
 
     void refresh_loop()
@@ -236,23 +271,25 @@ namespace vix::cli::util
         if (stopped_) break;
         const auto now = Clock::now();
         if (now - started_ < milliseconds(350)) continue;
-        const auto label = active_label_locked();
-        const auto activity = activities_.find(label);
-        if (activity != activities_.end() && now - activity->second.started < milliseconds(350)) continue;
         if (interactive_)
         {
           if (now - lastDisplay_ < milliseconds(250)) continue;
-          out_ << "\r\033[2K" << live_text_locked(now) << std::flush;
-          liveDisplayed_ = true;
-          if (activity == activities_.end()) genericAnnounced_ = true;
+          render_live_locked(now);
           lastDisplay_ = now;
         }
-        else if (activity != activities_.end() && !activity->second.announced)
+        else if (!order_.empty())
         {
-          style::message(out_, style::MessageKind::progress, label + "...");
-          activity->second.announced = true;
+          for (const auto &label : order_)
+          {
+            auto &activity = activities_.at(label);
+            if (!activity.announced && now - activity.started >= milliseconds(350))
+            {
+              style::message(out_, style::MessageKind::progress, label + "...");
+              activity.announced = true;
+            }
+          }
         }
-        else if (activity == activities_.end() && !genericAnnounced_)
+        else if (!genericAnnounced_)
         {
           style::message(out_, style::MessageKind::progress, operation_ + "...");
           genericAnnounced_ = true;
@@ -264,7 +301,7 @@ namespace vix::cli::util
     std::ostream &out_;
     bool enabled_{false};
     bool interactive_{false};
-    bool liveDisplayed_{false};
+    std::size_t renderedRows_{0};
     bool genericAnnounced_{false};
     bool stopped_{false};
     std::size_t bytes_{0};

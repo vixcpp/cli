@@ -80,11 +80,21 @@ namespace vix::cli::project::native
       if (!std::is_sorted(next.revokedVersions.begin(), next.revokedVersions.end()) ||
           std::adjacent_find(next.revokedVersions.begin(), next.revokedVersions.end()) != next.revokedVersions.end() ||
           next.revokedVersions.size() > 100000) return false;
+      if (!std::is_sorted(next.revocationReasons.begin(), next.revocationReasons.end()) ||
+          std::adjacent_find(next.revocationReasons.begin(), next.revocationReasons.end(),
+            [](const auto &a, const auto &b) { return a.first == b.first; }) !=
+            next.revocationReasons.end() || next.revocationReasons.size() > 100000) return false;
+      for (const auto &[identity, reason] : next.revocationReasons)
+        if (!std::binary_search(next.revokedVersions.begin(), next.revokedVersions.end(), identity) ||
+            reason.empty() || reason.size() > 500)
+          return false;
       if ((next.trustGeneration == 0) != next.trustDigest.empty() ||
           (next.trustGeneration && !valid_storage_digest(next.trustDigest))) return false;
       if (!previous) return true;
       if (!std::includes(next.revokedVersions.begin(), next.revokedVersions.end(),
           previous->revokedVersions.begin(), previous->revokedVersions.end())) return false;
+      if (!std::includes(next.revocationReasons.begin(), next.revocationReasons.end(),
+          previous->revocationReasons.begin(), previous->revocationReasons.end())) return false;
       if (next.trustGeneration < previous->trustGeneration) return false;
       if (next.trustGeneration == previous->trustGeneration &&
           next.trustDigest != previous->trustDigest) return false;
@@ -582,7 +592,7 @@ namespace vix::cli::project::native
           if (!node.is_table())
             throw StorageFailure{"trusted Registry entry must be a table", true};
           const auto &item = *node.as_table();
-          strict_keys(item, {"id", "sequence", "digest", "trust-generation", "trust-digest", "revoked"});
+          strict_keys(item, {"id", "sequence", "digest", "trust-generation", "trust-digest", "revoked", "revocation-reasons"});
           const auto id = string_field(item, "id");
           const auto sequence = integer_field(item, "sequence");
           const auto digest = string_field(item, "digest");
@@ -613,6 +623,22 @@ namespace vix::cli::project::native
                 std::adjacent_find(states.back().revokedVersions.begin(), states.back().revokedVersions.end()) !=
                   states.back().revokedVersions.end())
               throw StorageFailure{"unsorted or duplicate trusted revocation", true};
+          }
+          if (item.contains("revocation-reasons") && !item["revocation-reasons"].is_array())
+            throw StorageFailure{"invalid trusted revocation reasons", true};
+          if (auto *reasons = item["revocation-reasons"].as_array())
+          {
+            if (reasons->size() > 100000) throw StorageFailure{"too many trusted revocation reasons", true};
+            for (const auto &reasonEntry : *reasons)
+            {
+              if (!reasonEntry.is_table()) throw StorageFailure{"invalid trusted revocation reason", true};
+              const auto &record = *reasonEntry.as_table();
+              strict_keys(record, {"version", "reason"});
+              states.back().revocationReasons.emplace_back(
+                string_field(record, "version"), string_field(record, "reason"));
+            }
+            if (!valid_trust_transition(states.back(), std::nullopt))
+              throw StorageFailure{"invalid trusted revocation reason", true};
           }
         }
         std::sort(states.begin(), states.end(), [](const auto &a, const auto &b)
@@ -649,6 +675,18 @@ namespace vix::cli::project::native
           toml::array revoked;
           for (const auto &value : state.revokedVersions) revoked.push_back(value);
           item.insert("revoked", std::move(revoked));
+        }
+        if (!state.revocationReasons.empty())
+        {
+          toml::array reasons;
+          for (const auto &[version, reason] : state.revocationReasons)
+          {
+            toml::table record;
+            record.insert("version", version);
+            record.insert("reason", reason);
+            reasons.push_back(std::move(record));
+          }
+          item.insert("revocation-reasons", std::move(reasons));
         }
         entries.push_back(std::move(item));
       }

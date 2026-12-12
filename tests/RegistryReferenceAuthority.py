@@ -560,6 +560,27 @@ def run_reference_e2e(cli: pathlib.Path, signer: pathlib.Path) -> None:
                                           capture_output=True, timeout=40)
             assert missing_head.returncode != 0
             head_path.write_bytes(valid_head)
+            for extra in ([], ["--version", "exact=1.0.0"]):
+                missing_package = subprocess.run(
+                    [str(cli), "add", "acme/nonexistent", "--registry", registry, *extra],
+                    cwd=consumer, env=env, text=True, capture_output=True, timeout=40)
+                assert missing_package.returncode != 0
+                assert "package not found" in missing_package.stderr, missing_package.stderr
+                assert "package: acme/nonexistent" in missing_package.stderr
+                assert f"registry: {registry}" in missing_package.stderr
+                assert "supply an explicit --version" not in missing_package.stderr
+            valid_registry_config = registries.read_text()
+            registries.write_text(valid_registry_config.replace(endpoint, "https://localhost:1"))
+            for extra in ([], ["--version", "exact=1.0.0"]):
+                unavailable = subprocess.run(
+                    [str(cli), "add", "acme/answer", "--registry", registry, *extra],
+                    cwd=consumer, env=env, text=True, capture_output=True, timeout=40)
+                assert unavailable.returncode != 0
+                assert "connection refused" in unavailable.stderr.lower(), unavailable.stderr
+                assert "package: acme/answer" in unavailable.stderr
+                assert f"registry: {registry}" in unavailable.stderr
+                assert "endpoint: https://localhost:1" in unavailable.stderr
+            registries.write_text(valid_registry_config)
             result = subprocess.run(add_args, cwd=consumer, env=env, text=True,
                                     capture_output=True, timeout=60)
             if result.returncode != 0:

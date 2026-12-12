@@ -356,7 +356,8 @@ namespace vix::cli::project::native
         style::message(std::cout, style::MessageKind::progress, "Authorization required");
         std::cout << "Visit " << url << '\n' << "Code: " << code << '\n';
         std::cout.flush();
-        util::OperationProgress waiting{"Waiting for authorization", std::cout};
+        util::OperationProgress waiting{"Waiting for authorization", std::cout,
+          false, false, true};
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
         while (std::chrono::steady_clock::now() < deadline)
         {

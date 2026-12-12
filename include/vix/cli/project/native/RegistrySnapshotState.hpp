@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <utility>
 #include <vector>
 
 #include <vix/cli/project/native/RegistryAuthority.hpp>
@@ -26,6 +27,7 @@ namespace vix::cli::project::native
     std::uint64_t trustGeneration{};
     std::string trustDigest;
     std::vector<std::string> revokedVersions;
+    std::vector<std::pair<std::string, std::string>> revocationReasons;
     friend bool operator==(const TrustedRegistrySnapshotState &, const TrustedRegistrySnapshotState &) = default;
   };
 

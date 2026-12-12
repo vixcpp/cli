@@ -25,7 +25,9 @@ int main()
   assert(rendered.find("Compiling first") != std::string::npos);
   assert(rendered.find("Compiling second") != std::string::npos);
   assert(rendered.find("Compiling first 0.") != std::string::npos);
-  assert(rendered.find("Compiling second 0.") == std::string::npos);
+  assert(rendered.find("Compiling second 0.") != std::string::npos);
+  assert(rendered.find("Compiling first 0.") < rendered.find("Compiling second 0."));
+  assert(rendered.find("(incomplete)") != std::string::npos);
   assert(rendered.find('%') == std::string::npos);
   assert(rendered.find('\033') == std::string::npos);
   assert(rendered.find('\r') == std::string::npos);
@@ -37,6 +39,17 @@ int main()
   }
   assert(unknown.str().find("Resolving packages...") != std::string::npos);
   assert(unknown.str().find('%') == std::string::npos);
+
+  std::ostringstream verboseWaiting;
+  {
+    vix::cli::util::ProgressScope scope{false, true};
+    OperationProgress waiting{"Waiting for authorization", verboseWaiting,
+      false, false, true};
+    std::this_thread::sleep_for(600ms);
+    waiting.finish();
+  }
+  assert(verboseWaiting.str().find("Waiting for authorization...") != std::string::npos);
+  assert(verboseWaiting.str().find("Waiting for authorization 0.") != std::string::npos);
 
   std::ostringstream tests;
   {

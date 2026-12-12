@@ -401,7 +401,12 @@ namespace vix
       const bool commandHandlesVerbosity = cmd == "build" || cmd == "run" ||
         cmd == "dev" || cmd == "test" || cmd == "fmt";
       std::vector<std::string> commandArgs;
-      commandArgs.reserve(args.size());
+      commandArgs.reserve(args.size() + 1);
+      // Prefix global options must reach command presentation policy just as
+      // suffix options do. The invocation-wide scope alone only controls
+      // generic activity messages, not command-specific warm/cold output.
+      if (commandHandlesVerbosity && globalVerbose) commandArgs.emplace_back("--verbose");
+      if (commandHandlesVerbosity && globalQuiet) commandArgs.emplace_back("--quiet");
       bool programArguments = false;
       for (const auto &arg : args)
       {

@@ -223,6 +223,21 @@ namespace
     const TrustedRegistrySnapshotState vix52{"vix", 52, digestB};
     const TrustedRegistrySnapshotState acme8{"acme", 8, digestB};
     {
+      TempRoot reasons{"trusted-revocation-reasons"};
+      FilesystemMetadataStorage store{reasons.path};
+      assert(store.compare_and_advance(std::nullopt, vix50).valid());
+      auto revoked = TrustedRegistrySnapshotState{"vix", 51, digestB};
+      revoked.revokedVersions = {"acme/math@1.0.0"};
+      revoked.revocationReasons = {{"acme/math@1.0.0", "Authenticated security withdrawal"}};
+      assert(store.compare_and_advance(vix50, revoked).valid());
+      FilesystemMetadataStorage reopened{reasons.path};
+      assert(reopened.load("vix").state == revoked);
+      auto reasonDropped = TrustedRegistrySnapshotState{"vix", 52, digestA};
+      reasonDropped.revokedVersions = revoked.revokedVersions;
+      assert(!reopened.compare_and_advance(revoked, reasonDropped).valid());
+      assert(reopened.load("vix").state == revoked);
+    }
+    {
       FilesystemMetadataStorage first{rootA.path};
       assert(first.load("vix").valid() && !first.load("vix").state); // absent means empty
       assert(first.compare_and_advance(std::nullopt, vix50).valid());

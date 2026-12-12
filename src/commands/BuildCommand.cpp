@@ -5728,6 +5728,9 @@ namespace vix::commands::BuildCommand
       {
         if (opt.verbose)
         {
+          if (built.upToDateTarget)
+            info(built.upToDateTarget->empty() ? "Up to date" :
+              "Up to date " + *built.upToDateTarget);
           std::cout << built.output;
           std::cerr << built.stderrOutput;
         }

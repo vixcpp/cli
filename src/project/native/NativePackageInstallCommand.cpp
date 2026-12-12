@@ -250,6 +250,7 @@ namespace vix::cli::project::native
                 std::to_string(locked->version.major) + "." +
                 std::to_string(locked->version.minor) + "." +
                 std::to_string(locked->version.patch));
+              finding.notes.push_back("registry: " + identity.registry);
               if (!release->reason.empty()) finding.notes.push_back("reason: " + release->reason);
               present_issue(std::move(finding), diagnostics::Category::package);
               return 1;

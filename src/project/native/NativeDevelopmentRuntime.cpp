@@ -789,6 +789,15 @@ namespace vix::cli::project::native
           if (!installed.valid())
           {
             diagnostic = installed.issues.empty() ? "locked package preparation failed" : installed.issues.front().message;
+            if (!installed.issues.empty() &&
+                diagnostic.starts_with("package version has been revoked") &&
+                !installed.issues.front().subject.empty())
+            {
+              const auto firstLine = diagnostic.find('\n');
+              diagnostic = diagnostic.substr(0, firstLine) + "\npackage: " +
+                installed.issues.front().subject +
+                (firstLine == std::string::npos ? "" : diagnostic.substr(firstLine));
+            }
             errorCode = NativeDevelopmentErrorCode::package_preparation_failure;
             return std::nullopt;
           }

@@ -103,11 +103,13 @@ namespace
   {
     std::vector<RegistryCandidate> releases;
     std::optional<GitResolution> git;
+    std::optional<std::string> registryFailure;
     int registryCalls{0};
     int gitCalls{0};
     RegistryQueryResult registry_releases(const RegistryPackageIdentity &identity) override
     {
       ++registryCalls;
+      if (registryFailure) return {false, {}, *registryFailure};
       RegistryQueryResult result;
       for (const auto &release : releases)
         if (release.identity == identity) result.releases.push_back(release);
@@ -356,6 +358,27 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     CHECK(failedAdd != 0);
     CHECK(missingOutput.str().find("package not found") != std::string::npos);
     CHECK(missingOutput.str().find("package: missing/pkg") != std::string::npos);
+    std::ostringstream missingImplicitOutput;
+    previousError = std::cerr.rdbuf(missingImplicitOutput.rdbuf());
+    const auto missingImplicit = run_native_add_command_with_source({"missing/pkg"}, root, source);
+    std::cerr.rdbuf(previousError);
+    CHECK(missingImplicit != 0);
+    CHECK(missingImplicitOutput.str().find("error[P0000]: package not found") != std::string::npos);
+    CHECK(missingImplicitOutput.str().find("package: missing/pkg") != std::string::npos);
+    CHECK(missingImplicitOutput.str().find("registry: vix") != std::string::npos);
+    CHECK(missingImplicitOutput.str().find("--version") == std::string::npos);
+    source.registryFailure = "Registry connection refused at https://localhost:8443";
+    std::ostringstream unavailableOutput;
+    previousError = std::cerr.rdbuf(unavailableOutput.rdbuf());
+    const auto unavailable = run_native_add_command_with_source({"missing/pkg"}, root, source);
+    std::cerr.rdbuf(previousError);
+    CHECK(unavailable != 0);
+    CHECK(unavailableOutput.str().find("error[P0000]: Registry connection refused") != std::string::npos);
+    CHECK(unavailableOutput.str().find("package: missing/pkg") != std::string::npos);
+    CHECK(unavailableOutput.str().find("registry: vix") != std::string::npos);
+    CHECK(unavailableOutput.str().find("endpoint: https://localhost:8443") != std::string::npos);
+    CHECK(unavailableOutput.str().find("package not found") == std::string::npos);
+    source.registryFailure.reset();
     const auto versionRoot = root / "missing-version";
     CHECK(fs::create_directories(versionRoot));
     write_config(versionRoot / "vix.toml", *manifest.text);
@@ -395,7 +418,30 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     const Version onlyPrerelease{9, 0, 0, std::string{"rc.1"}};
     source.releases.push_back({noStableIdentity, onlyPrerelease, content_digest,
       registry_contract(noStableIdentity, onlyPrerelease)});
+    std::ostringstream prereleaseOutput;
+    previousError = std::cerr.rdbuf(prereleaseOutput.rdbuf());
     CHECK(run_native_add_command_with_source({"acme/preview-only"}, root, source) != 0);
+    std::cerr.rdbuf(previousError);
+    CHECK(prereleaseOutput.str().find("package has only prerelease versions") != std::string::npos);
+    CHECK(prereleaseOutput.str().find("package: acme/preview-only") != std::string::npos);
+    const RegistryPackageIdentity yankedIdentity{"vix", "acme", "withdrawn"};
+    source.releases.push_back({yankedIdentity, stableNewest, content_digest,
+      registry_contract(yankedIdentity, stableNewest), "yanked", "withdrawn for testing"});
+    std::ostringstream yankedOutput;
+    previousError = std::cerr.rdbuf(yankedOutput.rdbuf());
+    CHECK(run_native_add_command_with_source({"acme/withdrawn"}, root, source) != 0);
+    std::cerr.rdbuf(previousError);
+    CHECK(yankedOutput.str().find("no eligible stable release") != std::string::npos);
+    NativeDevelopmentResult revokedBuild;
+    revokedBuild.code = NativeDevelopmentErrorCode::package_preparation_failure;
+    revokedBuild.diagnostic = "package version has been revoked\npackage: acme/withdrawn@1.4.0\n"
+      "reason: Authenticated withdrawal";
+    const auto buildFinding = vix::cli::diagnostics::from_native_failure(
+      revokedBuild, "Native build failed");
+    CHECK(buildFinding.notes.size() == 3);
+    CHECK(buildFinding.notes[0] == "package version has been revoked");
+    CHECK(buildFinding.notes[1] == "package: acme/withdrawn@1.4.0");
+    CHECK(buildFinding.notes[2] == "reason: Authenticated withdrawal");
     CHECK(read_file(root / "vix.toml") == beforeNoStableManifest);
     CHECK(read_file(root / "vix.lock") == beforeNoStableLock);
 

@@ -65,6 +65,15 @@ add_executable(vix_cli_operation_progress_tests OperationProgressTests.cpp)
 target_include_directories(vix_cli_operation_progress_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 target_link_libraries(vix_cli_operation_progress_tests PRIVATE vix::engine)
 add_test(NAME vix_cli_operation_progress_tests COMMAND vix_cli_operation_progress_tests)
+if(UNIX AND Python3_EXECUTABLE)
+  add_executable(vix_cli_progress_history_fixture ProgressHistoryFixture.cpp)
+  target_include_directories(vix_cli_progress_history_fixture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+  target_link_libraries(vix_cli_progress_history_fixture PRIVATE vix::engine)
+  add_test(NAME vix_cli_progress_history_pty
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ProgressHistoryPtyTest.py
+      $<TARGET_FILE:vix_cli_progress_history_fixture>)
+  set_tests_properties(vix_cli_progress_history_pty PROPERTIES TIMEOUT 30)
+endif()
 
 if(Python3_EXECUTABLE)
   add_test(NAME vix_cli_compiler_warnings_workflow

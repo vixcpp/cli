@@ -22,7 +22,19 @@ namespace vix::cli::diagnostics
     if (!result.diagnostic.empty() &&
         (!buildFailure || (result.output.empty() && result.stderrOutput.empty())))
     {
-      finding.notes.push_back(result.diagnostic.substr(0, 4096));
+      if (result.diagnostic.starts_with("package version has been revoked\n"))
+      {
+        std::size_t begin = 0;
+        while (begin < result.diagnostic.size())
+        {
+          const auto end = result.diagnostic.find('\n', begin);
+          finding.notes.push_back(result.diagnostic.substr(begin,
+            end == std::string::npos ? end : end - begin));
+          if (end == std::string::npos) break;
+          begin = end + 1;
+        }
+      }
+      else finding.notes.push_back(result.diagnostic.substr(0, 4096));
       if (result.diagnostic.size() > 4096)
         finding.notes.push_back("Native failure context exceeds the 4096-byte presentation limit");
     }
@@ -106,9 +118,24 @@ namespace vix::cli::diagnostics
     diagnostic.domainCode = "NativePackageInstallIssueCode:" +
       std::to_string(static_cast<int>(issue.code));
     diagnostic.origin = "native package installation";
-    diagnostic.title = issue.message;
+    const auto firstLine = issue.message.find('\n');
+    diagnostic.title = issue.message.substr(0, firstLine);
     diagnostic.basis = ClaimBasis::observed;
-    if (!issue.subject.empty()) diagnostic.notes.push_back("subject: " + issue.subject);
+    const bool revoked = diagnostic.title == "package version has been revoked";
+    if (!issue.subject.empty()) diagnostic.notes.push_back(
+      std::string(revoked ? "package: " : "subject: ") + issue.subject);
+    if (firstLine != std::string::npos)
+    {
+      std::size_t begin = firstLine + 1;
+      while (begin < issue.message.size())
+      {
+        const auto end = issue.message.find('\n', begin);
+        diagnostic.notes.push_back(issue.message.substr(begin,
+          end == std::string::npos ? end : end - begin));
+        if (end == std::string::npos) break;
+        begin = end + 1;
+      }
+    }
     return diagnostic;
   }
 

@@ -321,15 +321,20 @@ namespace vix::cli::project::native
     }
 
     std::optional<PackageRequirement> infer_add_requirement(const ParsedAddCommand &parsed,
-      PackageMetadataSource &source, GitDefaultBranchSource *gitDefaults, std::string &diagnostic)
+      PackageMetadataSource &source, GitDefaultBranchSource *gitDefaults,
+      NativeDependencyMutationIssue &failure)
     {
       if (parsed.requirement) return parsed.requirement;
       if (parsed.implicitStableRegistry)
       {
+        const auto &identity = *parsed.implicitStableRegistry;
+        failure.subject = "registry:" + identity.registry + '/' + identity.publisher + '/' + identity.name;
         const auto query = source.registry_releases(*parsed.implicitStableRegistry);
         if (!query.succeeded)
         {
-          diagnostic = query.diagnostic.empty() ? "verified Registry release metadata is unavailable" : query.diagnostic;
+          failure.code = NativeDependencyMutationCode::metadata_failure;
+          failure.message = query.diagnostic.empty() ?
+            "verified Registry release metadata is unavailable" : query.diagnostic;
           return std::nullopt;
         }
         const RegistryCandidate *selected = nullptr;
@@ -343,8 +348,19 @@ namespace vix::cli::project::native
         }
         if (!selected)
         {
-          diagnostic = "no stable release is available for " + parsed.implicitStableRegistry->publisher + "/" +
-            parsed.implicitStableRegistry->name + "; supply an explicit --version";
+          failure.code = NativeDependencyMutationCode::resolution_failure;
+          failure.subject.clear();
+          failure.notes = {"package: " + identity.publisher + '/' + identity.name,
+                           "registry: " + identity.registry};
+          const bool exists = std::any_of(query.releases.begin(), query.releases.end(),
+            [&](const RegistryCandidate &candidate) { return candidate.identity == identity; });
+          const bool hasStable = std::any_of(query.releases.begin(), query.releases.end(),
+            [&](const RegistryCandidate &candidate) {
+              return candidate.identity == identity && !candidate.version.prerelease;
+            });
+          failure.message = !exists ? "package not found" : !hasStable ?
+            "package has only prerelease versions" :
+            "no eligible stable release is available under the package lifecycle policy";
           return std::nullopt;
         }
         PackageRequirement requirement{parsed.implicitAlias,
@@ -352,7 +368,7 @@ namespace vix::cli::project::native
         const auto valid = validate_native_project(NativeProject{1, "cli-check", std::nullopt, {}, {}, {requirement}});
         if (!valid.valid())
         {
-          diagnostic = valid.issues.front().message;
+          failure.message = valid.issues.front().message;
           return std::nullopt;
         }
         return requirement;
@@ -361,13 +377,13 @@ namespace vix::cli::project::native
       {
         if (!gitDefaults)
         {
-          diagnostic = "Git default-branch discovery is unavailable";
+          failure.message = "Git default-branch discovery is unavailable";
           return std::nullopt;
         }
         const auto discovered = gitDefaults->discover_default_branch(*parsed.implicitDefaultBranch);
         if (!discovered.valid())
         {
-          diagnostic = discovered.diagnostic.empty() ? "Git default branch could not be determined" : discovered.diagnostic;
+          failure.message = discovered.diagnostic.empty() ? "Git default branch could not be determined" : discovered.diagnostic;
           return std::nullopt;
         }
         PackageRequirement requirement{parsed.implicitAlias,
@@ -376,12 +392,12 @@ namespace vix::cli::project::native
         const auto valid = validate_native_project(NativeProject{1, "cli-check", std::nullopt, {}, {}, {requirement}});
         if (!valid.valid())
         {
-          diagnostic = valid.issues.front().message;
+          failure.message = valid.issues.front().message;
           return std::nullopt;
         }
         return requirement;
       }
-      diagnostic = "add command did not produce a package requirement";
+      failure.message = "add command did not produce a package requirement";
       return std::nullopt;
     }
 
@@ -726,7 +742,7 @@ namespace vix::cli::project::native
     if (!project.valid())
     { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }
     util::OperationProgress progress{"Resolving dependency"};
-    std::string inferenceDiagnostic;
+    NativeDependencyMutationIssue inferenceIssue;
     std::optional<PackageRequirement> requirement;
     for (const auto &existing : project.value->packages)
     {
@@ -745,9 +761,11 @@ namespace vix::cli::project::native
       }
     }
     if (!requirement)
-      requirement = infer_add_requirement(*parsed.value, source, gitDefaults, inferenceDiagnostic);
+      requirement = infer_add_requirement(*parsed.value, source, gitDefaults, inferenceIssue);
     if (!requirement)
-    { progress.finish(); style::error(inferenceDiagnostic, diagnostics::Category::package); return 1; }
+    { progress.finish(); diagnostics::present_diagnostic(
+        diagnostics::from_mutation_issue(inferenceIssue), diagnostics::Category::package,
+        std::cerr); return 1; }
     NativeDependencyMutationService service{workingDirectory, source};
     auto result = service.add(std::move(*requirement));
     progress.finish();

@@ -34,6 +34,25 @@ def main():
         assert "ARG:--verbose\nARG:-q\n" in forwarded.stdout, forwarded.stdout
         assert "\x1b" not in forwarded.stdout + forwarded.stderr
 
+        created = run("new", "app")
+        assert created.returncode == 0, created.stderr
+
+        def project_run(*args):
+            return subprocess.run([str(cli), *args], cwd=root / "app", env=env,
+                                  capture_output=True, text=True, timeout=30)
+
+        cold = project_run("--verbose", "build")
+        assert cold.returncode == 0 and "Compiling app" in cold.stdout, (cold.stdout, cold.stderr)
+        warm_prefix = project_run("--verbose", "build")
+        warm_suffix = project_run("build", "--verbose")
+        assert warm_prefix.returncode == warm_suffix.returncode == 0
+        assert warm_prefix.stdout == warm_suffix.stdout and "Up to date" in warm_prefix.stdout
+        quiet_prefix = project_run("--quiet", "build")
+        quiet_suffix = project_run("build", "--quiet")
+        quiet_short = project_run("build", "-q")
+        assert all(result.returncode == 0 and not result.stdout and not result.stderr
+                   for result in (quiet_prefix, quiet_suffix, quiet_short))
+
 
 if __name__ == "__main__":
     main()

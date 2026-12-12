@@ -691,7 +691,11 @@ namespace vix::cli::project::native
     if (!admission.valid() || !admission.proposedState)
       return {false, {}, admission.issues.empty() ? "Registry observation failed authority or anti-rollback admission" : admission.issues.front().message};
     auto proposed = *admission.proposedState;
-    if (trusted.state) proposed.revokedVersions = trusted.state->revokedVersions;
+    if (trusted.state)
+    {
+      proposed.revokedVersions = trusted.state->revokedVersions;
+      proposed.revocationReasons = trusted.state->revocationReasons;
+    }
     for (const auto &release : raw.releases)
       if (release.state == "revoked")
       {
@@ -700,10 +704,22 @@ namespace vix::cli::project::native
         if (release.version.prerelease) version += "-" + *release.version.prerelease;
         proposed.revokedVersions.push_back(release.identity.publisher + "/" +
           release.identity.name + "@" + version);
+        if (!release.reason.empty())
+        {
+          const auto identityText = release.identity.publisher + "/" +
+            release.identity.name + "@" + version;
+          const auto existing = std::find_if(proposed.revocationReasons.begin(),
+            proposed.revocationReasons.end(), [&](const auto &entry) {
+              return entry.first == identityText;
+            });
+          if (existing == proposed.revocationReasons.end())
+            proposed.revocationReasons.emplace_back(identityText, release.reason);
+        }
       }
     std::sort(proposed.revokedVersions.begin(), proposed.revokedVersions.end());
     proposed.revokedVersions.erase(std::unique(proposed.revokedVersions.begin(),
       proposed.revokedVersions.end()), proposed.revokedVersions.end());
+    std::sort(proposed.revocationReasons.begin(), proposed.revocationReasons.end());
     const auto first = raw.authorityEvidence.find('\n');
     const auto second = first == std::string::npos ? first : raw.authorityEvidence.find('\n', first + 1);
     const auto third = second == std::string::npos ? second : raw.authorityEvidence.find('\n', second + 1);

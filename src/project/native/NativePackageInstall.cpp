@@ -128,8 +128,23 @@ namespace vix::cli::project::native
           if (state.state && std::binary_search(state.state->revokedVersions.begin(),
                 state.state->revokedVersions.end(), identity))
           {
+            std::string message = "package version has been revoked\nregistry: " +
+              registry->identity.registry;
+            const auto reason = std::lower_bound(state.state->revocationReasons.begin(),
+              state.state->revocationReasons.end(), identity,
+              [](const auto &entry, const std::string &value) { return entry.first < value; });
+            if (reason != state.state->revocationReasons.end() && reason->first == identity)
+            {
+              message += "\nreason: ";
+              for (const char byte : reason->second)
+              {
+                if (byte == '\n') message += "\\n";
+                else if (byte == '\r') message += "\\r";
+                else message += byte;
+              }
+            }
             add_issue(result, NativePackageInstallIssueCode::content_acquisition_failed,
-              identity, "locked package version is revoked by authenticated Registry metadata");
+              identity, std::move(message));
             return result;
           }
         }

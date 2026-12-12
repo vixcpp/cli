@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <string_view>
 #include <vix/cli/diagnostics/Presentation.hpp>
+#include <vix/env/Has.hpp>
 
 #ifdef _WIN32
 #include <io.h>
@@ -61,7 +62,7 @@ namespace vix::cli::style
 
   inline bool color_enabled(const std::ostream &out) noexcept
   {
-    if (std::getenv("NO_COLOR") != nullptr)
+    if (vix::env::has("NO_COLOR"))
       return false;
 #ifdef _WIN32
     if (&out == &std::cout) return _isatty(_fileno(stdout)) != 0;

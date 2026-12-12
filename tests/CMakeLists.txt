@@ -51,12 +51,14 @@ add_executable(vix_cli_code_frame_style_tests
 target_include_directories(vix_cli_code_frame_style_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
+target_link_libraries(vix_cli_code_frame_style_tests PRIVATE vix::env)
 add_test(NAME vix_cli_code_frame_style_tests COMMAND vix_cli_code_frame_style_tests)
 
 add_executable(vix_cli_style_windows_macro_compile_test StyleWindowsMacroCompileTest.cpp)
 target_include_directories(vix_cli_style_windows_macro_compile_test PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
+target_link_libraries(vix_cli_style_windows_macro_compile_test PRIVATE vix::env)
 add_test(NAME vix_cli_style_windows_macro_compile_test
   COMMAND vix_cli_style_windows_macro_compile_test
 )
@@ -507,6 +509,7 @@ target_include_directories(vix_cli_native_registry_offline_metadata_tests PRIVAT
 target_include_directories(vix_cli_native_registry_offline_metadata_tests SYSTEM PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
+target_link_libraries(vix_cli_native_registry_offline_metadata_tests PRIVATE vix::env)
 add_test(NAME vix_cli_native_registry_offline_metadata_tests
   COMMAND vix_cli_native_registry_offline_metadata_tests)
 
@@ -529,6 +532,7 @@ target_include_directories(vix_cli_native_registry_metadata_source_tests PRIVATE
 target_include_directories(vix_cli_native_registry_metadata_source_tests SYSTEM PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
+target_link_libraries(vix_cli_native_registry_metadata_source_tests PRIVATE vix::env)
 if (TARGET vix::crypto)
   target_link_libraries(vix_cli_native_registry_metadata_source_tests PRIVATE vix::crypto)
 endif()
@@ -559,6 +563,7 @@ target_include_directories(vix_cli_native_filesystem_metadata_storage_tests PRIV
 target_include_directories(vix_cli_native_filesystem_metadata_storage_tests SYSTEM PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
+target_link_libraries(vix_cli_native_filesystem_metadata_storage_tests PRIVATE vix::env)
 add_test(NAME vix_cli_native_filesystem_metadata_storage_tests
   COMMAND vix_cli_native_filesystem_metadata_storage_tests)
 
@@ -579,6 +584,7 @@ target_include_directories(vix_cli_native_package_content_store_tests PRIVATE
 target_include_directories(vix_cli_native_package_content_store_tests SYSTEM PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
+target_link_libraries(vix_cli_native_package_content_store_tests PRIVATE vix::env)
 add_test(NAME vix_cli_native_package_content_store_tests
   COMMAND vix_cli_native_package_content_store_tests)
 
@@ -664,6 +670,7 @@ target_include_directories(vix_cli_native_package_install_tests PRIVATE
 target_include_directories(vix_cli_native_package_install_tests SYSTEM PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
+target_link_libraries(vix_cli_native_package_install_tests PRIVATE vix::env)
 add_test(NAME vix_cli_native_package_install_tests
   COMMAND vix_cli_native_package_install_tests)
 

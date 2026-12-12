@@ -7,14 +7,15 @@
 #include <utility>
 
 #include <vix/cli/project/native/Validation.hpp>
+#include <vix/env/Legacy.hpp>
 
 namespace vix::cli::project::native
 {
   std::filesystem::path default_metadata_state_path()
   {
-    if (const auto *state = std::getenv("XDG_STATE_HOME"); state && *state)
+    if (const auto *state = vix::env::legacy::getenv("XDG_STATE_HOME"); state && *state)
       return std::filesystem::path(state) / "vix" / "metadata";
-    if (const auto *home = std::getenv("HOME"); home && *home)
+    if (const auto *home = vix::env::legacy::getenv("HOME"); home && *home)
       return std::filesystem::path(home) / ".local" / "state" / "vix" / "metadata";
     return {};
   }

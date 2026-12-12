@@ -9,6 +9,7 @@
 #include <vix/engine/DependencyFile.hpp>
 #include <vix/engine/ObjectCache.hpp>
 #include <vix/engine/CompileCommands.hpp>
+#include <vix/env/Legacy.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -106,7 +107,7 @@ namespace vix::cli::project::native
                                "C_INCLUDE_PATH", "LIBRARY_PATH",
                                "GCC_EXEC_PREFIX", "COMPILER_PATH", "AR"})
       {
-        const char *value = std::getenv(name);
+        const char *value = vix::env::legacy::getenv(name);
         material += name;
         material.push_back('=');
         if (value)
@@ -821,7 +822,7 @@ namespace vix::cli::project::native
       std::vector<std::string> linkArgv;
       if (target.kind == TargetKind::static_library)
       {
-        const char *ar = std::getenv("AR");
+        const char *ar = vix::env::legacy::getenv("AR");
         linkArgv = {ar && *ar ? ar : "ar", "rcs"};
         linkArgv.push_back(targetOutput.string());
         for (const auto &object : objects)
@@ -847,7 +848,7 @@ namespace vix::cli::project::native
         // The generated native CMake route passed the caller's LDFLAGS to
         // executable and shared links. Include them in the structured link
         // command so the signature invalidates when that environment changes.
-        if (const char *flags = std::getenv("LDFLAGS"); flags && *flags)
+        if (const char *flags = vix::env::legacy::getenv("LDFLAGS"); flags && *flags)
         {
           const auto arguments = vix::engine::split_compile_command(flags);
           linkArgv.insert(linkArgv.end(), arguments.begin(), arguments.end());

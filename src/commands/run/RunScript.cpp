@@ -77,16 +77,19 @@ namespace vix::commands::RunCommand::detail
       finding.title = status < 0 ? "Child setup evidence capture failed" : "Unable to start child process";
       if (status > 0)
       {
-        const char *stage = "unknown setup stage";
-        switch (failure.stage)
+        const char *stage = [&]
         {
-          case SetupStage::gate: stage = "restart gate"; break;
-          case SetupStage::stdout_redirect: stage = "stdout redirection"; break;
-          case SetupStage::stderr_redirect: stage = "stderr redirection"; break;
-          case SetupStage::directory: stage = "working directory"; break;
-          case SetupStage::environment: stage = "child environment"; break;
-          case SetupStage::execute: stage = "exec"; break;
-        }
+          switch (failure.stage)
+          {
+            case SetupStage::gate: return "restart gate";
+            case SetupStage::stdout_redirect: return "stdout redirection";
+            case SetupStage::stderr_redirect: return "stderr redirection";
+            case SetupStage::directory: return "working directory";
+            case SetupStage::environment: return "child environment";
+            case SetupStage::execute: return "exec";
+          }
+          return "unknown setup stage";
+        }();
         finding.notes = {stage, "errno=" + std::to_string(failure.error) + ": " + std::strerror(failure.error)};
       }
       vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::runtime, std::cerr);

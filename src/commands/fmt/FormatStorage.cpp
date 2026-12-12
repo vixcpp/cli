@@ -306,12 +306,12 @@ namespace vix::cli::formatting
         throw std::runtime_error(
             "Formatting requires a regular, single-link file of at most 1 MiB");
       Snapshot result;
-      result.device = before.st_dev;
-      result.inode = before.st_ino;
-      result.links = before.st_nlink;
-      result.mode = before.st_mode;
-      result.uid = before.st_uid;
-      result.gid = before.st_gid;
+      result.device = static_cast<std::uintmax_t>(before.st_dev);
+      result.inode = static_cast<std::uintmax_t>(before.st_ino);
+      result.links = static_cast<std::uintmax_t>(before.st_nlink);
+      result.mode = static_cast<std::uintmax_t>(before.st_mode);
+      result.uid = static_cast<std::uintmax_t>(before.st_uid);
+      result.gid = static_cast<std::uintmax_t>(before.st_gid);
 #ifdef __APPLE__
       result.changedSeconds = before.st_ctimespec.tv_sec;
       result.changedNanoseconds = before.st_ctimespec.tv_nsec;

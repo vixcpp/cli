@@ -325,7 +325,8 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   {
     namespace fs = std::filesystem;
     const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto root = fs::temp_directory_path() / ("vix-command-flow-" + std::to_string(nonce));
+    const auto root = fs::canonical(fs::temp_directory_path()) /
+      ("vix-command-flow-" + std::to_string(nonce));
     CHECK(fs::create_directories(root));
     NativeProject project;
     project.name = "command-flow";

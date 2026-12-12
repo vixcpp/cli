@@ -14,6 +14,7 @@
 
 namespace vix::cli::project::native
 {
+  [[nodiscard]] std::filesystem::path default_metadata_state_path();
   enum class TrustedStateStoreErrorCode
   { trusted_state_concurrent_update, invalid_trusted_snapshot_state, trusted_state_storage_corrupt, trusted_state_storage_failure };
   struct TrustedStateStoreIssue

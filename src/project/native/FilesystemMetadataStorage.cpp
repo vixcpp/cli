@@ -74,6 +74,22 @@ namespace vix::cli::project::native
       return lengthMatches && std::all_of(hex.begin(), hex.end(), [](char c)
                                           { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
     }
+    bool valid_trust_transition(const TrustedRegistrySnapshotState &next,
+      const std::optional<TrustedRegistrySnapshotState> &previous)
+    {
+      if (!std::is_sorted(next.revokedVersions.begin(), next.revokedVersions.end()) ||
+          std::adjacent_find(next.revokedVersions.begin(), next.revokedVersions.end()) != next.revokedVersions.end() ||
+          next.revokedVersions.size() > 100000) return false;
+      if ((next.trustGeneration == 0) != next.trustDigest.empty() ||
+          (next.trustGeneration && !valid_storage_digest(next.trustDigest))) return false;
+      if (!previous) return true;
+      if (!std::includes(next.revokedVersions.begin(), next.revokedVersions.end(),
+          previous->revokedVersions.begin(), previous->revokedVersions.end())) return false;
+      if (next.trustGeneration < previous->trustGeneration) return false;
+      if (next.trustGeneration == previous->trustGeneration &&
+          next.trustDigest != previous->trustDigest) return false;
+      return next.trustGeneration == previous->trustGeneration || next.sequence > previous->sequence;
+    }
 
     bool valid_storage_repository(std::string_view repository)
     {
@@ -566,7 +582,7 @@ namespace vix::cli::project::native
           if (!node.is_table())
             throw StorageFailure{"trusted Registry entry must be a table", true};
           const auto &item = *node.as_table();
-          strict_keys(item, {"id", "sequence", "digest"});
+          strict_keys(item, {"id", "sequence", "digest", "trust-generation", "trust-digest", "revoked"});
           const auto id = string_field(item, "id");
           const auto sequence = integer_field(item, "sequence");
           const auto digest = string_field(item, "digest");
@@ -575,7 +591,29 @@ namespace vix::cli::project::native
           if (std::any_of(states.begin(), states.end(), [&](const auto &state)
                           { return state.registryId == id; }))
             throw StorageFailure{"duplicate trusted Registry ID", true};
-          states.push_back({id, static_cast<std::uint64_t>(sequence), digest});
+          auto generation = item["trust-generation"].value<std::int64_t>();
+          auto trustDigest = item["trust-digest"].value<std::string>();
+          if (generation.has_value() != trustDigest.has_value() ||
+              (generation && (*generation <= 0 || !valid_storage_digest(*trustDigest))))
+            throw StorageFailure{"invalid trusted Registry recovery state", true};
+          states.emplace_back(id, static_cast<std::uint64_t>(sequence), digest,
+            generation ? static_cast<std::uint64_t>(*generation) : 0, trustDigest.value_or(""));
+          if (auto *revoked = item["revoked"].as_array())
+          {
+            if (revoked->size() > 100000) throw StorageFailure{"too many trusted revocations", true};
+            for (const auto &entry : *revoked)
+            {
+              auto value = entry.value<std::string>();
+              if (!value || value->empty() || value->size() > 256 ||
+                  value->find_first_of("\r\n\0", 0, 3) != value->npos)
+                throw StorageFailure{"invalid trusted revocation", true};
+              states.back().revokedVersions.push_back(*value);
+            }
+            if (!std::is_sorted(states.back().revokedVersions.begin(), states.back().revokedVersions.end()) ||
+                std::adjacent_find(states.back().revokedVersions.begin(), states.back().revokedVersions.end()) !=
+                  states.back().revokedVersions.end())
+              throw StorageFailure{"unsorted or duplicate trusted revocation", true};
+          }
         }
         std::sort(states.begin(), states.end(), [](const auto &a, const auto &b)
                   { return a.registryId < b.registryId; });
@@ -601,6 +639,17 @@ namespace vix::cli::project::native
         item.insert("id", state.registryId);
         item.insert("sequence", static_cast<std::int64_t>(state.sequence));
         item.insert("digest", state.digest);
+        if (state.trustGeneration)
+        {
+          item.insert("trust-generation", static_cast<std::int64_t>(state.trustGeneration));
+          item.insert("trust-digest", state.trustDigest);
+        }
+        if (!state.revokedVersions.empty())
+        {
+          toml::array revoked;
+          for (const auto &value : state.revokedVersions) revoked.push_back(value);
+          item.insert("revoked", std::move(revoked));
+        }
         entries.push_back(std::move(item));
       }
       root.insert("registries", std::move(entries));
@@ -632,6 +681,11 @@ namespace vix::cli::project::native
         item.insert("version", version_text(release.version));
         item.insert("content-digest", release.contentDigest);
         item.insert("contract-toml", contract_text(release.contract));
+        if (release.state != "published")
+        {
+          item.insert("state", release.state);
+          item.insert("reason", release.reason);
+        }
         releases.push_back(std::move(item));
       }
       root.insert("releases", std::move(releases));
@@ -660,7 +714,7 @@ namespace vix::cli::project::native
         if (!node.is_table())
           throw StorageFailure{"Registry release must be a table", true};
         const auto &item = *node.as_table();
-        strict_keys(item, {"registry", "publisher", "name", "version", "content-digest", "contract-toml"});
+        strict_keys(item, {"registry", "publisher", "name", "version", "content-digest", "contract-toml", "state", "reason"});
         RegistryPackageIdentity identity{string_field(item, "registry"), string_field(item, "publisher"), string_field(item, "name")};
         const auto version = parse_version(string_field(item, "version"));
         auto digest = string_field(item, "content-digest");
@@ -668,7 +722,19 @@ namespace vix::cli::project::native
         if (!version || !valid_registry_id(identity.registry) || !valid_registry_name(identity.publisher) ||
             !valid_registry_name(identity.name) || !valid_storage_digest(digest))
           throw StorageFailure{"invalid cached Registry release metadata", true};
-        releases.push_back({std::move(identity), *version, std::move(digest), std::move(contract)});
+        RegistryCandidate release{std::move(identity), *version, std::move(digest), std::move(contract)};
+        if (auto state = item["state"].value<std::string>())
+        {
+          auto reason = item["reason"].value<std::string>();
+          if ((*state != "deprecated" && *state != "yanked" && *state != "revoked") ||
+              !reason || reason->empty() || reason->size() > 500)
+            throw StorageFailure{"invalid cached Registry release lifecycle", true};
+          release.state = *state;
+          release.reason = *reason;
+        }
+        else if (item.contains("reason"))
+          throw StorageFailure{"cached Registry release reason has no state", true};
+        releases.push_back(std::move(release));
       }
       return {std::move(stored), std::move(storedQuery), std::move(releases), string_field(root, "evidence")};
     }
@@ -773,7 +839,8 @@ namespace vix::cli::project::native
     if (!valid_registry_id(next.registryId) || next.sequence == 0 ||
         next.sequence > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) || !valid_storage_digest(next.digest) ||
         (expected && (expected->registryId != next.registryId || expected->sequence == 0 ||
-                      expected->sequence > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) || !valid_storage_digest(expected->digest))))
+                      expected->sequence > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) || !valid_storage_digest(expected->digest))) ||
+        !valid_trust_transition(next, expected))
       return {false, {{TrustedStateStoreErrorCode::invalid_trusted_snapshot_state, next.registryId, "expected or next trusted snapshot state is structurally invalid"}}};
     const auto directory = root_ / "trusted";
     std::string error;
@@ -792,7 +859,7 @@ namespace vix::cli::project::native
     if (current != expected)
       return {false, {{TrustedStateStoreErrorCode::trusted_state_concurrent_update, next.registryId, "persisted trusted state differs from the caller's expected baseline"}}};
     if (!valid_registry_id(next.registryId) || next.sequence == 0 || next.sequence > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) ||
-        !valid_storage_digest(next.digest))
+        !valid_storage_digest(next.digest) || !valid_trust_transition(next, expected))
       return {false, {{TrustedStateStoreErrorCode::invalid_trusted_snapshot_state, next.registryId, "next trusted snapshot state is structurally invalid"}}};
     if (found == states.end())
       states.push_back(next);

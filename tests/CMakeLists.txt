@@ -618,6 +618,10 @@ add_test(NAME vix_cli_native_package_materialization_tests
 add_executable(vix_cli_native_package_install_tests
   NativePackageInstallTests.cpp
   ../src/project/native/NativePackageInstall.cpp
+  ../src/project/native/MetadataStorage.cpp
+  ../src/project/native/FilesystemMetadataStorage.cpp
+  ../src/project/native/RegistrySnapshotState.cpp
+  ../src/project/native/RegistryAuthority.cpp
   ../src/project/native/PackageContentAcquisition.cpp
   ../src/project/native/PackageMaterialization.cpp
   ../src/project/native/FilesystemPackageContentStore.cpp

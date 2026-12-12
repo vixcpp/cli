@@ -671,6 +671,13 @@ namespace vix::cli::project::native
     NativeDependencyMutationResult result;
     result.succeeded = true;
     result.action = addedAlias ? NativeDependencyMutationAction::added : NativeDependencyMutationAction::updated;
+    for (const auto &node : lock.value->nodes)
+      if (const auto *registry = std::get_if<RegistryLockNode>(&node))
+        for (const auto &release : metadata.catalog->registry_candidates(registry->identity))
+          if (release.version == registry->version &&
+              (release.state == "deprecated" || release.state == "yanked"))
+            result.warnings.push_back(registry->identity.publisher + "/" + registry->identity.name +
+              "@" + node_revision(node) + " is " + release.state + ": " + release.reason);
     if (addedAlias)
     {
       result.alias = *addedAlias;

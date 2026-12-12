@@ -1,6 +1,7 @@
 #include <vix/cli/project/native/NativePackageInstall.hpp>
 
 #include <vix/cli/project/native/TomlParser.hpp>
+#include <vix/cli/project/native/MetadataStorage.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -104,6 +105,34 @@ namespace vix::cli::project::native
       add_issue(result, code, lockPath.string(),
         std::string{"install requires a valid current lock; lock state is "} + lock_state_name(status.state) + detail);
       return result;
+    }
+
+    const auto metadataPath = default_metadata_state_path();
+    if (!metadataPath.empty())
+    {
+      FilesystemMetadataStorage trusted{metadataPath};
+      for (const auto &node : lock->nodes)
+        if (const auto *registry = std::get_if<RegistryLockNode>(&node))
+        {
+          auto state = trusted.load(registry->identity.registry);
+          if (!state.valid())
+          {
+            add_issue(result, NativePackageInstallIssueCode::runtime_configuration_failed,
+              registry->identity.registry, "trusted Registry state could not be read");
+            return result;
+          }
+          std::string version = std::to_string(registry->version.major) + "." +
+            std::to_string(registry->version.minor) + "." + std::to_string(registry->version.patch);
+          if (registry->version.prerelease) version += "-" + *registry->version.prerelease;
+          const auto identity = registry->identity.publisher + "/" + registry->identity.name + "@" + version;
+          if (state.state && std::binary_search(state.state->revokedVersions.begin(),
+                state.state->revokedVersions.end(), identity))
+          {
+            add_issue(result, NativePackageInstallIssueCode::content_acquisition_failed,
+              identity, "locked package version is revoked by authenticated Registry metadata");
+            return result;
+          }
+        }
     }
 
     auto acquired = acquire_locked_package_content(*lock, mode, registries, registrySource, gitSource, store);

@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <vix/cli/project/native/Lockfile.hpp>
@@ -15,10 +16,18 @@ namespace vix::cli::project::native
 {
   struct RegistryCandidate
   {
+    RegistryCandidate(RegistryPackageIdentity identityValue, Version versionValue,
+      std::string digestValue, PackageContract contractValue,
+      std::string stateValue = "published", std::string reasonValue = {})
+      : identity(std::move(identityValue)), version(std::move(versionValue)),
+        contentDigest(std::move(digestValue)), contract(std::move(contractValue)),
+        state(std::move(stateValue)), reason(std::move(reasonValue)) {}
     RegistryPackageIdentity identity;
     Version version;
     std::string contentDigest;
     PackageContract contract;
+    std::string state;
+    std::string reason;
   };
 
   struct GitResolution

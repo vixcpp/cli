@@ -183,6 +183,26 @@ namespace
     assert(!result.issues.front().constraints.front().dependencyPath.empty());
   }
 
+  void signed_lifecycle_selection_tests()
+  {
+    MemoryProvider provider;
+    provider.registry = {candidate("core", {1, 0, 0, std::nullopt}),
+      candidate("core", {1, 1, 0, std::nullopt}), candidate("core", {1, 2, 0, std::nullopt})};
+    provider.registry[0].state = "deprecated";
+    provider.registry[0].reason = "old API";
+    provider.registry[1].state = "yanked";
+    provider.registry[1].reason = "withdrawn";
+    provider.registry[2].state = "revoked";
+    provider.registry[2].reason = "compromised";
+    auto compatible_result = resolve_packages({compatible("core", "core", {1, 0, 0, std::nullopt})}, provider);
+    assert(compatible_result.valid() && registry_node(*compatible_result.value, "core").version ==
+      (Version{1, 0, 0, std::nullopt}));
+    auto exact_yanked = resolve_packages({exact("core", "core", {1, 1, 0, std::nullopt})}, provider);
+    assert(exact_yanked.valid());
+    auto exact_revoked = resolve_packages({exact("core", "core", {1, 2, 0, std::nullopt})}, provider);
+    assert(!exact_revoked.valid());
+  }
+
   void backtracking_test()
   {
     MemoryProvider provider;
@@ -351,6 +371,7 @@ int main()
 {
   basic_registry_tests();
   transitive_alias_and_conflict_tests();
+  signed_lifecycle_selection_tests();
   backtracking_test();
   git_tests();
   provider_and_cycle_tests();

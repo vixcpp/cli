@@ -657,11 +657,17 @@ namespace vix::cli::project::native
       const auto source = string_value(*sourceNode, "package.source");
       if (source == "registry")
       {
-        strict_keys(identity, {"source", "registry", "publisher", "name", "version"}, "package");
+        strict_keys(identity, {"source", "registry", "publisher", "name", "version", "description", "license", "repository", "homepage", "keywords"}, "package");
         RegistryPackageIdentity packageIdentity{required_string(identity, "registry", "package"),
                                                 required_string(identity, "publisher", "package"), required_string(identity, "name", "package")};
         const auto &versionNode = required(identity, "version", "package");
         contract.identity = RegistryPackageContractIdentity{std::move(packageIdentity), version_value(versionNode, "package.version")};
+        contract.metadata.description = optional_string(identity, "description", "package");
+        contract.metadata.license = optional_string(identity, "license", "package");
+        contract.metadata.repository = optional_string(identity, "repository", "package");
+        contract.metadata.homepage = optional_string(identity, "homepage", "package");
+        if (const auto *keywords = identity.get("keywords"))
+          contract.metadata.keywords = string_array(*keywords, "package.keywords");
       }
       else if (source == "git")
       {
@@ -1084,6 +1090,11 @@ namespace vix::cli::project::native
         package.insert("publisher", registry->identity.publisher);
         package.insert("name", registry->identity.name);
         package.insert("version", version_text(registry->version));
+        if (contract.metadata.description) package.insert("description", *contract.metadata.description);
+        if (contract.metadata.license) package.insert("license", *contract.metadata.license);
+        if (contract.metadata.repository) package.insert("repository", *contract.metadata.repository);
+        if (contract.metadata.homepage) package.insert("homepage", *contract.metadata.homepage);
+        if (!contract.metadata.keywords.empty()) package.insert("keywords", string_array(contract.metadata.keywords));
       }
       else
         package.insert("source", "git");

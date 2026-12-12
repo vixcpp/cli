@@ -283,6 +283,12 @@ namespace vix::cli::project::native
         failure = provider_issue(identity, "registry candidate has an invalid version or content digest");
         return false;
       }
+      if (candidate.state != "published" && candidate.state != "deprecated" &&
+          candidate.state != "yanked" && candidate.state != "revoked")
+      {
+        failure = provider_issue(identity, "registry candidate has an invalid lifecycle state");
+        return false;
+      }
       if (!validate_package_contract(candidate.contract).valid())
       {
         failure = provider_issue(identity, "registry candidate has an invalid package contract");
@@ -385,10 +391,12 @@ namespace vix::cli::project::native
         });
         candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [&](const auto &candidate)
         {
+          if (candidate.state == "revoked") return true;
           for (const auto &constraint : constraints)
           {
             const auto *registry = std::get_if<RegistryRequirement>(&constraint.requirement.source);
             if (!registry || !(registry->identity == identity) || !satisfies(candidate.version, registry->version)) return true;
+            if (candidate.state == "yanked" && !std::holds_alternative<ExactVersion>(registry->version)) return true;
           }
           return false;
         }), candidates.end());

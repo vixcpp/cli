@@ -1,6 +1,7 @@
 #include <vix/cli/project/native/MetadataStorage.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -9,6 +10,14 @@
 
 namespace vix::cli::project::native
 {
+  std::filesystem::path default_metadata_state_path()
+  {
+    if (const auto *state = std::getenv("XDG_STATE_HOME"); state && *state)
+      return std::filesystem::path(state) / "vix" / "metadata";
+    if (const auto *home = std::getenv("HOME"); home && *home)
+      return std::filesystem::path(home) / ".local" / "state" / "vix" / "metadata";
+    return {};
+  }
   namespace
   {
     MetadataCacheIssue issue(MetadataCacheErrorCode code, std::string subject, std::string message)
@@ -69,6 +78,15 @@ namespace vix::cli::project::native
     const TrustedRegistrySnapshotState &next)
   {
     if (!valid_registry_id(next.registryId) || next.sequence == 0 || !valid_digest(next.digest) ||
+        !std::is_sorted(next.revokedVersions.begin(), next.revokedVersions.end()) ||
+        std::adjacent_find(next.revokedVersions.begin(), next.revokedVersions.end()) != next.revokedVersions.end() ||
+        (expected && !std::includes(next.revokedVersions.begin(), next.revokedVersions.end(),
+          expected->revokedVersions.begin(), expected->revokedVersions.end())) ||
+        ((next.trustGeneration == 0) != next.trustDigest.empty()) ||
+        (next.trustGeneration && !valid_digest(next.trustDigest)) ||
+        (expected && (next.trustGeneration < expected->trustGeneration ||
+          (next.trustGeneration == expected->trustGeneration && next.trustDigest != expected->trustDigest) ||
+          (next.trustGeneration > expected->trustGeneration && next.sequence <= expected->sequence))) ||
         (expected && (expected->registryId != next.registryId || expected->sequence == 0 || !valid_digest(expected->digest))))
       return {false, {{TrustedStateStoreErrorCode::invalid_trusted_snapshot_state,
         next.registryId, "next trusted snapshot state is structurally invalid"}}};

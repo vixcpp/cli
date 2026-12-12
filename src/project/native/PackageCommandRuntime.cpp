@@ -210,6 +210,8 @@ namespace vix::cli::project::native
             style::message(std::cout, style::MessageKind::success, "Up to date dependencies");
             break;
           }
+          for (const auto &warning : result.warnings)
+            style::message(std::cout, style::MessageKind::warning, warning);
         }
         return 0;
       }
@@ -275,7 +277,8 @@ namespace vix::cli::project::native
                 config.configuration->trustedKeys.end() :
                 std::find_if(config.configuration->trustedKeys.begin(),
                     config.configuration->trustedKeys.end(), [&](const auto &entry)
-                    { return entry.authorityId == authority->authorityId && !entry.keys.empty(); });
+                    { return entry.authorityId == authority->authorityId &&
+                        (!entry.keys.empty() || !entry.recoveryPublicKeyHex.empty()); });
             if (trusted == config.configuration->trustedKeys.end())
               return {false, {}, "official Registry trust is not configured; install its verified "
                       "Ed25519 public key in registries.toml before acquiring packages"};
@@ -326,7 +329,8 @@ namespace vix::cli::project::native
         const RegistryCandidate *selected = nullptr;
         for (const auto &candidate : query.releases)
         {
-          if (candidate.identity != *parsed.implicitStableRegistry || candidate.version.prerelease) continue;
+          if (candidate.identity != *parsed.implicitStableRegistry || candidate.version.prerelease ||
+              candidate.state == "yanked" || candidate.state == "revoked") continue;
           if (!selected || std::tie(selected->version.major, selected->version.minor, selected->version.patch) <
               std::tie(candidate.version.major, candidate.version.minor, candidate.version.patch))
             selected = &candidate;
@@ -511,10 +515,7 @@ namespace vix::cli::project::native
 
   fs::path metadata_state_path()
   {
-    const auto stateHome = env_value("XDG_STATE_HOME");
-    if (stateHome) return fs::path{*stateHome} / "vix" / "metadata";
-    const auto home = env_value("HOME");
-    return home ? fs::path{*home} / ".local" / "state" / "vix" / "metadata" : fs::path{};
+    return default_metadata_state_path();
   }
 
   RegistryRuntimeConfigurationResult load_registry_runtime_configuration(const fs::path &path)
@@ -524,7 +525,7 @@ namespace vix::cli::project::native
     try
     {
       const auto document = toml::parse_file(path.string());
-      strict_keys(document, {"format", "registry", "trusted-key"}, "runtime Registry configuration");
+      strict_keys(document, {"format", "registry", "trusted-key", "recovery-key"}, "runtime Registry configuration");
       const auto format = document["format"].value<std::int64_t>();
       if (!format || *format != 1) throw std::runtime_error("registries.toml format must be 1");
       if (const auto *registryNode = document.get("registry"))
@@ -583,6 +584,33 @@ namespace vix::cli::project::native
             if (std::any_of(found->keys.begin(), found->keys.end(), [&](const auto &item) { return item.keyId == key.keyId; }))
               throw std::runtime_error("duplicate trusted authority/key ID pair");
             found->keys.push_back({std::move(key.keyId), std::move(key.publicKeyHex)});
+          }
+        }
+      }
+      if (const auto *recoveryNode = document.get("recovery-key"))
+      {
+        const auto *keys = recoveryNode->as_array();
+        if (!keys) throw std::runtime_error("recovery-key must be an array of tables");
+        for (const auto &entry : *keys)
+        {
+          const auto *table = entry.as_table();
+          if (!table) throw std::runtime_error("each recovery-key entry must be a table");
+          strict_keys(*table, {"authority-id", "algorithm", "public-key"}, "recovery-key");
+          const auto authority = node_string(required_node(*table, "authority-id"), "recovery-key.authority-id");
+          const auto algorithm = node_string(required_node(*table, "algorithm"), "recovery-key.algorithm");
+          const auto publicKey = node_string(required_node(*table, "public-key"), "recovery-key.public-key");
+          if (algorithm != "ed25519" || publicKey.size() != 64 ||
+              !std::all_of(publicKey.begin(), publicKey.end(), [](char value)
+                { return (value >= '0' && value <= '9') || (value >= 'a' && value <= 'f'); }))
+            throw std::runtime_error("recovery-key must be an Ed25519 public key");
+          auto found = std::find_if(configuration.trustedKeys.begin(), configuration.trustedKeys.end(),
+            [&](const auto &item) { return item.authorityId == authority; });
+          if (found == configuration.trustedKeys.end())
+            configuration.trustedKeys.emplace_back(authority, std::vector<RegistryMetadataTrustedKey>{}, publicKey);
+          else
+          {
+            if (!found->recoveryPublicKeyHex.empty()) throw std::runtime_error("duplicate recovery key for authority");
+            found->recoveryPublicKeyHex = publicKey;
           }
         }
       }

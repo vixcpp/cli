@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include <vix/cli/project/native/RegistryAuthority.hpp>
@@ -25,8 +26,12 @@ namespace vix::cli::project::native
   };
   struct RegistryMetadataTrustedAuthority
   {
+    RegistryMetadataTrustedAuthority(std::string authority, std::vector<RegistryMetadataTrustedKey> signing,
+      std::string recovery = {}) : authorityId(std::move(authority)), keys(std::move(signing)),
+      recoveryPublicKeyHex(std::move(recovery)) {}
     std::string authorityId;
     std::vector<RegistryMetadataTrustedKey> keys;
+    std::string recoveryPublicKeyHex;
   };
 
   [[nodiscard]] std::string registry_observation_content_digest(
@@ -37,6 +42,12 @@ namespace vix::cli::project::native
     const std::vector<std::tuple<std::string, std::string, std::string>> &packages);
   [[nodiscard]] std::string registry_head_signature_payload(
     const RegistrySnapshotIdentity &snapshot, std::string_view authorityId, std::string_view keyId);
+  [[nodiscard]] std::string registry_rotated_head_signature_payload(
+    const RegistrySnapshotIdentity &snapshot, std::string_view authorityId, std::string_view keyId,
+    std::uint64_t trustGeneration);
+  [[nodiscard]] std::string registry_recovery_signature_payload(std::string_view registryId,
+    std::string_view authorityId, std::uint64_t generation, std::string_view activeKeyId,
+    const std::vector<std::pair<std::string, std::string>> &keys);
 
   class Ed25519RegistryAuthorityVerifier final : public RegistryAuthorityVerifier
   {

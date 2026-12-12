@@ -162,8 +162,17 @@ namespace vix::cli::project::native
 
   struct PackageContract
   {
+    struct Metadata
+    {
+      std::optional<std::string> description;
+      std::optional<std::string> license;
+      std::optional<std::string> repository;
+      std::optional<std::string> homepage;
+      std::vector<std::string> keywords;
+    };
     std::int64_t format{1};
     PackageContractIdentity identity;
+    Metadata metadata;
     std::vector<PackageRequirement> packages;
     PackageIntegration integration;
     std::vector<PackageExport> exports;

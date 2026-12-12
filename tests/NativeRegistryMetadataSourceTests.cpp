@@ -26,6 +26,13 @@ namespace
     { result.push_back(digits[byte >> 4]); result.push_back(digits[byte & 15]); }
     return result;
   }
+  std::string sign_text(const std::array<std::uint8_t, 64> &privateKey, std::string_view payload)
+  {
+    std::array<std::uint8_t, 64> signature{};
+    assert(vix::crypto::sign(vix::crypto::SignatureAlg::ed25519, privateKey,
+      {reinterpret_cast<const std::uint8_t *>(payload.data()), payload.size()}, signature).ok());
+    return hex(signature);
+  }
 
   class MemoryMetadataTransport final : public RegistryMetadataTransport
   {
@@ -296,6 +303,80 @@ project-target = "core"
     assert(httpsObservation.observation && httpsObservation.observation->releases.empty());
     std::filesystem::remove_all(root, ignored);
   }
+
+  void recovery_signed_rotation_and_rollback_tests()
+  {
+    Fixture fixture;
+    std::array<std::uint8_t, 32> newPublic{}, recoveryPublic{};
+    std::array<std::uint8_t, 64> newPrivate{}, recoveryPrivate{};
+    assert(vix::crypto::signature_keygen(vix::crypto::SignatureAlg::ed25519, newPublic, newPrivate).ok());
+    assert(vix::crypto::signature_keygen(vix::crypto::SignatureAlg::ed25519, recoveryPublic, recoveryPrivate).ok());
+    const std::vector<std::pair<std::string, std::string>> keys{
+      {"key-1", hex(fixture.publicKey)}, {"key-2", hex(newPublic)}};
+    const auto trustPath = std::string("metadata/v1/registries/vix/trust.toml");
+    auto trustDocument = [&](std::uint64_t generation, std::string_view active,
+                             const std::array<std::uint8_t, 64> &signer)
+    {
+      const auto payload = registry_recovery_signature_payload("vix", "vix-root", generation, active, keys);
+      std::string text = "format = 1\nregistry-id = \"vix\"\nauthority-id = \"vix-root\"\n";
+      text += "generation = " + std::to_string(generation) + "\nactive-key-id = \"" + std::string(active) + "\"\n";
+      text += "signature = \"" + sign_text(signer, payload) + "\"\n";
+      for (const auto &[id, publicKey] : keys)
+        text += "[[keys]]\nid = \"" + id + "\"\npublic-key = \"" + publicKey + "\"\n";
+      return text;
+    };
+    auto rotatedHead = [&](std::uint64_t generation, std::string_view key,
+                           const std::array<std::uint8_t, 64> &signer)
+    {
+      const auto payload = registry_rotated_head_signature_payload(fixture.snapshot, "vix-root", key, generation);
+      return "format = 2\nregistry-id = \"vix\"\nsequence = " + std::to_string(fixture.snapshot.sequence) +
+        "\nsnapshot-digest = \"" + fixture.snapshot.digest + "\"\nauthority-id = \"vix-root\"\n" +
+        "key-id = \"" + std::string(key) + "\"\ntrust-generation = " + std::to_string(generation) +
+        "\nsignature = \"" + sign_text(signer, payload) + "\"\n";
+    };
+    const auto firstTrust = trustDocument(1, "key-1", recoveryPrivate);
+    fixture.head = rotatedHead(1, "key-1", fixture.privateKey);
+    auto transport = fixture.transport();
+    transport.files[trustPath] = firstTrust;
+    TransportRegistryObservationLocationSource source{transport};
+    auto directory = build_registry_directory({RegistryDefinition{"vix", {{"https://fixture.invalid"}}, {}}});
+    auto authorities = build_registry_authority_directory({RegistryAuthorityDefinition{"vix", "vix-root"}});
+    assert(directory.valid() && authorities.valid());
+    Ed25519RegistryAuthorityVerifier verifier{{RegistryMetadataTrustedAuthority{"vix-root", {}, hex(recoveryPublic)}}};
+    InMemoryTrustedRegistryStateStore state;
+    InMemoryPackageMetadataCache cache;
+    RegistryOnlinePackageMetadataSource online{*directory.value, *authorities.value, source, verifier, state, cache};
+    assert(online.registry_releases(fixture.identity).succeeded);
+    auto accepted = state.load("vix");
+    assert(accepted.valid() && accepted.state && accepted.state->trustGeneration == 1);
+
+    auto forged = fixture.transport();
+    forged.files[trustPath] = trustDocument(2, "key-2", fixture.privateKey);
+    forged.files[fixture.headPath] = rotatedHead(2, "key-2", newPrivate);
+    TransportRegistryObservationLocationSource forgedSource{forged};
+    RegistryOnlinePackageMetadataSource forgedOnline{*directory.value, *authorities.value,
+      forgedSource, verifier, state, cache};
+    assert(!forgedOnline.registry_releases(fixture.identity).succeeded);
+
+    fixture.snapshot.sequence = 2;
+    fixture.snapshot.digest = registry_snapshot_manifest_digest("vix", 2, {});
+    fixture.manifestPath = "metadata/v1/registries/vix/snapshots/2/sha256/" +
+      fixture.snapshot.digest.substr(7) + "/snapshot.toml";
+    fixture.manifest = "format = 1\nregistry-id = \"vix\"\nsequence = 2\npackages = []\n";
+    fixture.head = rotatedHead(2, "key-2", newPrivate);
+    auto second = fixture.transport();
+    second.files[trustPath] = trustDocument(2, "key-2", recoveryPrivate);
+    TransportRegistryObservationLocationSource secondSource{second};
+    RegistryOnlinePackageMetadataSource secondOnline{*directory.value, *authorities.value,
+      secondSource, verifier, state, cache};
+    assert(secondOnline.registry_releases(fixture.identity).succeeded);
+    accepted = state.load("vix");
+    assert(accepted.valid() && accepted.state && accepted.state->trustGeneration == 2 &&
+      accepted.state->sequence == 2);
+    RegistryOnlinePackageMetadataSource replay{*directory.value, *authorities.value,
+      source, verifier, state, cache};
+    assert(!replay.registry_releases(fixture.identity).succeeded);
+  }
 }
 
 int main()
@@ -303,4 +384,5 @@ int main()
   canonical_manifest_and_authority_tests();
   authenticated_absence_pipeline_test();
   concrete_transport_tests();
+  recovery_signed_rotation_and_rollback_tests();
 }

@@ -112,6 +112,7 @@ namespace vix::cli::project::native
     std::vector<std::string> exports;
     std::string associatedTarget;
     std::vector<NativeDependencyChange> changes;
+    std::vector<std::string> warnings;
     std::size_t unchanged{0};
     [[nodiscard]] bool valid() const noexcept { return succeeded && issues.empty(); }
   };

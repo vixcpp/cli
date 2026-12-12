@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <vix/cli/project/native/RegistryAuthority.hpp>
@@ -15,9 +16,16 @@ namespace vix::cli::project::native
   // Tiny security state, deliberately separate from metadata caches and locks.
   struct TrustedRegistrySnapshotState
   {
+    TrustedRegistrySnapshotState(std::string registry, std::uint64_t seq, std::string snapshot,
+      std::uint64_t generation = 0, std::string trust = {})
+      : registryId(std::move(registry)), sequence(seq), digest(std::move(snapshot)),
+        trustGeneration(generation), trustDigest(std::move(trust)) {}
     std::string registryId;
     std::uint64_t sequence{0};
     std::string digest;
+    std::uint64_t trustGeneration{};
+    std::string trustDigest;
+    std::vector<std::string> revokedVersions;
     friend bool operator==(const TrustedRegistrySnapshotState &, const TrustedRegistrySnapshotState &) = default;
   };
 

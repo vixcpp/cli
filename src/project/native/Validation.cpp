@@ -15,6 +15,110 @@ namespace vix::cli::project::native
 {
   namespace
   {
+    bool valid_metadata_url(std::string_view value)
+    {
+      if (value.size() > 2048 || (!value.starts_with("https://") && !value.starts_with("http://"))) return false;
+      const auto authority = value.substr(value.find("://") + 3);
+      const auto end = authority.find_first_of("/?#");
+      const auto host = authority.substr(0, end);
+      if (host.empty() || host.find('@') != host.npos || host.front() == '.' || host.back() == '.' ||
+          host.find("..") != host.npos) return false;
+      auto hostname = host;
+      if (hostname.front() == '[')
+      {
+        const auto bracket = hostname.find(']');
+        if (bracket == hostname.npos || bracket < 2) return false;
+        hostname = hostname.substr(bracket + 1);
+        if (!hostname.empty() && hostname.front() != ':') return false;
+      }
+      else
+      {
+        const auto colon = hostname.find(':');
+        if (colon != hostname.npos) hostname = hostname.substr(0, colon);
+        if (hostname.empty() || !std::all_of(hostname.begin(), hostname.end(), [](unsigned char c)
+            { return std::isalnum(c) || c == '.' || c == '-'; })) return false;
+      }
+      const auto port_start = host.front() == '[' ? host.find(']') + 1 : hostname.size();
+      if (port_start < host.size())
+      {
+        auto port = host.substr(port_start);
+        if (port.empty() || port.front() != ':' || port.size() < 2 || port.size() > 6 ||
+            !std::all_of(port.begin() + 1, port.end(), [](unsigned char c) { return c >= '0' && c <= '9'; }))
+          return false;
+        unsigned number = 0;
+        for (std::size_t i = 1; i < port.size(); ++i) number = number * 10 + static_cast<unsigned>(port[i] - '0');
+        if (number == 0 || number > 65535) return false;
+      }
+      for (unsigned char c : value)
+        if (c <= 0x20 || c == 0x7f || c == '\\' || c == '<' || c == '>') return false;
+      return true;
+    }
+
+    bool valid_spdx_expression(std::string_view value)
+    {
+      if (value.empty() || value.size() > 256) return false;
+      std::size_t pos = 0;
+      auto spaces = [&] { while (pos < value.size() && value[pos] == ' ') ++pos; };
+      auto token = [&]() -> std::string_view
+      {
+        spaces();
+        const auto start = pos;
+        while (pos < value.size() && value[pos] != ' ' && value[pos] != '(' && value[pos] != ')') ++pos;
+        return value.substr(start, pos - start);
+      };
+      auto identifier = [](std::string_view item)
+      {
+        if (item.empty() || item == "AND" || item == "OR" || item == "WITH") return false;
+        for (unsigned char c : item)
+          if (!(std::isalnum(c) || c == '-' || c == '.' || c == '+' || c == ':')) return false;
+        return std::isalnum(static_cast<unsigned char>(item.front())) != 0;
+      };
+      std::function<bool(unsigned)> expression;
+      expression = [&](unsigned depth) -> bool
+      {
+        if (depth > 16) return false;
+        spaces();
+        if (pos < value.size() && value[pos] == '(')
+        {
+          ++pos;
+          if (!expression(depth + 1)) return false;
+          spaces();
+          if (pos == value.size() || value[pos++] != ')') return false;
+        }
+        else
+        {
+          if (!identifier(token())) return false;
+          const auto before = pos;
+          auto next = token();
+          if (next == "WITH") { if (!identifier(token())) return false; }
+          else pos = before;
+        }
+        while (true)
+        {
+          const auto before = pos;
+          const auto op = token();
+          if (op != "AND" && op != "OR") { pos = before; return true; }
+          spaces();
+          if (pos < value.size() && value[pos] == '(')
+          {
+            ++pos;
+            if (!expression(depth + 1)) return false;
+            spaces();
+            if (pos == value.size() || value[pos++] != ')') return false;
+          }
+          else
+          {
+            if (!identifier(token())) return false;
+            const auto after_id = pos;
+            if (token() == "WITH") { if (!identifier(token())) return false; }
+            else pos = after_id;
+          }
+        }
+      };
+      if (!expression(0)) return false;
+      spaces();
+      return pos == value.size();
+    }
     void add(ValidationResult &result, ValidationCode code, std::string subject, std::string message)
     {
       result.issues.push_back(ValidationIssue{code, std::move(subject), std::move(message), std::nullopt});
@@ -595,6 +699,26 @@ namespace vix::cli::project::native
       else
         (void)identity;
     }, contract.identity);
+    const auto &metadata = contract.metadata;
+    if (metadata.description && (metadata.description->empty() || metadata.description->size() > 240 ||
+        metadata.description->find_first_of("\r\n\0", 0, 3) != std::string::npos))
+      add(result, ValidationCode::invalid_package_contract, "package.description", "description must be one line of at most 240 bytes");
+    if (metadata.license && !valid_spdx_expression(*metadata.license))
+      add(result, ValidationCode::invalid_package_contract, "package.license", "invalid SPDX license expression syntax");
+    if (metadata.repository && !valid_metadata_url(*metadata.repository))
+      add(result, ValidationCode::invalid_package_contract, "package.repository", "repository must be an HTTP or HTTPS URL without credentials");
+    if (metadata.homepage && !valid_metadata_url(*metadata.homepage))
+      add(result, ValidationCode::invalid_package_contract, "package.homepage", "homepage must be an HTTP or HTTPS URL without credentials");
+    if (metadata.keywords.size() > 12)
+      add(result, ValidationCode::invalid_package_contract, "package.keywords", "at most 12 keywords are allowed");
+    std::unordered_set<std::string> keywords;
+    for (const auto &keyword : metadata.keywords)
+    {
+      if (keyword.empty() || keyword.size() > 32 || !std::all_of(keyword.begin(), keyword.end(),
+          [](unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; }) ||
+          !keywords.insert(keyword).second)
+        add(result, ValidationCode::invalid_package_contract, "package.keywords", "keywords must be unique lowercase identifiers of at most 32 bytes");
+    }
     std::unordered_set<std::string> aliases;
     for (const auto &package : contract.packages)
     {

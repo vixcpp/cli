@@ -1,4 +1,5 @@
 #include <vix/cli/project/native/PackagePublication.hpp>
+#include <vix/cli/project/native/Validation.hpp>
 
 #include <cassert>
 #include <chrono>
@@ -220,6 +221,42 @@ namespace
     const auto result = prepare_package_publication(fixture.root);
     assert(!result.valid() && result.code == PackagePublicationErrorCode::non_registry_package);
   }
+
+  void optional_package_metadata_is_validated_and_round_trips()
+  {
+    Fixture fixture;
+    auto old = fixture.read("vix.package.toml");
+    auto parsed_old = parse_package_contract_text(old);
+    assert(parsed_old.valid() && parsed_old.value && !parsed_old.value->metadata.description);
+    auto extended = old;
+    const auto position = extended.find("version = \"1.2.3\"");
+    assert(position != std::string::npos);
+    extended.insert(position + std::string("version = \"1.2.3\"").size(),
+      "\ndescription = \"A reusable widget\"\nlicense = \"MIT OR Apache-2.0\""
+      "\nrepository = \"https://example.org/widget\"\nhomepage = \"https://example.org\""
+      "\nkeywords = [\"widget\", \"tools\"]");
+    auto parsed = parse_package_contract_text(extended);
+    assert(parsed.valid() && parsed.value);
+    assert(parsed.value->metadata.license == "MIT OR Apache-2.0");
+    assert(parsed.value->metadata.keywords.size() == 2);
+    auto serialized = serialize_package_contract_text(*parsed.value);
+    assert(serialized.valid());
+    auto again = parse_package_contract_text(*serialized.text);
+    assert(again.valid() && again.value && again.value->metadata.homepage == "https://example.org");
+    for (auto invalid : {"license = \"MIT OR\"", "repository = \"https://user:password@example.org\"",
+                         "keywords = [\"same\", \"same\"]"})
+    {
+      auto text = extended;
+      const auto field = std::string_view(invalid).substr(0, std::string_view(invalid).find(' '));
+      auto start = text.find(std::string(field) + " = ");
+      assert(start != std::string::npos);
+      auto end = text.find('\n', start);
+      text.replace(start, end - start, invalid);
+      auto invalid_contract = parse_package_contract_text(text);
+      assert(invalid_contract.valid() && invalid_contract.value);
+      assert(!validate_package_contract(*invalid_contract.value).valid());
+    }
+  }
 }
 
 int main()
@@ -229,5 +266,6 @@ int main()
   preflight_failures_do_not_submit();
   publication_config_is_generic_and_uses_environment_indirection();
   git_only_contract_is_not_publishable();
+  optional_package_metadata_is_validated_and_round_trips();
   return 0;
 }

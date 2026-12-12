@@ -29,6 +29,8 @@ namespace vix::cli::project::native
   namespace
   {
     using Table = toml::table;
+    bool safe_component(std::string_view value);
+    bool only_keys(const Table &table, std::initializer_list<std::string_view> allowed);
     void field(std::string &out, std::string_view name, std::string_view value)
     {
       out.append(std::to_string(name.size())).push_back(':'); out.append(name);
@@ -73,6 +75,15 @@ namespace vix::cli::project::native
         field(out, "version", version_semantics(reg->version));
       }
       else field(out, "identity-source", "git");
+      if (c.metadata.description) field(out, "description", *c.metadata.description);
+      if (c.metadata.license) field(out, "license", *c.metadata.license);
+      if (c.metadata.repository) field(out, "repository-url", *c.metadata.repository);
+      if (c.metadata.homepage) field(out, "homepage", *c.metadata.homepage);
+      if (!c.metadata.keywords.empty())
+      {
+        number(out, "keyword-count", c.metadata.keywords.size());
+        for (const auto &keyword : c.metadata.keywords) field(out, "keyword", keyword);
+      }
       number(out, "dependency-count", c.packages.size());
       for (const auto &p : c.packages) field(out, "dependency", requirement_semantics(p));
       if (const auto *native = std::get_if<NativeVixIntegration>(&c.integration))
@@ -133,6 +144,84 @@ namespace vix::cli::project::native
       std::string out{"VIX-REGISTRY-HEAD-v1\n"}; number(out, "format", 1); field(out, "registry-id", s.registryId);
       number(out, "sequence", s.sequence); field(out, "snapshot-digest", s.digest);
       field(out, "authority-id", authority); field(out, "key-id", key); return out;
+    }
+    std::string rotated_head_payload(const RegistrySnapshotIdentity &s, std::string_view authority,
+      std::string_view key, std::uint64_t generation)
+    {
+      std::string out{"VIX-REGISTRY-HEAD-v2\n"}; number(out, "format", 2);
+      field(out, "registry-id", s.registryId); number(out, "sequence", s.sequence);
+      field(out, "snapshot-digest", s.digest); field(out, "authority-id", authority);
+      field(out, "key-id", key); number(out, "trust-generation", generation); return out;
+    }
+    std::string trust_payload(std::string_view registry, std::string_view authority,
+      std::uint64_t generation, std::string_view active,
+      const std::vector<std::pair<std::string, std::string>> &keys)
+    {
+      std::string out{"VIX-REGISTRY-TRUST-v1\n"}; number(out, "format", 1);
+      field(out, "registry-id", registry); field(out, "authority-id", authority);
+      number(out, "generation", generation); field(out, "active-key-id", active);
+      number(out, "key-count", keys.size());
+      for (const auto &[id, publicKey] : keys)
+      { field(out, "key-id", id); field(out, "public-key", publicKey); }
+      return out;
+    }
+    std::string encode_hex(std::string_view value)
+    {
+      constexpr char digits[] = "0123456789abcdef";
+      std::string out; out.reserve(value.size() * 2);
+      for (unsigned char c : value) { out.push_back(digits[c >> 4]); out.push_back(digits[c & 15]); }
+      return out;
+    }
+    struct RecoveryManifest
+    {
+      std::uint64_t generation{};
+      std::string active;
+      std::string publicKeyHex;
+      std::string digest;
+    };
+    std::optional<RecoveryManifest> verify_recovery_manifest(std::string_view bytes,
+      std::string_view registry, std::string_view authority,
+      std::string_view recoveryPublicKeyHex)
+    {
+      if (bytes.empty() || bytes.size() > 16384) return std::nullopt;
+      auto key = decode_hex(recoveryPublicKeyHex);
+      if (!key || key->size() != 32) return std::nullopt;
+      try
+      {
+        const auto doc = toml::parse(bytes);
+        if (!only_keys(doc, {"format", "registry-id", "authority-id", "generation", "active-key-id", "signature", "keys"}))
+          return std::nullopt;
+        auto format = integer_value(doc, "format"), generation = integer_value(doc, "generation");
+        auto reg = string_value(doc, "registry-id"), auth = string_value(doc, "authority-id");
+        auto active = string_value(doc, "active-key-id"), signatureHex = string_value(doc, "signature");
+        auto *keys = doc["keys"].as_array();
+        if (!format || *format != 1 || !generation || !*generation || !reg || *reg != registry ||
+            !auth || *auth != authority || !active || !valid_registry_name(*active) || !signatureHex ||
+            !keys || keys->empty() || keys->size() > 32) return std::nullopt;
+        std::vector<std::pair<std::string, std::string>> canonical;
+        std::string selected;
+        for (const auto &entry : *keys)
+        {
+          auto *table = entry.as_table();
+          if (!table || !only_keys(*table, {"id", "public-key"}) || table->size() != 2) return std::nullopt;
+          auto id = string_value(*table, "id"), publicKey = string_value(*table, "public-key");
+          if (!id || !valid_registry_name(*id) || !publicKey || publicKey->size() != 64 ||
+              !digest_hex(*publicKey)) return std::nullopt;
+          if (*id == *active) selected = *publicKey;
+          canonical.emplace_back(*id, *publicKey);
+        }
+        if (!std::is_sorted(canonical.begin(), canonical.end()) ||
+            std::adjacent_find(canonical.begin(), canonical.end(), [](const auto &a, const auto &b)
+              { return a.first == b.first; }) != canonical.end() || selected.empty()) return std::nullopt;
+        auto signature = decode_hex(*signatureHex);
+        if (!signature || signature->size() != 64) return std::nullopt;
+        const auto payload = trust_payload(registry, authority, *generation, *active, canonical);
+        auto verified = vix::crypto::verify(vix::crypto::SignatureAlg::ed25519, *key,
+          std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t *>(payload.data()), payload.size()}, *signature);
+        if (!verified.ok()) return std::nullopt;
+        return RecoveryManifest{*generation, *active, selected, sha256_digest(bytes)};
+      }
+      catch (...) { return std::nullopt; }
     }
     UnverifiedRegistryLocationResult location_failure(RegistryObservationLocationStatus status, std::string msg)
     { return {status, std::nullopt, std::move(msg)}; }
@@ -214,6 +303,14 @@ namespace vix::cli::project::native
       field(bytes, "release-registry", r.identity.registry); field(bytes, "release-publisher", r.identity.publisher);
       field(bytes, "release-package", r.identity.name); field(bytes, "version", version_semantics(r.version));
       field(bytes, "content-id", r.contentDigest); field(bytes, "contract", contract_semantics(r.contract));
+      if (r.state != "published")
+      {
+        if ((r.state != "deprecated" && r.state != "yanked" && r.state != "revoked") ||
+            r.reason.empty() || r.reason.size() > 500)
+          throw std::invalid_argument("invalid signed Registry lifecycle state");
+        field(bytes, "lifecycle-state", r.state);
+        field(bytes, "lifecycle-reason", r.reason);
+      }
     }
     return sha256_digest(bytes);
   }
@@ -231,6 +328,13 @@ namespace vix::cli::project::native
   std::string registry_head_signature_payload(const RegistrySnapshotIdentity &snapshot,
     std::string_view authorityId, std::string_view keyId)
   { return head_payload(snapshot, authorityId, keyId); }
+  std::string registry_rotated_head_signature_payload(const RegistrySnapshotIdentity &snapshot,
+    std::string_view authorityId, std::string_view keyId, std::uint64_t trustGeneration)
+  { return rotated_head_payload(snapshot, authorityId, keyId, trustGeneration); }
+  std::string registry_recovery_signature_payload(std::string_view registryId,
+    std::string_view authorityId, std::uint64_t generation, std::string_view activeKeyId,
+    const std::vector<std::pair<std::string, std::string>> &keys)
+  { return trust_payload(registryId, authorityId, generation, activeKeyId, keys); }
 
   Ed25519RegistryAuthorityVerifier::Ed25519RegistryAuthorityVerifier(
     std::vector<RegistryMetadataTrustedAuthority> authorities) : authorities_(std::move(authorities)) {}
@@ -238,14 +342,18 @@ namespace vix::cli::project::native
   bool Ed25519RegistryAuthorityVerifier::verify_evidence(const RegistryAuthorityDefinition &authority,
     const UnverifiedRegistryObservation &observation, std::string &diagnostic) const
   {
-    const auto first = observation.authorityEvidence.find('\n');
-    const auto second = first == std::string::npos ? first : observation.authorityEvidence.find('\n', first + 1);
-    if (first == std::string::npos || second == std::string::npos ||
-        observation.authorityEvidence.find('\n', second + 1) != std::string::npos)
+    std::vector<std::string_view> parts;
+    std::string_view remaining = observation.authorityEvidence;
+    for (;;)
+    {
+      const auto end = remaining.find('\n');
+      parts.push_back(remaining.substr(0, end));
+      if (end == remaining.npos) break;
+      remaining.remove_prefix(end + 1);
+    }
+    if (parts.size() != 3 && parts.size() != 6)
     { diagnostic = "malformed Registry authority evidence"; return false; }
-    const auto authorityId = std::string_view{observation.authorityEvidence}.substr(0, first);
-    const auto keyId = std::string_view{observation.authorityEvidence}.substr(first + 1, second - first - 1);
-    const auto signatureHex = std::string_view{observation.authorityEvidence}.substr(second + 1);
+    const auto authorityId = parts[0], keyId = parts[1], signatureHex = parts[2];
     if (authorityId.empty() || keyId.empty() || signatureHex.empty())
     { diagnostic = "Registry authority evidence contains an empty identity or signature"; return false; }
     const auto trusted = std::find_if(authorities_.begin(), authorities_.end(), [&](const auto &v)
@@ -253,14 +361,40 @@ namespace vix::cli::project::native
     if (authorityId != authority.authorityId || trusted == authorities_.end() ||
         std::count_if(authorities_.begin(), authorities_.end(), [&](const auto &v) { return v.authorityId == authorityId; }) != 1)
     { diagnostic = "unknown Registry authority"; return false; }
-    const auto key = std::find_if(trusted->keys.begin(), trusted->keys.end(), [&](const auto &v) { return v.keyId == keyId; });
-    if (key == trusted->keys.end() ||
-        std::count_if(trusted->keys.begin(), trusted->keys.end(), [&](const auto &v) { return v.keyId == keyId; }) != 1)
-    { diagnostic = "unknown or ambiguous Registry authority key"; return false; }
-    const auto publicKey = decode_hex(key->publicKeyHex), signature = decode_hex(signatureHex);
+    std::string keyHex;
+    std::string payload;
+    if (parts.size() == 6)
+    {
+      if (parts[3] != "2" || trusted->recoveryPublicKeyHex.empty())
+      { diagnostic = "Registry recovery authority is not configured"; return false; }
+      std::uint64_t generation{};
+      const auto parsed = std::from_chars(parts[4].data(), parts[4].data() + parts[4].size(), generation);
+      auto trustBytes = decode_hex(parts[5]);
+      if (parsed.ec != std::errc{} || parsed.ptr != parts[4].data() + parts[4].size() ||
+          !generation || !trustBytes)
+      { diagnostic = "malformed Registry trust generation or manifest"; return false; }
+      std::string trustText(reinterpret_cast<const char *>(trustBytes->data()), trustBytes->size());
+      auto manifest = verify_recovery_manifest(trustText, observation.snapshot.registryId,
+        authorityId, trusted->recoveryPublicKeyHex);
+      if (!manifest || manifest->generation != generation || manifest->active != keyId)
+      { diagnostic = "Registry trust manifest is invalid or does not authorize the head key"; return false; }
+      keyHex = manifest->publicKeyHex;
+      payload = rotated_head_payload(observation.snapshot, authorityId, keyId, generation);
+    }
+    else
+    {
+      if (!trusted->recoveryPublicKeyHex.empty())
+      { diagnostic = "legacy Registry head rejected after recovery trust was configured"; return false; }
+      const auto key = std::find_if(trusted->keys.begin(), trusted->keys.end(), [&](const auto &v) { return v.keyId == keyId; });
+      if (key == trusted->keys.end() ||
+          std::count_if(trusted->keys.begin(), trusted->keys.end(), [&](const auto &v) { return v.keyId == keyId; }) != 1)
+      { diagnostic = "unknown or ambiguous Registry authority key"; return false; }
+      keyHex = key->publicKeyHex;
+      payload = head_payload(observation.snapshot, authorityId, keyId);
+    }
+    const auto publicKey = decode_hex(keyHex), signature = decode_hex(signatureHex);
     if (!publicKey || publicKey->size() != 32 || !signature || signature->size() != 64)
     { diagnostic = "Registry Ed25519 key or signature has invalid size/encoding"; return false; }
-    const auto payload = head_payload(observation.snapshot, authorityId, keyId);
     const auto verified = vix::crypto::verify(vix::crypto::SignatureAlg::ed25519, *publicKey,
       std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t *>(payload.data()), payload.size()}, *signature);
     if (!verified.ok()) { diagnostic = "Registry head Ed25519 signature is invalid"; return false; }
@@ -405,13 +539,16 @@ namespace vix::cli::project::native
     try
     {
       const auto head = toml::parse(*headBytes.bytes);
-      if (!only_keys(head, {"format", "registry-id", "sequence", "snapshot-digest", "authority-id", "key-id", "signature"}))
+      if (!only_keys(head, {"format", "registry-id", "sequence", "snapshot-digest", "authority-id", "key-id", "signature", "trust-generation"}))
         return location_failure(RegistryObservationLocationStatus::malformed_metadata, "Registry head contains unknown fields");
       auto format = integer_value(head, "format"), sequence = integer_value(head, "sequence");
       auto registry = string_value(head, "registry-id"), digest = string_value(head, "snapshot-digest");
       auto authority = string_value(head, "authority-id"), key = string_value(head, "key-id"), signature = string_value(head, "signature");
-      if (!format || *format != 1 || !sequence || !*sequence || !registry || !valid_registry_id(*registry) ||
+      auto trustGeneration = integer_value(head, "trust-generation");
+      if (!format || (*format != 1 && *format != 2) || !sequence || !*sequence || !registry || !valid_registry_id(*registry) ||
           !digest || !authority || authority->empty() || !key || key->empty() || !signature ||
+          (*format == 1 && head.contains("trust-generation")) ||
+          (*format == 2 && (!trustGeneration || !*trustGeneration)) ||
           !digest->starts_with("sha256:") || !digest_hex(std::string_view{*digest}.substr(7)))
         return location_failure(RegistryObservationLocationStatus::malformed_metadata, "Registry head fields are malformed");
       if (*registry != identity.registry) return location_failure(RegistryObservationLocationStatus::integrity_failure, "Registry head identity mismatch");
@@ -464,7 +601,7 @@ namespace vix::cli::project::native
         for (const auto &node : *releaseArray)
         {
           const auto *rt = node.as_table(); if (!rt) return location_failure(RegistryObservationLocationStatus::malformed_metadata, "Registry release entry is malformed");
-          if (!only_keys(*rt, {"version", "content-id", "contract"}))
+          if (!only_keys(*rt, {"version", "content-id", "contract", "state", "reason"}))
             return location_failure(RegistryObservationLocationStatus::malformed_metadata, "Registry release contains unknown fields");
           auto versionText = string_value(*rt, "version"), content = string_value(*rt, "content-id"), contractText = string_value(*rt, "contract");
           if (!versionText || !content || !contractText || !content->starts_with("sha256:") || !digest_hex(std::string_view{*content}.substr(7)))
@@ -475,7 +612,19 @@ namespace vix::cli::project::native
           auto *contractIdentity = std::get_if<RegistryPackageContractIdentity>(&contract.value->identity);
           if (!contractIdentity || contractIdentity->identity != identity || contractIdentity->version != *version)
             return location_failure(RegistryObservationLocationStatus::integrity_failure, "Registry release contract identity mismatch");
-          releases.push_back({identity, *version, *content, std::move(*contract.value)});
+          RegistryCandidate candidate{identity, *version, *content, std::move(*contract.value)};
+          if (auto state = string_value(*rt, "state"))
+          {
+            auto reason = string_value(*rt, "reason");
+            if ((*state != "deprecated" && *state != "yanked" && *state != "revoked") ||
+                !reason || reason->empty() || reason->size() > 500)
+              return location_failure(RegistryObservationLocationStatus::malformed_metadata, "Registry release lifecycle is malformed");
+            candidate.state = *state;
+            candidate.reason = *reason;
+          }
+          else if (rt->contains("reason"))
+            return location_failure(RegistryObservationLocationStatus::malformed_metadata, "Registry release reason has no lifecycle state");
+          releases.push_back(std::move(candidate));
         }
         if (!std::is_sorted(releases.begin(), releases.end(), [](const auto &a, const auto &b) { return version_less(a.version, b.version); }))
           return location_failure(RegistryObservationLocationStatus::malformed_metadata, "Registry releases are not deterministically ordered");
@@ -485,8 +634,17 @@ namespace vix::cli::project::native
         if (registry_observation_content_digest(identity, *sequence, releases) != std::get<2>(*entry))
           return location_failure(RegistryObservationLocationStatus::integrity_failure, "Registry package observation digest mismatch");
       }
+      std::string evidence = *authority + "\n" + *key + "\n" + *signature;
+      if (*format == 2)
+      {
+        auto trust = transport_.fetch(location,
+          "metadata/v1/registries/" + *registry + "/trust.toml", 16384);
+        if (trust.status != RegistryObservationLocationStatus::available || !trust.bytes)
+          return location_failure(trust.status, trust.diagnostic.empty() ? "Registry trust manifest is unavailable" : trust.diagnostic);
+        evidence += "\n2\n" + std::to_string(*trustGeneration) + "\n" + encode_hex(*trust.bytes);
+      }
       UnverifiedRegistryObservation observation{{*registry, *sequence, *digest}, identity, std::move(releases),
-        *authority + "\n" + *key + "\n" + *signature};
+        std::move(evidence)};
       return {RegistryObservationLocationStatus::available, std::move(observation), {}};
     }
     catch (const std::exception &error)
@@ -515,7 +673,41 @@ namespace vix::cli::project::native
       identity, raw, cache_);
     if (!admission.valid() || !admission.proposedState)
       return {false, {}, admission.issues.empty() ? "Registry observation failed authority or anti-rollback admission" : admission.issues.front().message};
-    const auto committed = trustedStates_.compare_and_advance(trusted.state, *admission.proposedState);
+    auto proposed = *admission.proposedState;
+    if (trusted.state) proposed.revokedVersions = trusted.state->revokedVersions;
+    for (const auto &release : raw.releases)
+      if (release.state == "revoked")
+      {
+        std::string version = std::to_string(release.version.major) + "." +
+          std::to_string(release.version.minor) + "." + std::to_string(release.version.patch);
+        if (release.version.prerelease) version += "-" + *release.version.prerelease;
+        proposed.revokedVersions.push_back(release.identity.publisher + "/" +
+          release.identity.name + "@" + version);
+      }
+    std::sort(proposed.revokedVersions.begin(), proposed.revokedVersions.end());
+    proposed.revokedVersions.erase(std::unique(proposed.revokedVersions.begin(),
+      proposed.revokedVersions.end()), proposed.revokedVersions.end());
+    const auto first = raw.authorityEvidence.find('\n');
+    const auto second = first == std::string::npos ? first : raw.authorityEvidence.find('\n', first + 1);
+    const auto third = second == std::string::npos ? second : raw.authorityEvidence.find('\n', second + 1);
+    if (third != std::string::npos)
+    {
+      const auto fourth = raw.authorityEvidence.find('\n', third + 1);
+      const auto fifth = fourth == std::string::npos ? fourth : raw.authorityEvidence.find('\n', fourth + 1);
+      if (fourth == std::string::npos || fifth == std::string::npos)
+        return {false, {}, "verified Registry trust evidence is malformed"};
+      auto generationText = std::string_view(raw.authorityEvidence).substr(fourth + 1, fifth - fourth - 1);
+      std::uint64_t generation{};
+      auto parsed = std::from_chars(generationText.data(), generationText.data() + generationText.size(), generation);
+      auto manifestBytes = decode_hex(std::string_view(raw.authorityEvidence).substr(fifth + 1));
+      if (parsed.ec != std::errc{} || parsed.ptr != generationText.data() + generationText.size() ||
+          !generation || !manifestBytes)
+        return {false, {}, "verified Registry trust generation is malformed"};
+      proposed.trustGeneration = generation;
+      proposed.trustDigest = sha256_digest(std::string_view(
+        reinterpret_cast<const char *>(manifestBytes->data()), manifestBytes->size()));
+    }
+    const auto committed = trustedStates_.compare_and_advance(trusted.state, proposed);
     if (!committed.valid())
       return {false, {}, committed.issues.empty() ? "trusted Registry state could not be advanced" : committed.issues.front().message};
     if (!hasPin)

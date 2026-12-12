@@ -393,6 +393,37 @@ namespace vix
       cmd = "run";
     }
 
+    // Built-in command options may follow the command. Keep the tokens for
+    // commands that already use them for command-specific presentation policy;
+    // remove them for commands whose parsers accept only their own operands.
+    if (dispatcher.has(cmd))
+    {
+      const bool commandHandlesVerbosity = cmd == "build" || cmd == "run" ||
+        cmd == "dev" || cmd == "test" || cmd == "fmt";
+      std::vector<std::string> commandArgs;
+      commandArgs.reserve(args.size());
+      bool programArguments = false;
+      for (const auto &arg : args)
+      {
+        if (arg == "--") programArguments = true;
+        if (!programArguments && (arg == "--verbose" || arg == "--quiet" || arg == "-q"))
+        {
+          globalVerbose = globalVerbose || arg == "--verbose";
+          globalQuiet = globalQuiet || arg != "--verbose";
+          if (!commandHandlesVerbosity) continue;
+        }
+        commandArgs.push_back(arg);
+      }
+      args = std::move(commandArgs);
+      if (globalVerbose && globalQuiet)
+      {
+        present_argument_error("--verbose and --quiet cannot be used together");
+        return 2;
+      }
+      if (globalVerbose) logger.setLevel(Logger::Level::Debug);
+      if (globalQuiet) logger.setLevel(Logger::Level::Warn);
+    }
+
     // Plugin argv is opaque to Vix, including help, separators and verbosity.
     if (!directRun && !dispatcher.has(cmd) && cmd != "help")
     {

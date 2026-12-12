@@ -31,7 +31,6 @@
 #include <sstream>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <vector>
 #include <cstdlib>
 #include <cctype>
@@ -235,7 +234,11 @@ namespace
         message.find("has not been declared") != std::string::npos)
       return "compiler.undeclared_name";
     if (err.severity == "warning" &&
-        message.find("defined but not used") != std::string::npos)
+        (message.find("[-Wunused-") != std::string::npos ||
+         message.find("[-Wunused]") != std::string::npos) &&
+        (message.find("unused variable") != std::string::npos ||
+         message.find("unused parameter") != std::string::npos ||
+         message.find("defined but not used") != std::string::npos))
       return "compiler.unused_warning";
     if (message.find("expected primary-expression") != std::string::npos ||
         message.find("expected ';'") != std::string::npos ||
@@ -288,14 +291,10 @@ namespace
     auto parsed = ClangGccParser::parse_bounded(boundedInput, limits);
     if (log.size() > limits.inputBytes) parsed.complete = false;
     d::DiagnosticBatch batch;
-    std::unordered_set<std::string> seen;
     bool hasError = false;
     for (const auto &err : parsed.errors)
     {
       if (warningsOnly && err.severity != "warning") continue;
-      const std::string key = err.file + "|" + std::to_string(err.line) + "|" +
-        std::to_string(err.column) + "|" + err.severity + "|" + err.message;
-      if (!seen.insert(key).second) continue;
       const auto sourceLine = reported_source_line(boundedInput, err);
       const bool confirmedMissingHeader =
           compiler_reports_missing_header(err, sourceLine);

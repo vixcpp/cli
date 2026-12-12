@@ -5667,7 +5667,7 @@ namespace vix::commands::BuildCommand
              const std::optional<std::string> &target, int jobs, std::string_view preset)
           {
             vix::cli::project::native::NativeDevelopmentHooks hooks;
-            hooks.showInternalTaskIdentities = verbose;
+            hooks.showInternalTaskIdentities = false;
             vix::cli::util::OperationProgress progress{"Building", std::cout, quiet, verbose};
             if (!quiet && !verbose)
             {
@@ -5676,17 +5676,21 @@ namespace vix::commands::BuildCommand
               hooks.engineEvent = [&](const vix::engine::Event &event) { progress.observe(event); };
             }
             else if (!quiet)
-              hooks.engineEvent = [](const vix::engine::Event &event)
+              hooks.engineEvent = [announced = std::set<std::string>{}](const vix::engine::Event &event) mutable
               {
                 if (event.kind != vix::engine::EventKind::TaskStarted) return;
                 if (event.taskId.starts_with("compile:"))
                 {
                   const auto end = event.taskId.find(':', 8);
-                  info("Compiling " + event.taskId.substr(8,
-                      end == std::string::npos ? std::string::npos : end - 8));
+                  const auto label = "Compiling " + event.taskId.substr(8,
+                      end == std::string::npos ? std::string::npos : end - 8);
+                  if (announced.insert(label).second) info(label);
                 }
                 else if (event.taskId.starts_with("link:"))
-                  info("Linking " + event.taskId.substr(5));
+                {
+                  const auto label = "Linking " + event.taskId.substr(5);
+                  if (announced.insert(label).second) info(label);
+                }
               };
             return vix::cli::project::native::build_native_project(
               location.root, target, jobs, preset,

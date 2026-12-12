@@ -516,7 +516,13 @@ namespace vix::cli::project::native
         ++redirects;
         continue;
       }
-      if (head->statusCode != 200) return {RegistryObservationLocationStatus::transport_failure, std::nullopt, "Registry metadata HTTPS request failed"};
+      if (head->statusCode == 429 || head->statusCode == 503 || head->statusCode == 502 ||
+          head->statusCode == 504)
+        return {RegistryObservationLocationStatus::transport_failure, std::nullopt,
+          "Registry metadata service is unavailable (HTTP " + std::to_string(head->statusCode) + ")"};
+      if (head->statusCode != 200)
+        return {RegistryObservationLocationStatus::transport_failure, std::nullopt,
+          "Registry metadata request returned HTTP " + std::to_string(head->statusCode)};
       if (head->contentEncoding && *head->contentEncoding != "identity")
         return {RegistryObservationLocationStatus::malformed_metadata, std::nullopt, "Registry metadata response used unsupported content encoding"};
       if (head->contentLength && *head->contentLength > maximumBytes)
@@ -661,7 +667,18 @@ namespace vix::cli::project::native
     if (!trusted.valid()) return {false, {}, "trusted Registry state could not be loaded; online admission stopped"};
     auto routed = route_verified_registry_observation(locations_, authorities_, source_, verifier_, identity);
     if (!routed.valid() || !routed.observation || !routed.unverifiedObservation)
-      return {false, {}, routed.issues.empty() ? "Registry routing did not produce an authenticated observation" : routed.issues.front().message};
+    {
+      if (routed.issues.empty())
+        return {false, {}, "Registry routing did not produce an authenticated observation"};
+      auto message = routed.issues.front().message;
+      const auto &location = routed.issues.front().location;
+      if (location.starts_with("https://") && location.find_first_of("@?#\r\n") == std::string::npos)
+      {
+        const auto path = location.find('/', 8);
+        message += " at " + location.substr(0, path);
+      }
+      return {false, {}, std::move(message)};
+    }
     const auto pin = std::lower_bound(pins_.begin(), pins_.end(), identity.registry,
       [](const auto &value, std::string_view registry) { return value.registryId < registry; });
     const bool hasPin = pin != pins_.end() && pin->registryId == identity.registry;

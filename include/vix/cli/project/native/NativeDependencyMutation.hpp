@@ -90,6 +90,7 @@ namespace vix::cli::project::native
     NativeDependencyMutationCode code{NativeDependencyMutationCode::invalid_project};
     std::string subject;
     std::string message;
+    std::vector<std::string> notes;
   };
 
   enum class NativeDependencyMutationAction { none, added, already_added, removed, updated };
@@ -134,7 +135,10 @@ namespace vix::cli::project::native
     [[nodiscard]] NativeDependencyMutationResult resolve_and_commit(
       NativeProject candidate, bool writeManifest,
       std::optional<std::string> addedAlias = std::nullopt);
-    [[nodiscard]] NativeDependencyMutationResult commit_empty(NativeProject candidate);
+    [[nodiscard]] NativeDependencyMutationResult commit_empty(
+      const NativeProject &original, NativeProject candidate);
+    [[nodiscard]] NativeDependencyMutationResult prune_locked_and_commit(
+      const NativeProject &original, NativeProject candidate, std::string_view removedAlias);
     std::filesystem::path root_;
     PackageMetadataSource &onlineMetadata_;
     ProjectStateFileOperations *fileOperations_;

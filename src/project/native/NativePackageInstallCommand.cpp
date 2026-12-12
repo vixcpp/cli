@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -151,6 +152,7 @@ namespace vix::cli::project::native
     }
 
     RegistryDirectoryBuildResult registryBuild;
+    std::optional<RegistryRuntimeConfiguration> onlineRegistryConfiguration;
     const bool needsRegistry =
         std::any_of(lock->nodes.begin(), lock->nodes.end(), [](const auto &node)
                     { return std::holds_alternative<RegistryLockNode>(node); });
@@ -169,7 +171,8 @@ namespace vix::cli::project::native
                        diagnostics::Category::registry);
         return 1;
       }
-      auto definitions = configuration.configuration->registries;
+      onlineRegistryConfiguration = *configuration.configuration;
+      auto definitions = onlineRegistryConfiguration->registries;
       for (auto &definition : definitions)
         for (const auto &location : definition.locations)
           definition.contentLocations.push_back({location.descriptor});
@@ -196,6 +199,64 @@ namespace vix::cli::project::native
     try
     {
       util::OperationProgress progress{"Installing packages"};
+      if (onlineRegistryConfiguration)
+      {
+        std::string diagnostic;
+        auto runtime = OnlinePackageMetadataRuntime::create(*onlineRegistryConfiguration,
+          metadata_state_path(), fs::temp_directory_path() / "vix-git-metadata-install", diagnostic);
+        if (!runtime)
+        {
+          progress.finish();
+          present_simple("registry.unrecognized", "Registry metadata verification is unavailable: " +
+            diagnostic, diagnostics::Category::registry);
+          return 1;
+        }
+        std::set<std::string> visited;
+        for (const auto &node : lock->nodes)
+        {
+          const auto *registry = std::get_if<RegistryLockNode>(&node);
+          if (!registry) continue;
+          const auto &identity = registry->identity;
+          const auto key = identity.registry + "/" + identity.publisher + "/" + identity.name;
+          if (!visited.insert(key).second) continue;
+          const auto observed = runtime->source().registry_releases(identity);
+          if (!observed.succeeded)
+          {
+            progress.finish();
+            present_simple("registry.unrecognized", "could not verify current package lifecycle: " +
+              observed.diagnostic, diagnostics::Category::registry);
+            return 1;
+          }
+          for (const auto &lockedNode : lock->nodes)
+          {
+            const auto *locked = std::get_if<RegistryLockNode>(&lockedNode);
+            if (!locked || locked->identity != identity) continue;
+            const auto release = std::find_if(observed.releases.begin(), observed.releases.end(),
+              [&](const RegistryCandidate &candidate) { return candidate.version == locked->version; });
+            if (release == observed.releases.end() || release->contentDigest != locked->contentDigest)
+            {
+              progress.finish();
+              present_simple("package.unrecognized", "locked package version does not match authenticated Registry metadata",
+                diagnostics::Category::package);
+              return 1;
+            }
+            if (release->state == "revoked")
+            {
+              progress.finish();
+              diagnostics::Diagnostic finding;
+              finding.identity = "package.unrecognized";
+              finding.title = "package version has been revoked";
+              finding.notes.push_back("package: " + identity.publisher + "/" + identity.name + "@" +
+                std::to_string(locked->version.major) + "." +
+                std::to_string(locked->version.minor) + "." +
+                std::to_string(locked->version.patch));
+              if (!release->reason.empty()) finding.notes.push_back("reason: " + release->reason);
+              present_issue(std::move(finding), diagnostics::Category::package);
+              return 1;
+            }
+          }
+        }
+      }
       FilesystemPackageContentStore store{storePath};
       NativePackageInstallResult result;
       if (parsedArguments.offline)

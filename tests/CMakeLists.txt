@@ -71,6 +71,10 @@ if(Python3_EXECUTABLE)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerWarningsCliTest.py
       --cli $<TARGET_FILE:vix_cli>)
   set_tests_properties(vix_cli_compiler_warnings_workflow PROPERTIES TIMEOUT 120)
+  add_test(NAME vix_cli_global_options_workflow
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/GlobalOptionsCliTest.py
+      --cli $<TARGET_FILE:vix_cli>)
+  set_tests_properties(vix_cli_global_options_workflow PROPERTIES TIMEOUT 90)
   if(UNIX)
     add_test(NAME vix_cli_interactive_progress
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ProgressInteractiveCliTest.py
@@ -331,6 +335,7 @@ add_test(NAME vix_cli_native_resolution_catalog_tests COMMAND vix_cli_native_res
 add_executable(vix_cli_native_metadata_acquisition_tests
   NativeMetadataAcquisitionTests.cpp
   ../src/project/native/NativeDependencyMutation.cpp
+  ../src/project/native/ProjectLockState.cpp
   ../src/util/ProjectMutation.cpp
   ../src/project/native/MetadataAcquisition.cpp
   ../src/project/native/ResolutionCatalog.cpp
@@ -356,6 +361,7 @@ add_executable(vix_cli_native_package_command_runtime_tests
   ../src/diagnostics/Presentation.cpp
   ../src/project/native/PackageCommandRuntime.cpp
   ../src/project/native/NativeDependencyMutation.cpp
+  ../src/project/native/ProjectLockState.cpp
   ../src/util/ProjectMutation.cpp
   ../src/project/native/MetadataAcquisition.cpp
   ../src/project/native/ResolutionCatalog.cpp

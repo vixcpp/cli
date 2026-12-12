@@ -490,7 +490,9 @@ def main():
         run("install-advanced", "install")
         run("build-advanced", "build")
         verbose_engine = run("engine-build-advanced", "build", "--verbose", environment=native_engine)
-        assert b"vix_pkg_" in verbose_engine.stdout + verbose_engine.stderr
+        verbose_output = verbose_engine.stdout + verbose_engine.stderr
+        assert re.search(rb"Compiling a@[0-9a-f]{8}/core", verbose_output)
+        assert b"Compiling vix_pkg_" not in verbose_output
         assert b"36" in run(
             "engine-run-advanced", "run", "--diagnostics=off", environment=native_engine
         ).stdout.splitlines()

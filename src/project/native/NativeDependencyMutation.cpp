@@ -1,12 +1,14 @@
 #include <vix/cli/project/native/NativeDependencyMutation.hpp>
 
 #include <vix/cli/project/native/Resolver.hpp>
+#include <vix/cli/project/native/ProjectLockState.hpp>
 #include <vix/cli/util/ProjectMutation.hpp>
 #include <vix/cli/project/native/Validation.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <fstream>
+#include <set>
 #include <system_error>
 #include <type_traits>
 #include <utility>
@@ -53,7 +55,7 @@ namespace vix::cli::project::native
       std::string subject, std::string message)
     {
       NativeDependencyMutationResult result;
-      result.issues.push_back({code, std::move(subject), std::move(message)});
+      result.issues.push_back({code, std::move(subject), std::move(message), {}});
       return result;
     }
 
@@ -158,13 +160,29 @@ namespace vix::cli::project::native
             result.changes.push_back({node_name(node), node_revision(node), {}});
     }
 
-    void detach_simple_executable_use(NativeProject &project, std::string_view alias)
+    void detach_package_uses(NativeProject &project, std::string_view alias)
     {
-      if (project.targets.size() != 1 || project.targets.front().kind != TargetKind::executable)
-        return;
-      auto &uses = project.targets.front().packageUses;
-      std::erase_if(uses, [&](const PackageTargetUse &use)
-        { return use.requirementAlias == alias; });
+      for (auto &target : project.targets)
+        std::erase_if(target.packageUses, [&](const PackageTargetUse &use)
+          { return use.requirementAlias == alias; });
+    }
+
+    std::optional<std::string> snapshot_project_file(const fs::path &path)
+    {
+      if (!fs::exists(path)) return std::nullopt;
+      if (!fs::is_regular_file(path) || fs::file_size(path) > 16 * 1024 * 1024)
+        throw std::runtime_error("project state is not a bounded regular file");
+      std::ifstream input(path, std::ios::binary);
+      std::string bytes;
+      char buffer[4096];
+      while (input.read(buffer, sizeof(buffer)) || input.gcount())
+      {
+        if (static_cast<std::size_t>(input.gcount()) > 16 * 1024 * 1024 - bytes.size())
+          throw std::runtime_error("project state grew beyond the transaction limit");
+        bytes.append(buffer, static_cast<std::size_t>(input.gcount()));
+      }
+      if (!input.eof()) throw std::runtime_error("could not read project state");
+      return bytes;
     }
   }
 
@@ -397,7 +415,7 @@ namespace vix::cli::project::native
       return mutation_failure(fs::exists(manifestPath) ? NativeDependencyMutationCode::invalid_project :
         NativeDependencyMutationCode::project_not_found, manifestPath.string(),
         parsed.issues.empty() ? "native project manifest is unavailable" : parsed.issues.front().message);
-    auto candidate = std::move(*parsed.value);
+    auto candidate = *parsed.value;
     const auto alias = requirement.alias;
     const auto existing = std::find_if(candidate.packages.begin(), candidate.packages.end(),
       [&](const PackageRequirement &item) { return item.alias == alias; });
@@ -454,18 +472,18 @@ namespace vix::cli::project::native
       return mutation_failure(fs::exists(manifestPath) ? NativeDependencyMutationCode::invalid_project :
         NativeDependencyMutationCode::project_not_found, manifestPath.string(),
         parsed.issues.empty() ? "native project manifest is unavailable" : parsed.issues.front().message);
-    auto candidate = std::move(*parsed.value);
+    auto candidate = *parsed.value;
     const auto removed = std::find_if(candidate.packages.begin(), candidate.packages.end(),
       [&](const PackageRequirement &item) { return item.alias == rootAlias; });
     const auto displayName = removed == candidate.packages.end() ? std::string{rootAlias} : package_name(*removed);
-    detach_simple_executable_use(candidate, rootAlias);
+    detach_package_uses(candidate, rootAlias);
     const auto mutation = remove_root_package_requirement(candidate, rootAlias);
     if (!mutation.valid())
       return mutation_failure(mutation.issues.front().code == NativeProjectMutationErrorCode::requirement_not_found
         ? NativeDependencyMutationCode::requirement_not_found : NativeDependencyMutationCode::invalid_project,
         mutation.issues.front().subject, mutation.issues.front().message);
-    auto result = candidate.packages.empty() ? commit_empty(std::move(candidate)) :
-      resolve_and_commit(std::move(candidate), true);
+    auto result = candidate.packages.empty() ? commit_empty(*parsed.value, std::move(candidate)) :
+      prune_locked_and_commit(*parsed.value, std::move(candidate), rootAlias);
     if (result.valid()) { result.action = NativeDependencyMutationAction::removed; result.alias = std::string{rootAlias}; result.packageName = displayName; }
     return result;
   }
@@ -500,14 +518,14 @@ namespace vix::cli::project::native
         "the requested package identity is not a root requirement");
     const auto alias = found->alias;
     const auto displayName = package_name(*found);
-    auto candidate = std::move(*parsed.value);
-    detach_simple_executable_use(candidate, alias);
+    auto candidate = *parsed.value;
+    detach_package_uses(candidate, alias);
     const auto mutation = remove_root_package_requirement(candidate, alias);
     if (!mutation.valid())
       return mutation_failure(NativeDependencyMutationCode::invalid_requirement, "root requirement",
                               mutation.issues.front().message);
-    auto result = candidate.packages.empty() ? commit_empty(std::move(candidate)) :
-      resolve_and_commit(std::move(candidate), true);
+    auto result = candidate.packages.empty() ? commit_empty(*parsed.value, std::move(candidate)) :
+      prune_locked_and_commit(*parsed.value, std::move(candidate), alias);
     if (result.valid()) { result.action = NativeDependencyMutationAction::removed; result.alias = alias; result.packageName = displayName; }
     return result;
   }
@@ -548,30 +566,11 @@ namespace vix::cli::project::native
         validation.issues.front().subject, validation.issues.front().message);
     // The project lock serializes Vix writers, but an editor need not take it.
     // Snapshot both publication inputs before potentially slow metadata acquisition.
-    const auto snapshot = [](const fs::path &path) -> std::optional<std::string>
-    {
-      if (!fs::exists(path))
-        return std::nullopt;
-      if (!fs::is_regular_file(path) || fs::file_size(path) > 16 * 1024 * 1024)
-        throw std::runtime_error("project state is not a bounded regular file");
-      std::ifstream input(path, std::ios::binary);
-      std::string bytes;
-      char buffer[4096];
-      while (input.read(buffer, sizeof(buffer)) || input.gcount())
-      {
-        if (static_cast<std::size_t>(input.gcount()) > 16 * 1024 * 1024 - bytes.size())
-          throw std::runtime_error("project state grew beyond the transaction limit");
-        bytes.append(buffer, static_cast<std::size_t>(input.gcount()));
-      }
-      if (!input.eof())
-        throw std::runtime_error("could not read project state");
-      return bytes;
-    };
     std::optional<std::string> originalManifest, originalLock;
     try
     {
-      originalManifest = snapshot(root_ / "vix.toml");
-      originalLock = snapshot(root_ / "vix.lock");
+      originalManifest = snapshot_project_file(root_ / "vix.toml");
+      originalLock = snapshot_project_file(root_ / "vix.lock");
     }
     catch (const std::exception &error)
     {
@@ -585,9 +584,80 @@ namespace vix::cli::project::native
         metadata.issues.empty() ? "online metadata acquisition failed" : metadata.issues.front().message);
     const auto graph = resolve_packages(candidate.packages, *metadata.catalog);
     if (!graph.valid())
-      return mutation_failure(NativeDependencyMutationCode::resolution_failure,
-        graph.issues.empty() ? "dependencies" : graph.issues.front().identity,
-        graph.issues.empty() ? "dependency resolution failed" : graph.issues.front().message);
+    {
+      if (graph.issues.empty())
+        return mutation_failure(NativeDependencyMutationCode::resolution_failure,
+          "dependencies", "dependency resolution failed");
+      const auto &cause = graph.issues.front();
+      NativeDependencyMutationIssue finding{NativeDependencyMutationCode::resolution_failure,
+        cause.identity, cause.message, {}};
+      const std::string_view identity = cause.identity;
+      if (identity.starts_with("registry:") &&
+          (cause.code == ResolverErrorCode::no_candidate ||
+           cause.code == ResolverErrorCode::constraint_conflict))
+      {
+        const auto rest = identity.substr(9);
+        const auto first = rest.find('/');
+        const auto second = first == rest.npos ? rest.npos : rest.find('/', first + 1);
+        if (first != rest.npos && second != rest.npos)
+        {
+          RegistryPackageIdentity package{std::string(rest.substr(0, first)),
+            std::string(rest.substr(first + 1, second - first - 1)),
+            std::string(rest.substr(second + 1))};
+          finding.subject.clear();
+          finding.notes.push_back("package: " + package.publisher + "/" + package.name);
+          finding.notes.push_back("registry: " + package.registry);
+          const auto &available = metadata.catalog->registry_candidates(package);
+          if (cause.code == ResolverErrorCode::no_candidate)
+            finding.message = "package not found";
+          else if (cause.constraints.size() == 1)
+          {
+            const auto &requirement = cause.constraints.front().requirement;
+            if (requirement.starts_with("exact "))
+            {
+              const auto requested = requirement.substr(6);
+              finding.notes.push_back("requested: " + requested);
+              const auto release = std::find_if(available.begin(), available.end(),
+                [&](const RegistryCandidate &entry) { return version_text(entry.version) == requested; });
+              if (release != available.end() && release->state == "revoked")
+              {
+                finding.message = "package version has been revoked";
+                if (!release->reason.empty()) finding.notes.push_back("reason: " + release->reason);
+              }
+              else finding.message = "requested package version not found";
+            }
+            else
+            {
+              finding.message = "no package version satisfies the compatible requirement";
+              finding.notes.push_back("requested: " + requirement);
+            }
+          }
+          else
+          {
+            finding.message = "dependency version constraints conflict";
+            for (std::size_t i = 0; i < std::min<std::size_t>(cause.constraints.size(), 6); ++i)
+              finding.notes.push_back(cause.constraints[i].requirement +
+                " via " + cause.constraints[i].dependencyPath);
+          }
+          if (finding.message != "package version has been revoked" && !available.empty())
+          {
+            std::string listed = "available: ";
+            std::size_t count = 0;
+            for (const auto &entry : available)
+            {
+              if (entry.state == "revoked") continue;
+              if (count++ == 8) { listed += ", ..."; break; }
+              if (count > 1) listed += ", ";
+              listed += version_text(entry.version);
+            }
+            if (count) finding.notes.push_back(std::move(listed));
+          }
+        }
+      }
+      NativeDependencyMutationResult failure;
+      failure.issues.push_back(std::move(finding));
+      return failure;
+    }
     const auto lock = make_resolved_lockfile(*graph.value);
     if (!lock.valid())
       return mutation_failure(NativeDependencyMutationCode::lock_failure,
@@ -651,8 +721,8 @@ namespace vix::cli::project::native
     }
     try
     {
-      if (snapshot(root_ / "vix.toml") != originalManifest ||
-          snapshot(root_ / "vix.lock") != originalLock)
+      if (snapshot_project_file(root_ / "vix.toml") != originalManifest ||
+          snapshot_project_file(root_ / "vix.lock") != originalLock)
         return mutation_failure(
             NativeDependencyMutationCode::persistence_failure, "project state",
             "project state changed during dependency resolution; no state published");
@@ -698,7 +768,99 @@ namespace vix::cli::project::native
     return result;
   }
 
-  NativeDependencyMutationResult NativeDependencyMutationService::commit_empty(NativeProject candidate)
+  NativeDependencyMutationResult NativeDependencyMutationService::prune_locked_and_commit(
+    const NativeProject &original, NativeProject candidate, std::string_view removedAlias)
+  {
+    const auto validation = validate_native_project(candidate);
+    if (!validation.valid())
+      return mutation_failure(NativeDependencyMutationCode::invalid_project,
+        validation.issues.front().subject, validation.issues.front().message);
+
+    std::optional<std::string> manifestBytes, lockBytes;
+    try
+    {
+      manifestBytes = snapshot_project_file(root_ / "vix.toml");
+      lockBytes = snapshot_project_file(root_ / "vix.lock");
+    }
+    catch (const std::exception &error)
+    {
+      return mutation_failure(NativeDependencyMutationCode::persistence_failure, "project state", error.what());
+    }
+    if (!manifestBytes || !lockBytes)
+      return mutation_failure(NativeDependencyMutationCode::lock_failure, "vix.lock",
+        "a current lockfile is required to remove a dependency without changing the remaining versions");
+
+    const auto persistedProject = parse_native_manifest_text(*manifestBytes);
+    const auto parsedLock = parse_lockfile_text(*lockBytes);
+    const auto originalText = serialize_native_manifest(original);
+    const auto persistedText = persistedProject.valid()
+      ? serialize_native_manifest(*persistedProject.value) : NativeManifestSerializationResult{};
+    if (!originalText.valid() || !persistedText.valid() ||
+        originalText.text != persistedText.text)
+      return mutation_failure(NativeDependencyMutationCode::persistence_failure, "vix.toml",
+        "project manifest changed during package removal; no state published");
+    if (!parsedLock.valid())
+      return mutation_failure(NativeDependencyMutationCode::lock_failure, "vix.lock",
+        "locked dependency graph cannot be verified: " +
+          (parsedLock.issues.empty() ? std::string{"invalid lockfile"} : parsedLock.issues.front().message));
+    const auto status = evaluate_project_lock_state(original, parsedLock.value);
+    if (status.state != ProjectLockState::current)
+      return mutation_failure(NativeDependencyMutationCode::lock_failure, "vix.lock",
+        "a valid current lockfile is required to preserve remaining dependencies: " +
+          (status.issues.empty() ? std::string{"lockfile is missing or stale"} : status.issues.front().message));
+
+    Lockfile pruned = *parsedLock.value;
+    std::erase_if(pruned.roots, [&](const LockRoot &root) { return root.alias == removedAlias; });
+    std::set<std::string> reachable;
+    std::vector<std::string> pending;
+    for (const auto &root : pruned.roots) pending.push_back(root.node);
+    while (!pending.empty())
+    {
+      const auto id = std::move(pending.back());
+      pending.pop_back();
+      if (!reachable.insert(id).second) continue;
+      const auto *node = node_for_id(pruned, id);
+      if (!node)
+        return mutation_failure(NativeDependencyMutationCode::lock_failure, "vix.lock",
+          "locked dependency graph contains an unknown node");
+      std::visit([&](const auto &value)
+        { for (const auto &dependency : value.dependencies) pending.push_back(dependency.node); }, *node);
+    }
+    std::erase_if(pruned.nodes, [&](const LockNode &node)
+      { return !reachable.contains(std::visit([](const auto &value) { return value.id; }, node)); });
+    pruned.rootRequirementsDigest = project_requirements_digest(candidate);
+    if (evaluate_project_lock_state(candidate, pruned).state != ProjectLockState::current)
+      return mutation_failure(NativeDependencyMutationCode::lock_failure, "vix.lock",
+        "pruned locked dependency graph failed validation");
+    const auto manifestText = serialize_native_manifest(candidate);
+    const auto lockText = serialize_lockfile(pruned);
+    if (!manifestText.valid() || !lockText.valid())
+      return mutation_failure(NativeDependencyMutationCode::lock_failure, "project state",
+        "could not serialize the verified dependency removal");
+    try
+    {
+      if (snapshot_project_file(root_ / "vix.toml") != manifestBytes ||
+          snapshot_project_file(root_ / "vix.lock") != lockBytes)
+        return mutation_failure(NativeDependencyMutationCode::persistence_failure, "project state",
+          "project state changed during package removal; no state published");
+    }
+    catch (const std::exception &error)
+    {
+      return mutation_failure(NativeDependencyMutationCode::persistence_failure, "project state", error.what());
+    }
+    NativeProjectStateTransaction transaction{root_, fileOperations_};
+    const auto persisted = transaction.commit(true, *manifestText.text, *lockText.text);
+    if (!persisted.valid())
+      return mutation_failure(NativeDependencyMutationCode::persistence_failure, "project state",
+        persisted.issues.empty() ? "could not publish dependency removal" : persisted.issues.front().message);
+    NativeDependencyMutationResult result;
+    result.succeeded = true;
+    describe_lock_changes(result, parsedLock.value, pruned);
+    return result;
+  }
+
+  NativeDependencyMutationResult NativeDependencyMutationService::commit_empty(
+    const NativeProject &original, NativeProject candidate)
   {
     const auto validation = validate_native_project(candidate);
     if (!validation.valid())
@@ -708,6 +870,27 @@ namespace vix::cli::project::native
     if (!serialized.valid())
       return mutation_failure(NativeDependencyMutationCode::invalid_project, "vix.toml",
         serialized.issues.empty() ? "could not serialize project manifest" : serialized.issues.front().message);
+    std::optional<std::string> originalManifest, originalLock;
+    try
+    {
+      originalManifest = snapshot_project_file(root_ / "vix.toml");
+      originalLock = snapshot_project_file(root_ / "vix.lock");
+      const auto persistedProject = originalManifest ? parse_native_manifest_text(*originalManifest) :
+        ParseResult<NativeProject>{};
+      const auto old = serialize_native_manifest(original);
+      const auto current = persistedProject.valid()
+        ? serialize_native_manifest(*persistedProject.value) : NativeManifestSerializationResult{};
+      if (!old.valid() || !current.valid() || old.text != current.text ||
+          snapshot_project_file(root_ / "vix.toml") != originalManifest ||
+          snapshot_project_file(root_ / "vix.lock") != originalLock)
+        return mutation_failure(NativeDependencyMutationCode::persistence_failure, "project state",
+          "project state changed during package removal; no state published");
+    }
+    catch (const std::exception &error)
+    {
+      return mutation_failure(NativeDependencyMutationCode::persistence_failure,
+        "project state", error.what());
+    }
     NativeProjectStateTransaction transaction{root_, fileOperations_};
     const auto persisted = transaction.commit(true, *serialized.text, std::nullopt);
     if (!persisted.valid())

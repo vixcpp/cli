@@ -304,7 +304,7 @@ namespace vix::cli::project::native
 
     std::optional<std::string> browser_publication_grant(
       const PublicationTarget &target, const PackagePublicationSubmission &submission,
-      std::string &error)
+      std::string &error, std::string &packageUrl)
     {
       if (env_value("CI"))
       {
@@ -339,6 +339,13 @@ namespace vix::cli::project::native
         const auto url = (*reply)["authorization_url"].get<std::string>();
         const auto code = (*reply)["code"].get<std::string>();
         const auto poll = (*reply)["poll_token"].get<std::string>();
+        if (reply->contains("package_url") && (*reply)["package_url"].is_string())
+        {
+          const auto candidate = (*reply)["package_url"].get<std::string>();
+          if (candidate.starts_with("https://") &&
+              candidate.find_first_of("\r\n") == std::string::npos && valid_endpoint(candidate))
+            packageUrl = candidate;
+        }
         if (!url.starts_with("https://") || url.find_first_of("\r\n") != std::string::npos ||
             code.size() != 11 || !poll.starts_with("vixpoll_") ||
             poll.size() != 72)
@@ -349,6 +356,7 @@ namespace vix::cli::project::native
         style::message(std::cout, style::MessageKind::progress, "Authorization required");
         std::cout << "Visit " << url << '\n' << "Code: " << code << '\n';
         std::cout.flush();
+        util::OperationProgress waiting{"Waiting for authorization", std::cout};
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10);
         while (std::chrono::steady_clock::now() < deadline)
         {
@@ -366,7 +374,10 @@ namespace vix::cli::project::native
           const auto value = (*state)["status"].get<std::string>();
           if (value == "approved" && state->contains("publication_token") &&
               (*state)["publication_token"].is_string())
+          {
+            waiting.finish();
             return (*state)["publication_token"].get<std::string>();
+          }
           if (value == "denied" || value == "consumed")
           {
             error = value == "denied" ? "publication authorization was denied" :
@@ -608,19 +619,22 @@ namespace vix::cli::project::native
                    prepared.submission->identity.registry, diagnostics::Category::package);
       return 1;
     }
+    std::string publicPackageUrl;
     std::optional<std::string> token;
+    bool browserAuthorized = false;
     if (!target->tokenEnv.empty()) token = env_value(target->tokenEnv.c_str());
     else token = env_value("VIX_REGISTRY_TOKEN");
     if (!token && target->tokenEnv.empty())
     {
       progress.finish();
       std::string authorizationError;
-      token = browser_publication_grant(*target, *prepared.submission, authorizationError);
+      token = browser_publication_grant(*target, *prepared.submission, authorizationError, publicPackageUrl);
       if (!token)
       {
         style::error(authorizationError, diagnostics::Category::package);
         return 1;
       }
+      browserAuthorized = true;
       style::message(std::cout, style::MessageKind::success, "Authorization approved");
     }
     if (!token)
@@ -631,6 +645,10 @@ namespace vix::cli::project::native
       return 1;
     }
     RequestsPackagePublicationTransport transport;
+    if (browserAuthorized && !util::quiet_progress)
+      style::message(std::cout, style::MessageKind::progress,
+        "Publishing " + prepared.submission->identity.publisher + '/' +
+        prepared.submission->identity.name + '@' + version_text(prepared.submission->version));
     const auto result = submit_prepared(std::move(prepared), *target, *token, transport);
     progress.finish();
     if (!result.valid())
@@ -653,6 +671,7 @@ namespace vix::cli::project::native
       if (util::verbose_progress)
         style::message(std::cout, style::MessageKind::note,
           "Content " + submission.contentId.digest());
+      if (!publicPackageUrl.empty()) std::cout << publicPackageUrl << '\n';
     }
     return 0;
   }

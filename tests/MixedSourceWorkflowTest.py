@@ -240,6 +240,16 @@ def main():
         run("offline-build", "build", "app", environment=offline)
         assert b"50" in run("offline-run", "run", "app", "--diagnostics=off",
                             environment=offline).stdout.splitlines()
+        before_remove = tomllib.loads(lock_path.read_text())
+        retained = {node["id"]: node for node in before_remove["nodes"]
+                    if node["id"] != next(root_node["node"] for root_node in before_remove["roots"]
+                                           if root_node["alias"] == "b")}
+        run("remove-registry-without-network", "remove", "acme/b", "--registry", "corp",
+            environment=offline)
+        after_remove = tomllib.loads(lock_path.read_text())
+        assert {root_node["alias"] for root_node in after_remove["roots"]} == {"git-a"}
+        assert {node["id"]: node for node in after_remove["nodes"]} == retained
+        run("install-after-offline-removal", "install", "--offline", environment=offline)
         (root / "observations.json").write_text(json.dumps(observations, indent=2))
     finally:
         if temporary:

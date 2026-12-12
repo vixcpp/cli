@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <iostream>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -347,9 +348,26 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     auto resolvedLock = read_file(root / "vix.lock");
     CHECK(!resolvedLock.empty() && source.registryCalls == 1);
     const auto manifestAfterRegistryAdd = read_file(root / "vix.toml");
+    std::ostringstream missingOutput;
+    auto *previousError = std::cerr.rdbuf(missingOutput.rdbuf());
     const auto failedAdd = run_native_add_command_with_source(
       {"missing/pkg", "--version", "exact=1.0.0"}, root, source);
+    std::cerr.rdbuf(previousError);
     CHECK(failedAdd != 0);
+    CHECK(missingOutput.str().find("package not found") != std::string::npos);
+    CHECK(missingOutput.str().find("package: missing/pkg") != std::string::npos);
+    const auto versionRoot = root / "missing-version";
+    CHECK(fs::create_directories(versionRoot));
+    write_config(versionRoot / "vix.toml", *manifest.text);
+    std::ostringstream versionOutput;
+    previousError = std::cerr.rdbuf(versionOutput.rdbuf());
+    const auto missingVersion = run_native_add_command_with_source(
+      {"fmt/fmt", "--version", "exact=99.0.0"}, versionRoot, source);
+    std::cerr.rdbuf(previousError);
+    CHECK(missingVersion != 0);
+    CHECK(versionOutput.str().find("requested package version not found") != std::string::npos);
+    CHECK(versionOutput.str().find("requested: 99.0.0") != std::string::npos);
+    CHECK(versionOutput.str().find("available: 1.2.0") != std::string::npos);
     CHECK(read_file(root / "vix.toml") == manifestAfterRegistryAdd);
     CHECK(read_file(root / "vix.lock") == resolvedLock);
 
@@ -442,8 +460,24 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     CHECK(run_native_update_command_with_source({}, root, source) == 0);
     CHECK(read_file(root / "vix.toml") == manifestAfterBothAdds);
     CHECK(read_file(root / "vix.lock") != beforeUpdateLock);
+    const auto lockedBeforeRemove = parse_lockfile_file(root / "vix.lock");
+    CHECK(lockedBeforeRemove.valid());
 
+    const int sourceCallsBeforeRegistryRemove = source.registryCalls + source.gitCalls;
     CHECK(run_native_remove_command_with_source({"fmt/fmt"}, root, source) == 0);
+    CHECK(source.registryCalls + source.gitCalls == sourceCallsBeforeRegistryRemove);
+    const auto lockedAfterRemove = parse_lockfile_file(root / "vix.lock");
+    CHECK(lockedAfterRemove.valid());
+    for (const auto &node : lockedAfterRemove.value->nodes)
+    {
+      const auto found = std::find_if(lockedBeforeRemove.value->nodes.begin(),
+        lockedBeforeRemove.value->nodes.end(), [&](const LockNode &old)
+        { return std::visit([](const auto &value) { return value.id; }, old) ==
+                 std::visit([](const auto &value) { return value.id; }, node); });
+      CHECK(found != lockedBeforeRemove.value->nodes.end());
+      CHECK(std::visit([](const auto &value) { return value.contentDigest; }, *found) ==
+            std::visit([](const auto &value) { return value.contentDigest; }, node));
+    }
     auto remaining = parse_native_manifest_file(root / "vix.toml");
     CHECK(remaining.valid() && remaining.value->packages.size() == 2);
     const auto hasRegistryRoot = [&](const RegistryPackageIdentity &expected)
@@ -469,7 +503,7 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     CHECK(hasGitRoot(repository));
     const int sourceCallsBeforeGitRemove = source.registryCalls + source.gitCalls;
     CHECK(run_native_remove_command_with_source({repository}, root, source) == 0);
-    CHECK(source.registryCalls + source.gitCalls > sourceCallsBeforeGitRemove);
+    CHECK(source.registryCalls + source.gitCalls == sourceCallsBeforeGitRemove);
     remaining = parse_native_manifest_file(root / "vix.toml");
     CHECK(remaining.valid() && remaining.value->packages.size() == 1);
     CHECK(!hasRegistryRoot(identity));

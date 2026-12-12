@@ -37,6 +37,7 @@
 #include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <filesystem>
+#include <set>
 #include <unordered_map>
 #include <vector>
 #include <string>
@@ -432,7 +433,7 @@ namespace
             ? std::string{}
             : literal_ctest_filter(std::string(testPattern));
         vix::cli::project::native::NativeDevelopmentHooks hooks;
-        hooks.showInternalTaskIdentities = verbose;
+        hooks.showInternalTaskIdentities = false;
         hooks.stopRequested = &g_stop;
         vix::cli::util::OperationProgress buildProgress{"Building tests", std::cerr, quiet, verbose};
         if (!quiet && !verbose)
@@ -442,17 +443,21 @@ namespace
           hooks.transferBytes = [&](std::size_t count) { buildProgress.transferred(count); };
           hooks.engineEvent = [&](const vix::engine::Event &event) { buildProgress.observe(event); };
         }
-        else if (!quiet) hooks.engineEvent = [](const vix::engine::Event &event)
+        else if (!quiet) hooks.engineEvent = [announced = std::set<std::string>{}](const vix::engine::Event &event) mutable
         {
           if (event.kind != vix::engine::EventKind::TaskStarted) return;
           if (event.taskId.starts_with("compile:"))
           {
             const auto end = event.taskId.find(':', 8);
-            vix::cli::style::info(std::cerr, "Compiling " + event.taskId.substr(8,
-                end == std::string::npos ? std::string::npos : end - 8));
+            const auto label = "Compiling " + event.taskId.substr(8,
+                end == std::string::npos ? std::string::npos : end - 8);
+            if (announced.insert(label).second) vix::cli::style::info(std::cerr, label);
           }
           else if (event.taskId.starts_with("link:"))
-            vix::cli::style::info(std::cerr, "Linking " + event.taskId.substr(5));
+          {
+            const auto label = "Linking " + event.taskId.substr(5);
+            if (announced.insert(label).second) vix::cli::style::info(std::cerr, label);
+          }
         };
         return vix::cli::project::native::test_native_project(
             location.root, testName, listOnly, ctestArguments, literalFilter, preset,

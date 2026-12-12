@@ -24,7 +24,9 @@ int main()
   const auto rendered = output.str();
   assert(rendered.find("Compiling first") != std::string::npos);
   assert(rendered.find("Compiling second") != std::string::npos);
-  assert(rendered.find("1/4 tasks (25% of tasks)") != std::string::npos);
+  assert(rendered.find("Compiling first 0.") != std::string::npos);
+  assert(rendered.find("Compiling second 0.") == std::string::npos);
+  assert(rendered.find('%') == std::string::npos);
   assert(rendered.find('\033') == std::string::npos);
   assert(rendered.find('\r') == std::string::npos);
 
@@ -33,7 +35,7 @@ int main()
     OperationProgress progress{"Resolving packages", unknown};
     std::this_thread::sleep_for(600ms);
   }
-  assert(unknown.str().find("Resolving packages ...") != std::string::npos);
+  assert(unknown.str().find("Resolving packages...") != std::string::npos);
   assert(unknown.str().find('%') == std::string::npos);
 
   std::ostringstream tests;
@@ -44,7 +46,8 @@ int main()
     progress.observe(Event{EventKind::TaskFinished, {}, "test:one"});
     std::this_thread::sleep_for(600ms);
   }
-  assert(tests.str().find("1/2 tests (50% of tests)") != std::string::npos);
+  assert(tests.str().find("Testing one 0.") != std::string::npos);
+  assert(tests.str().find('%') == std::string::npos);
 
   std::ostringstream transfer;
   {

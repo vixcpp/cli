@@ -47,6 +47,7 @@ requirement = { compatible = "1.0.0" }
     bool includeHeader{true};
     bool missingCommit{false};
     bool missingRef{false};
+    std::string transportError;
     bool nonCommitRef{false};
     bool includeSymlink{false};
     bool unsafeSymlink{false};
@@ -66,7 +67,8 @@ requirement = { compatible = "1.0.0" }
       if (has_argument(command, "check-ref-format")) return {true, 0, {}, {}};
       if (has_argument(command, "init")) return {true, 0, {}, {}};
       if (has_argument(command, "fetch"))
-        return missingRef ? GitCommandResult{true, 1, {}, "fatal: couldn't find remote ref"}
+        return !transportError.empty() ? GitCommandResult{true, 1, {}, transportError}
+          : missingRef ? GitCommandResult{true, 1, {}, "fatal: couldn't find remote ref"}
           : GitCommandResult{true, 0, {}, {}};
       if (has_argument(command, "cat-file") && has_argument(command, "-t"))
       {
@@ -165,6 +167,16 @@ requirement = { compatible = "1.0.0" }
     const auto missingTag = source.resolve_git(identity, TagRevision{"absent"});
     assert(missingTag.status == GitQueryStatus::not_found && !missingTag.resolution);
     runner.missingRef = false;
+    runner.transportError = "fatal: unable to access remote: Could not resolve host: example.invalid";
+    const auto dnsFailure = source.resolve_git(identity, BranchRevision{"unreachable"});
+    assert(dnsFailure.status == GitQueryStatus::failed &&
+      dnsFailure.diagnostic.find("host resolution failed") != std::string::npos);
+    runner.missingCommit = true;
+    const auto commitDnsFailure = source.resolve_git(identity, CommitRevision{commitOid});
+    assert(commitDnsFailure.status == GitQueryStatus::failed &&
+      commitDnsFailure.diagnostic.find("host resolution failed") != std::string::npos);
+    runner.missingCommit = false;
+    runner.transportError.clear();
     runner.nonCommitRef = true;
     const auto tagToNonCommit = source.resolve_git(identity, TagRevision{"blob-tag"});
     assert(tagToNonCommit.status == GitQueryStatus::failed && !tagToNonCommit.resolution);

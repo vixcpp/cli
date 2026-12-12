@@ -41,6 +41,7 @@
 #include <iostream>
 #include <optional>
 #include <sstream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -58,17 +59,22 @@ namespace
   using vix::commands::RunCommand::detail::LiveRunResult;
   using vix::commands::RunCommand::detail::Options;
 
-  void present_native_engine_event(const vix::engine::Event &event, std::ostream &output)
+  void present_native_engine_event(const vix::engine::Event &event, std::ostream &output,
+                                   std::set<std::string> &announced)
   {
     if (event.kind != vix::engine::EventKind::TaskStarted) return;
     if (event.taskId.starts_with("compile:"))
     {
       const auto end = event.taskId.find(':', 8);
-      vix::cli::style::info(output, "Compiling " + event.taskId.substr(8,
-          end == std::string::npos ? std::string::npos : end - 8));
+      const auto label = "Compiling " + event.taskId.substr(8,
+          end == std::string::npos ? std::string::npos : end - 8);
+      if (announced.insert(label).second) vix::cli::style::info(output, label);
     }
     else if (event.taskId.starts_with("link:"))
-      vix::cli::style::info(output, "Linking " + event.taskId.substr(5));
+    {
+      const auto label = "Linking " + event.taskId.substr(5);
+      if (announced.insert(label).second) vix::cli::style::info(output, label);
+    }
   }
 
   int run_script_mode(Options &opt);
@@ -603,7 +609,7 @@ namespace vix::commands::RunCommand
           break;
 
         vix::cli::project::native::NativeDevelopmentHooks buildHooks;
-        buildHooks.showInternalTaskIdentities = opt.verbose;
+        buildHooks.showInternalTaskIdentities = false;
         vix::cli::util::OperationProgress buildProgress{"Building", std::cerr, opt.quiet, opt.verbose};
         if (!opt.quiet && !opt.verbose)
         {
@@ -612,8 +618,8 @@ namespace vix::commands::RunCommand
           buildHooks.engineEvent = [&](const vix::engine::Event &event) { buildProgress.observe(event); };
         }
         else if (!opt.quiet)
-          buildHooks.engineEvent = [](const vix::engine::Event &event)
-          { present_native_engine_event(event, std::cerr); };
+          buildHooks.engineEvent = [announced = std::set<std::string>{}](const vix::engine::Event &event) mutable
+          { present_native_engine_event(event, std::cerr, announced); };
         const auto built = vix::cli::project::native::build_native_runnable_project(
             projectRoot, target, opt.preset,
             vix::cli::project::native::AcquisitionMode::online, &buildHooks,
@@ -977,7 +983,7 @@ namespace vix::commands::RunCommand
            std::string_view preset)
         {
           vix::cli::project::native::NativeDevelopmentHooks hooks;
-          hooks.showInternalTaskIdentities = opt.verbose;
+          hooks.showInternalTaskIdentities = false;
           vix::cli::util::OperationProgress buildProgress{"Building", std::cerr, opt.quiet, opt.verbose};
           hooks.launch = [&opt, &buildProgress](const std::vector<std::string> &argv,
                                 const fs::path &childDirectory, vix::engine::SanitizerMode mode)
@@ -1013,8 +1019,8 @@ namespace vix::commands::RunCommand
             hooks.engineEvent = [&](const vix::engine::Event &event) { buildProgress.observe(event); };
           }
           else if (!opt.quiet)
-            hooks.engineEvent = [](const vix::engine::Event &event)
-            { present_native_engine_event(event, std::cerr); };
+            hooks.engineEvent = [announced = std::set<std::string>{}](const vix::engine::Event &event) mutable
+            { present_native_engine_event(event, std::cerr, announced); };
           return vix::cli::project::native::run_native_project(
               location.root, target, arguments, preset,
               vix::cli::project::native::AcquisitionMode::online, &hooks,

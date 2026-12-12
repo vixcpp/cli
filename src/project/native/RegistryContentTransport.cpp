@@ -450,9 +450,32 @@ namespace vix::cli::project::native
     {
       throw;
     }
-    catch (const std::exception &)
+    catch (const std::exception &error)
     {
-      return {false, "HTTPS Registry request failed"};
+      const auto detail = lower_ascii(error.what());
+      std::string reason = "HTTPS Registry request failed";
+      if (detail.find("name or service not known") != std::string::npos ||
+          detail.find("temporary failure in name resolution") != std::string::npos ||
+          detail.find("could not resolve") != std::string::npos ||
+          detail.find("host not found") != std::string::npos ||
+          detail.find("name resolution") != std::string::npos)
+        reason = "Registry hostname resolution failed";
+      else if (detail.find("connection refused") != std::string::npos)
+        reason = "Registry connection refused";
+      else if (detail.find("timed out") != std::string::npos)
+        reason = "Registry connection or request timed out";
+      else if (detail.find("connection reset") != std::string::npos)
+        reason = "Registry connection reset";
+      else if (detail.find("certificate verify failed") != std::string::npos ||
+               detail.find("certificate verification failed") != std::string::npos)
+        reason = "Registry TLS certificate verification failed";
+      else if (detail.find("hostname mismatch") != std::string::npos ||
+               detail.find("host name mismatch") != std::string::npos)
+        reason = "Registry TLS peer identity mismatch";
+      else if (detail.find("tls handshake") != std::string::npos ||
+               detail.find("ssl handshake") != std::string::npos)
+        reason = "Registry TLS handshake failed";
+      return {false, std::move(reason)};
     }
   }
 

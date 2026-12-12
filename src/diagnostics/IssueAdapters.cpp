@@ -1,6 +1,7 @@
 #include <vix/cli/diagnostics/IssueAdapters.hpp>
 
 #include <string>
+#include <string_view>
 #include <vix/cli/project/native/NativeDevelopmentRuntime.hpp>
 
 namespace vix::cli::diagnostics
@@ -47,7 +48,28 @@ namespace vix::cli::diagnostics
     finding.domainCode = "NativeDependencyMutationCode:" + std::to_string(static_cast<int>(issue.code));
     finding.origin = "dependency mutation";
     finding.title = issue.message;
-    if (!issue.subject.empty()) finding.notes.push_back("subject: " + issue.subject);
+    if (issue.code == project::native::NativeDependencyMutationCode::metadata_failure &&
+        issue.subject.starts_with("registry:"))
+    {
+      const std::string_view identity = issue.subject;
+      const auto first = identity.find('/', 9);
+      const auto second = first == identity.npos ? identity.npos : identity.find('/', first + 1);
+      if (first != identity.npos && second != identity.npos)
+      {
+        finding.notes.push_back("package: " + std::string(identity.substr(first + 1)));
+        finding.notes.push_back("registry: " + std::string(identity.substr(9, first - 9)));
+      }
+      const auto endpoint = finding.title.find(" at https://");
+      if (endpoint != std::string::npos)
+      {
+        finding.notes.push_back("endpoint: " + finding.title.substr(endpoint + 4));
+        finding.title.resize(endpoint);
+      }
+    }
+    else if (issue.subject.starts_with("git:"))
+      finding.notes.push_back("source: Git repository");
+    else if (!issue.subject.empty()) finding.notes.push_back("subject: " + issue.subject);
+    finding.notes.insert(finding.notes.end(), issue.notes.begin(), issue.notes.end());
     return finding;
   }
 

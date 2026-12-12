@@ -54,6 +54,20 @@ namespace vix::cli::project::native
       return {GitQueryStatus::not_found, std::nullopt, {}, std::move(message)};
     }
 
+    std::optional<std::string> fetch_transport_failure(std::string_view diagnostic)
+    {
+      if (diagnostic.find("Could not resolve host") != diagnostic.npos ||
+          diagnostic.find("Could not resolve hostname") != diagnostic.npos ||
+          diagnostic.find("Temporary failure in name resolution") != diagnostic.npos)
+        return "Git host resolution failed while fetching the requested revision";
+      if (diagnostic.find("Connection refused") != diagnostic.npos)
+        return "Git connection refused while fetching the requested revision";
+      if (diagnostic.find("timed out") != diagnostic.npos ||
+          diagnostic.find("Timeout") != diagnostic.npos)
+        return "Git transport timed out while fetching the requested revision";
+      return std::nullopt;
+    }
+
     std::optional<std::string> package_contract_bytes(const CanonicalPackageTree &tree)
     {
       const auto entry = std::find_if(tree.entries.begin(), tree.entries.end(), [](const auto &value)
@@ -134,8 +148,14 @@ namespace vix::cli::project::native
         fetched = runner_.run({{"git", "--git-dir", gitDir, "fetch", "--no-tags", "--",
                                 identity.normalizedRepository, "+refs/*:refs/vix-metadata/all/*"},
                                {}});
-        if (!fetched.started || fetched.exitCode != 0)
+        if (!fetched.started)
+          return failed("Git executable unavailable during exact-commit metadata fetch");
+        if (fetched.exitCode != 0)
+        {
+          if (const auto transport = fetch_transport_failure(fetched.standardError))
+            return failed(*transport);
           return missing("the requested full Git commit is unavailable from the configured repository");
+        }
         type = run(runner_, {"git", "--git-dir", gitDir, "cat-file", "-t", fullCommit});
       }
       if (!type.started || type.exitCode != 0)
@@ -155,6 +175,7 @@ namespace vix::cli::project::native
         if (diagnostic.find("couldn't find remote ref") != std::string::npos ||
             diagnostic.find("no such ref") != std::string::npos)
           return missing("the requested exact Git ref is not present in the configured repository");
+        if (const auto transport = fetch_transport_failure(diagnostic)) return failed(*transport);
         return failed("Git transport failed while fetching the requested exact ref");
       }
       const auto peel = run(runner_, {"git", "--git-dir", gitDir, "rev-parse", "--verify",

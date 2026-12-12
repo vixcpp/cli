@@ -211,7 +211,13 @@ namespace vix::cli::project::native
             break;
           }
           for (const auto &warning : result.warnings)
-            style::message(std::cout, style::MessageKind::warning, warning);
+          {
+            const auto separator = warning.find(": ");
+            style::message(std::cout, style::MessageKind::warning,
+              "warning: " + (separator == std::string::npos ? warning : warning.substr(0, separator)));
+            if (separator != std::string::npos && separator + 2 < warning.size())
+              std::cout << "  = note: " << warning.substr(separator + 2) << '\n';
+          }
         }
         return 0;
       }

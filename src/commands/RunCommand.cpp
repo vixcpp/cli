@@ -610,7 +610,8 @@ namespace vix::commands::RunCommand
 
         vix::cli::project::native::NativeDevelopmentHooks buildHooks;
         buildHooks.showInternalTaskIdentities = false;
-        vix::cli::util::OperationProgress buildProgress{"Building", std::cerr, opt.quiet, opt.verbose};
+        vix::cli::util::OperationProgress buildProgress{"Building", std::cerr, opt.quiet, opt.verbose,
+                                                        false, false};
         if (!opt.quiet && !opt.verbose)
         {
           buildHooks.planReady = [&](std::size_t total) { buildProgress.set_total(total); };
@@ -984,7 +985,8 @@ namespace vix::commands::RunCommand
         {
           vix::cli::project::native::NativeDevelopmentHooks hooks;
           hooks.showInternalTaskIdentities = false;
-          vix::cli::util::OperationProgress buildProgress{"Building", std::cerr, opt.quiet, opt.verbose};
+          vix::cli::util::OperationProgress buildProgress{"Building", std::cerr, opt.quiet, opt.verbose,
+                                                          false, false};
           hooks.launch = [&opt, &buildProgress](const std::vector<std::string> &argv,
                                 const fs::path &childDirectory, vix::engine::SanitizerMode mode)
           {

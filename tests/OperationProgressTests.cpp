@@ -40,6 +40,13 @@ int main()
   assert(unknown.str().find("Resolving packages...") != std::string::npos);
   assert(unknown.str().find('%') == std::string::npos);
 
+  std::ostringstream quietWarmRun;
+  {
+    OperationProgress progress{"Building", quietWarmRun, false, false, false, false};
+    std::this_thread::sleep_for(600ms);
+  }
+  assert(quietWarmRun.str().empty());
+
   std::ostringstream verboseWaiting;
   {
     vix::cli::util::ProgressScope scope{false, true};

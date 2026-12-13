@@ -46,9 +46,11 @@ namespace vix::cli::util
   public:
     explicit OperationProgress(std::string operation, std::ostream &out = std::cerr,
                                bool quiet = false, bool verbose = false,
-                               bool showInVerbose = false)
+                               bool showInVerbose = false,
+                               bool genericActivity = true)
       : operation_(std::move(operation)), out_(out),
         enabled_(!quiet_progress && (!verbose_progress || showInVerbose) && !quiet && !verbose),
+        genericActivity_(genericActivity),
         interactive_([&out]
         {
 #ifdef _WIN32
@@ -350,6 +352,7 @@ namespace vix::cli::util
         }
         else if (inlineTerminal_)
         {
+          if (!genericActivity_) continue;
           // Generic waits may follow instructions already printed on the
           // main screen, such as a browser authorization URL and code. Keep
           // those instructions visible while reporting measured elapsed time.
@@ -380,7 +383,7 @@ namespace vix::cli::util
             }
           }
         }
-        else if (!genericAnnounced_)
+        else if (!genericAnnounced_ && genericActivity_)
         {
           style::message(out_, style::MessageKind::progress, operation_ + "...");
           genericAnnounced_ = true;
@@ -391,6 +394,7 @@ namespace vix::cli::util
     std::string operation_;
     std::ostream &out_;
     bool enabled_{false};
+    bool genericActivity_{true};
     bool interactive_{false};
     bool inlineTerminal_{false};
     bool inlineFallback_{false};

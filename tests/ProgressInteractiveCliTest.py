@@ -84,6 +84,7 @@ def main():
         assert b"\x1b" not in tail, tail
         warm = terminal_run(args.cli, root, env, ["run", "main.cpp"])
         assert b"PROGRAM_MARKER" in warm and b"% of tasks" not in warm
+        assert b"Building" not in warm and b"Compiling" not in warm, warm
         redirected = subprocess.run([str(args.cli), "run", "main.cpp"], cwd=root,
                                     env=env, capture_output=True, timeout=15)
         assert redirected.returncode == 0, redirected.stderr

@@ -9,6 +9,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -16,12 +17,14 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
 #ifdef _WIN32
 #include <io.h>
 #else
+#include <sys/ioctl.h>
 #include <unistd.h>
 #endif
 
@@ -55,6 +58,15 @@ namespace vix::cli::util
           return &out == &std::cout ? ::isatty(STDOUT_FILENO) != 0 :
             (&out == &std::cerr && ::isatty(STDERR_FILENO) != 0);
 #endif
+        }()),
+        liveScreen_([this]
+        {
+#ifdef _WIN32
+          return false;
+#else
+          const char *term = std::getenv("TERM");
+          return interactive_ && term && std::string_view(term) != "dumb";
+#endif
         }())
     {
       if (enabled_) worker_ = std::thread([this] { refresh_loop(); });
@@ -75,6 +87,16 @@ namespace vix::cli::util
       if (worker_.joinable()) worker_.join();
       std::lock_guard lock(mutex_);
       if (!enabled_) return;
+      if (screenActive_)
+      {
+        // A resized terminal may restore the main-screen cursor inside a
+        // reflowed line. Start the permanent history on a fresh line.
+        out_ << "\033[?1049l\n";
+        out_.flush();
+        screenActive_ = false;
+      }
+      for (const auto &line : history_)
+        style::message(out_, style::MessageKind::progress, line);
       const auto now = Clock::now();
       for (const auto &label : order_)
       {
@@ -108,8 +130,7 @@ namespace vix::cli::util
       {
         const auto &activity = activities_.at(label);
         if (activity.completed)
-          style::message(out_, style::MessageKind::progress,
-            label + " " + duration(activity.started, activity.ended));
+          history_.push_back(label + " " + duration(activity.started, activity.ended));
       }
       order_.clear();
       activities_.clear();
@@ -186,6 +207,68 @@ namespace vix::cli::util
       return value.str();
     }
 
+    static std::string fit_live_line(const std::string &label,
+                                     const std::string &elapsed,
+                                     std::size_t columns)
+    {
+      // Preserve the measured timer even in a narrow terminal. The final
+      // history restores the complete target identity.
+      const auto available = columns > 1 ? columns - 1 : columns;
+      if (available == 0) return {};
+      if (label.size() + 1 + elapsed.size() <= available)
+        return label + " " + elapsed;
+      if (elapsed.size() + 1 >= available)
+        return elapsed.substr(0, available);
+      return label.substr(0, available - elapsed.size() - 1) + " " + elapsed;
+    }
+
+    // A live display on the main screen cannot retain a reliable cursor
+    // anchor when a terminal reflows its scrollback. The alternate screen is
+    // disposable: repaint from its origin after every resize, then restore
+    // the untouched main screen and print the final chronological history.
+    void render_live(Clock::time_point now)
+    {
+#ifndef _WIN32
+      struct winsize size{};
+      const int fd = &out_ == &std::cout ? STDOUT_FILENO : STDERR_FILENO;
+      if (::ioctl(fd, TIOCGWINSZ, &size) != 0 || size.ws_row == 0 || size.ws_col == 0)
+        return;
+      if (!screenActive_)
+      {
+        out_ << "\033[?1049h";
+        screenActive_ = true;
+      }
+      out_ << "\033[H\033[2J";
+      std::vector<std::string> lines;
+      const auto columns = static_cast<std::size_t>(size.ws_col);
+      for (const auto &label : order_)
+      {
+        const auto &activity = activities_.at(label);
+        lines.push_back(fit_live_line(label, duration(activity.started,
+          activity.completed ? activity.ended : now), columns));
+      }
+      if (lines.empty())
+        lines.push_back(fit_live_line(operation_, duration(started_, now), columns));
+      const auto visible = std::min(lines.size(), static_cast<std::size_t>(size.ws_row));
+      const auto first = lines.size() - visible;
+      for (std::size_t index = first; index < lines.size(); ++index)
+      {
+        // Leave the last column unused: terminals differ on whether writing
+        // it immediately wraps or waits for the next printable character.
+        const auto &line = lines[index];
+        const auto split = line.find(' ');
+        if (style::color_enabled(out_) && split != std::string::npos)
+          out_ << style::PROGRESS << line.substr(0, split) << style::RESET
+               << line.substr(split);
+        else out_ << line;
+        if (index + 1 < lines.size()) out_ << '\n';
+      }
+      out_.flush();
+#else
+      (void)now;
+#endif
+    }
+
     void refresh_loop()
     {
       using namespace std::chrono;
@@ -195,11 +278,18 @@ namespace vix::cli::util
         changed_.wait_for(lock, milliseconds(250));
         if (stopped_) break;
         const auto now = Clock::now();
-        if (interactive_)
+        if (liveScreen_ && (screenActive_ || !order_.empty()))
         {
-          // Cursor-relative redraws cannot be anchored reliably after a
-          // terminal reflows or scrolls during resize. Keep interactive
-          // activity append-only and print measured target durations at finish.
+          if (now - started_ < milliseconds(350)) continue;
+          if (screenActive_ && now - lastFrame_ < milliseconds(250)) continue;
+          render_live(now);
+          lastFrame_ = now;
+        }
+        else if (liveScreen_)
+        {
+          // Generic waits may follow instructions already printed on the
+          // main screen, such as a browser authorization URL and code. Keep
+          // those instructions visible while reporting measured elapsed time.
           if (now - started_ < milliseconds(350)) continue;
           if (!genericAnnounced_)
           {
@@ -239,11 +329,15 @@ namespace vix::cli::util
     std::ostream &out_;
     bool enabled_{false};
     bool interactive_{false};
+    bool liveScreen_{false};
+    bool screenActive_{false};
     bool genericAnnounced_{false};
     bool stopped_{false};
     std::size_t bytes_{0};
     Clock::time_point started_{Clock::now()};
+    Clock::time_point lastFrame_{};
     Clock::time_point lastHeartbeat_{};
+    std::vector<std::string> history_;
     std::map<std::string, Activity> activities_;
     std::unordered_map<std::string, std::string> taskLabels_;
     std::vector<std::string> order_;

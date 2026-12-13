@@ -15,7 +15,7 @@ import time
 
 def run(fixture, mode=None, terminal=True):
     args = [fixture] + ([mode] if mode else [])
-    env = dict(os.environ, NO_COLOR="1")
+    env = dict(os.environ, TERM="xterm", NO_COLOR="1")
     if not terminal:
         result = subprocess.run(args, env=env, capture_output=True, timeout=12)
         assert result.returncode == 0, result.stderr
@@ -53,65 +53,107 @@ def run(fixture, mode=None, terminal=True):
     return bytes(output)
 
 
-def reconstruct(data):
-    rows = [""]
-    row = column = 0
-    overlap_at = None
-    text = data.decode(errors="replace")
-    index = 0
-    while index < len(text):
-        if text.startswith("\x1b[2K", index):
-            rows[row] = ""
-            index += 4
-        elif text.startswith("\x1b[1A", index):
-            row = max(0, row - 1)
-            column = 0
-            index += 4
-        elif text[index] == "\r":
-            column = 0
-            index += 1
-        elif text[index] == "\n":
-            row += 1
-            if row == len(rows):
-                rows.append("")
-            column = 0
-            index += 1
-        elif text[index] == "\x1b":
-            match = re.match(r"\x1b\[[?0-9;]*[A-Za-z]", text[index:])
-            assert match, repr(text[index:index + 12])
-            index += len(match.group())
-        else:
-            line = rows[row]
-            if column > len(line):
-                line += " " * (column - len(line))
-            if column == len(line):
-                line += text[index]
+class TerminalModel:
+    """Reflow the main screen while the disposable live screen repaints itself."""
+
+    def __init__(self, rows=4, columns=28):
+        self.rows, self.columns = rows, columns
+        self.main = ""
+        self.alternate = ""
+        self.in_alternate = False
+        self.frames = []
+        self.pending = ""
+        self.resize_generation = 0
+        self.peak_scrollback = 0
+
+    def resize(self, rows, columns):
+        self.rows, self.columns = rows, columns
+        self.resize_generation += 1
+        self._layout_main()
+
+    def _layout_main(self):
+        physical = []
+        for line in self.main.split("\n"):
+            physical.extend(line[index:index + self.columns]
+                            for index in range(0, len(line), self.columns))
+            if not line:
+                physical.append("")
+        self.peak_scrollback = max(self.peak_scrollback,
+                                   max(0, len(physical) - self.rows))
+
+    def _save_frame(self):
+        if self.alternate:
+            self.frames.append((self.resize_generation, self.alternate,
+                                self.rows, self.columns))
+
+    def feed(self, data):
+        self.pending += data.decode(errors="replace")
+        while self.pending:
+            if self.pending[0] != "\x1b":
+                char, self.pending = self.pending[0], self.pending[1:]
+                if char != "\r":
+                    if self.in_alternate:
+                        self.alternate += char
+                    else:
+                        self.main += char
+                continue
+            match = re.match(r"\x1b\[([?0-9;]*)([A-Za-z])", self.pending)
+            if not match:
+                assert len(self.pending) < 32, repr(self.pending[:32])
+                break
+            self.pending = self.pending[len(match.group()):]
+            parameter, command = match.groups()
+            if (parameter, command) == ("?1049", "h"):
+                assert not self.in_alternate
+                self.in_alternate = True
+                self.alternate = ""
+            elif (parameter, command) == ("?1049", "l"):
+                assert self.in_alternate
+                self._save_frame()
+                self.in_alternate = False
+            elif (parameter, command) == ("", "H"):
+                assert self.in_alternate
+                self._save_frame()
+                self.alternate = ""
+            elif (parameter, command) == ("2", "J"):
+                assert self.in_alternate
+            elif command == "m":
+                pass  # Semantic color does not move the cursor.
             else:
-                line = line[:column] + text[index] + line[column + 1:]
-            rows[row] = line
-            if (overlap_at is None and "Compiling second" in line and
-                    "Compiling first" in "\n".join(rows)):
-                overlap_at = index
-            column += 1
-            index += 1
-    return "\n".join(rows), overlap_at
+                raise AssertionError(f"unexpected cursor control: {match.group()!r}")
+        self._layout_main()
+
+
+def reconstruct(data):
+    model = TerminalModel()
+    model.feed(data)
+    assert not model.pending and not model.in_alternate
+    return model
 
 
 def main():
     fixture = sys.argv[1]
     output = run(fixture)
-    screen, _ = reconstruct(output)
-    assert b"\x1b" not in output, output
-    assert "Building..." in screen, screen
+    model = reconstruct(output)
+    screen = model.main
+    assert model.frames and any("Compiling first " in frame for _, frame, _, _ in model.frames)
+    assert any("Compiling first " in frame and "Compiling second " in frame
+               for _, frame, _, _ in model.frames)
+    assert "Building..." not in screen, screen
     assert screen.index("Compiling first ") < screen.index("Compiling second "), screen
     assert screen.count("Compiling first ") == 1 and screen.count("Compiling second ") == 1, screen
     assert screen.index("APPLICATION_MARKER") > screen.index("Compiling second "), screen
-    many, _ = reconstruct(run(fixture, "many"))
+    many = reconstruct(run(fixture, "many")).main
     assert all(many.index(f"Linking target{i} ") < many.index(f"Linking target{i + 1} ")
                for i in range(9)), many
     assert many.index("Compiling first ") < many.index("Compiling second "), many
-    incomplete, _ = reconstruct(run(fixture, "incomplete"))
+    incomplete = reconstruct(run(fixture, "incomplete")).main
     assert "Compiling first " in incomplete and "(incomplete)" in incomplete, incomplete
+    waiting = reconstruct(run(fixture, "waiting"))
+    assert not waiting.frames and "Visit https://registry.example/authorize" in waiting.main
+    assert "Waiting for authorization..." in waiting.main
+    assert "Waiting for authorization 1." in waiting.main
+    assert waiting.main.index("Code: EXAMPLE") < waiting.main.index("Authorization approved")
     plain = run(fixture, terminal=False)
     assert b"\x1b" not in plain and plain.index(b"Compiling first") < plain.index(b"Compiling second"), plain
 

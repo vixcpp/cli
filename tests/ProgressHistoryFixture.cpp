@@ -10,9 +10,20 @@ int main(int argc, char **argv)
   using namespace std::chrono_literals;
   using vix::engine::Event;
   using vix::engine::EventKind;
+  if (argc > 1 && std::string(argv[1]) == "waiting")
+  {
+    std::cout << "Visit https://registry.example/authorize\nCode: EXAMPLE\n";
+    vix::cli::util::OperationProgress waiting{"Waiting for authorization", std::cout};
+    std::this_thread::sleep_for(1100ms);
+    waiting.finish();
+    std::cout << "Authorization approved\n";
+    return 0;
+  }
   vix::cli::util::OperationProgress progress{"Building", std::cout};
   if (argc > 1 && std::string(argv[1]) == "resize")
   {
+    for (int index = 0; index < 16; ++index)
+      std::cout << "PRIOR_OUTPUT_" << index << '\n';
     progress.observe(Event{EventKind::TaskStarted, {}, "compile:first-long-target-name"});
     std::this_thread::sleep_for(500ms);
     progress.observe(Event{EventKind::TaskStarted, {}, "compile:second-long-target-name"});
@@ -20,7 +31,7 @@ int main(int argc, char **argv)
     progress.observe(Event{EventKind::TaskStarted, {}, "link:third-long-target-name"});
     std::this_thread::sleep_for(1250ms);
     progress.observe(Event{EventKind::TaskFinished, {}, "compile:second-long-target-name"});
-    std::this_thread::sleep_for(350ms);
+    std::this_thread::sleep_for(700ms);
     progress.observe(Event{EventKind::TaskFinished, {}, "compile:first-long-target-name"});
     progress.observe(Event{EventKind::TaskFinished, {}, "link:third-long-target-name"});
     progress.finish();

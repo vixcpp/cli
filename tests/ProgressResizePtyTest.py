@@ -5,6 +5,7 @@ import errno
 import fcntl
 import os
 import pty
+import re
 import select
 import signal
 import struct
@@ -14,7 +15,7 @@ import termios
 import time
 
 sys.dont_write_bytecode = True
-from ProgressHistoryPtyTest import reconstruct
+from ProgressHistoryPtyTest import TerminalModel
 
 
 def resize(fd, rows, columns):
@@ -27,11 +28,11 @@ def run(fixture):
     try:
         process = subprocess.Popen([fixture, "resize"], stdin=subprocess.DEVNULL,
                                    stdout=slave, stderr=slave,
-                                   env=dict(os.environ, NO_COLOR="1"))
+                                   env=dict(os.environ, TERM="xterm", NO_COLOR="1"))
     finally:
         os.close(slave)
     changes = [(0.65, 5, 14), (0.90, 6, 42), (1.15, 1, 10),
-               (1.40, 7, 68), (1.65, 5, 18), (1.95, 12, 78)]
+               (1.60, 7, 68), (1.85, 5, 18), (2.10, 12, 78)]
     output = bytearray()
     marks = [(0, 8, 70)]
     started = time.monotonic()
@@ -65,67 +66,48 @@ def run(fixture):
     return bytes(output), marks
 
 
-class ReflowScreen:
-    """Model line reflow, cursor displacement and screen/scrollback migration."""
-
-    def __init__(self, rows, columns):
-        self.rows = rows
-        self.columns = columns
-        self.logical = ""
-        self.screen = []
-        self.scrollback = []
-        self.cursor = (0, 0)
-        self.peak_scrollback = 0
-
-    def feed(self, data):
-        assert b"\x1b" not in data, "activity output used cursor or terminal-mode controls"
-        text = data.decode(errors="replace")
-        assert "\r" not in text.replace("\r\n", ""), "unexpected carriage return"
-        self.logical += text.replace("\r\n", "\n")
-        self._layout()
-
-    def resize(self, rows, columns):
-        self.rows, self.columns = rows, columns
-        self._layout()
-
-    def _layout(self):
-        physical = []
-        for logical_line in self.logical.split("\n"):
-            physical.extend(logical_line[index:index + self.columns]
-                            for index in range(0, len(logical_line), self.columns))
-            if not logical_line:
-                physical.append("")
-        self.scrollback = physical[:-self.rows]
-        self.screen = physical[-self.rows:]
-        self.cursor = (len(self.screen) - 1, len(self.screen[-1]))
-        self.peak_scrollback = max(self.peak_scrollback, len(self.scrollback))
-
-
 def main():
     output, marks = run(sys.argv[1])
     # A PTY alone does not reflow already displayed rows. Feed the same bytes
     # through a screen with width changes, cursor movement and scrollback.
-    model = ReflowScreen(marks[0][1], marks[0][2])
-    positions = []
+    model = TerminalModel(marks[0][1], marks[0][2])
     for index, (offset, rows, columns) in enumerate(marks):
         if index:
             model.resize(rows, columns)
-            positions.append((model.cursor, len(model.scrollback)))
         end = marks[index + 1][0] if index + 1 < len(marks) else len(output)
         model.feed(output[offset:end])
+    assert not model.pending and not model.in_alternate
     assert model.peak_scrollback > 0, "fixture did not exercise scrollback"
-    assert len(set(positions)) > 1, "fixture did not displace the cursor"
     assert model.columns == 78 and model.rows == 12
-    screen, _ = reconstruct(output)
+    assert model.frames, "no live frames were rendered"
+    assert len({generation for generation, _, _, _ in model.frames}) >= 3, model.frames
+    assert any(generation == 6 for generation, _, _, _ in model.frames), model.frames
+    narrow = [frame for _, frame, _, columns in model.frames if columns == 10]
+    assert narrow and all(re.search(r"[0-9.]+s", frame) for frame in narrow), narrow
+    # Both timers must be visible and independently advance before completion.
+    concurrent = [frame for _, frame, _, _ in model.frames
+                  if "Compiling first-long-target-name" in frame and
+                  "Compiling second-long-target-name" in frame]
+    assert len(concurrent) >= 2, concurrent
+    assert len({frame.split("Compiling first-long-target-name ", 1)[1].split("s", 1)[0]
+                for frame in concurrent}) > 1, concurrent
+    timers = []
+    for frame in concurrent:
+        first = re.search(r"Compiling first-long-target-name ([0-9.]+)s", frame)
+        second = re.search(r"Compiling second-long-target-name ([0-9.]+)s", frame)
+        if first and second:
+            timers.append((float(first.group(1)), float(second.group(1))))
+    assert any(left[0] < right[0] and left[1] == right[1]
+               for left, right in zip(timers, timers[1:])), timers
+    screen = model.main
     names = ("Compiling first-long-target-name ",
              "Compiling second-long-target-name ",
              "Linking third-long-target-name ")
     assert all(screen.count(name) == 1 for name in names), screen
     assert [screen.index(name) for name in names] == sorted(screen.index(name) for name in names), screen
     assert screen.endswith("APPLICATION_MARKER\n"), screen
-    reflowed = "\n".join(model.scrollback + model.screen)
-    assert all(reflowed.count(name) == 1 for name in names), reflowed
-    assert reflowed.endswith("APPLICATION_MARKER\n"), reflowed
+    assert "PRIOR_OUTPUT_15\n" in screen and \
+        "PRIOR_OUTPUT_15Compiling" not in screen, screen
 
 
 if __name__ == "__main__":

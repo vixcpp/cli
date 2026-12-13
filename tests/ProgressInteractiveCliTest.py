@@ -9,9 +9,13 @@ import select
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
+
+sys.dont_write_bytecode = True
+from ProgressHistoryPtyTest import TerminalModel
 
 
 def terminal_run(cli, root, env, command, resize=False):
@@ -69,8 +73,11 @@ def main():
         wrapper.chmod(0o755)
         env = dict(os.environ, CXX=str(wrapper), TERM="xterm", NO_COLOR="1")
         first = terminal_run(args.cli, root, env, ["run", "main.cpp"], resize=True)
-        assert b"\x1b" not in first, first.decode(errors="replace")
-        assert b"PROGRAM_MARKER" in first, first.decode(errors="replace")
+        model = TerminalModel(24, 30)
+        model.feed(first)
+        assert not model.pending and not model.in_alternate
+        assert any("Compiling" in frame for _, frame, _, _ in model.frames), model.frames
+        assert "PROGRAM_MARKER" in model.main, model.main
         assert b"% of tasks" not in first and b"tasks (" not in first
         tail = first[first.index(b"PROGRAM_MARKER"):]
         assert b"\x1b" not in tail, tail

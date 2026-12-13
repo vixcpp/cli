@@ -77,7 +77,7 @@ def reconstruct(data):
             column = 0
             index += 1
         elif text[index] == "\x1b":
-            match = re.match(r"\x1b\[[0-9;]*[A-Za-z]", text[index:])
+            match = re.match(r"\x1b\[[?0-9;]*[A-Za-z]", text[index:])
             assert match, repr(text[index:index + 12])
             index += len(match.group())
         else:

@@ -73,6 +73,10 @@ if(UNIX AND Python3_EXECUTABLE)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ProgressHistoryPtyTest.py
       $<TARGET_FILE:vix_cli_progress_history_fixture>)
   set_tests_properties(vix_cli_progress_history_pty PROPERTIES TIMEOUT 30)
+  add_test(NAME vix_cli_progress_resize_pty
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ProgressResizePtyTest.py
+      $<TARGET_FILE:vix_cli_progress_history_fixture>)
+  set_tests_properties(vix_cli_progress_resize_pty PROPERTIES TIMEOUT 30)
 endif()
 
 if(Python3_EXECUTABLE)

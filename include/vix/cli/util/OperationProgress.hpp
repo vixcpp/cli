@@ -20,6 +20,10 @@
 #include <unordered_map>
 #include <vector>
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <io.h>
 #else
 #include <sys/ioctl.h>
@@ -41,6 +45,11 @@ namespace vix::cli::util
       bool announced{false};
       bool completed{false};
     };
+    struct TerminalSize
+    {
+      std::size_t rows{24};
+      std::size_t columns{80};
+    };
 
   public:
     explicit OperationProgress(std::string operation, std::ostream &out = std::cerr,
@@ -51,8 +60,14 @@ namespace vix::cli::util
         interactive_([&out]
         {
 #ifdef _WIN32
-          return &out == &std::cout ? _isatty(_fileno(stdout)) != 0 :
-            (&out == &std::cerr && _isatty(_fileno(stderr)) != 0);
+          const bool stdoutStream = &out == &std::cout;
+          if (!stdoutStream && &out != &std::cerr) return false;
+          const int fd = stdoutStream ? _fileno(stdout) : _fileno(stderr);
+          if (_isatty(fd) == 0) return false;
+          const HANDLE handle = GetStdHandle(stdoutStream ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
+          DWORD mode = 0;
+          return handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode) != 0 &&
+            (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
 #else
           return &out == &std::cout ? ::isatty(STDOUT_FILENO) != 0 :
             (&out == &std::cerr && ::isatty(STDERR_FILENO) != 0);
@@ -189,29 +204,53 @@ namespace vix::cli::util
       return value.str();
     }
 
-    std::string truncate_locked(std::string text) const
+    TerminalSize terminal_size_locked() const noexcept
     {
-#ifndef _WIN32
-      if (interactive_)
+      TerminalSize result;
+      if (!interactive_) return result;
+#ifdef _WIN32
+      const HANDLE handle = GetStdHandle(&out_ == &std::cout ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
+      CONSOLE_SCREEN_BUFFER_INFO info{};
+      if (handle != INVALID_HANDLE_VALUE && GetConsoleScreenBufferInfo(handle, &info) != 0)
       {
-        winsize size{};
-        const int fd = &out_ == &std::cout ? STDOUT_FILENO : STDERR_FILENO;
-        const std::size_t width = ::ioctl(fd, TIOCGWINSZ, &size) == 0 && size.ws_col ? size.ws_col : 80;
-        if (text.size() >= width)
-          text = width > 4 ? text.substr(0, width - 4) + "..." : text.substr(0, width > 1 ? width - 1 : 0);
+        result.rows = static_cast<std::size_t>(info.srWindow.Bottom - info.srWindow.Top + 1);
+        result.columns = static_cast<std::size_t>(info.srWindow.Right - info.srWindow.Left + 1);
+      }
+#else
+      winsize size{};
+      const int fd = &out_ == &std::cout ? STDOUT_FILENO : STDERR_FILENO;
+      if (::ioctl(fd, TIOCGWINSZ, &size) == 0)
+      {
+        if (size.ws_row) result.rows = size.ws_row;
+        if (size.ws_col) result.columns = size.ws_col;
       }
 #endif
-      return text;
+      return result;
+    }
+
+    static std::string truncate_locked(std::string text, std::size_t columns)
+    {
+      // Keep the last cell free even on terminals that defer wrapping until
+      // the next printable character. Never split a UTF-8 continuation byte.
+      const std::size_t limit = columns > 1 ? columns - 1 : 1;
+      if (text.size() <= limit) return text;
+      if (limit <= 3) return std::string(limit, '.');
+      std::size_t keep = limit - 3;
+      while (keep && (static_cast<unsigned char>(text[keep]) & 0xc0) == 0x80) --keep;
+      return text.substr(0, keep) + "...";
     }
 
     void clear_live_locked()
     {
       if (interactive_ && renderedRows_)
       {
-        for (std::size_t row = 0; row < renderedRows_; ++row)
+        // A height reduction can scroll the top of the old live region away.
+        // Only rows still visible on the resized screen may be addressed.
+        const auto rows = std::min(renderedRows_, terminal_size_locked().rows);
+        for (std::size_t row = 0; row < rows; ++row)
         {
           out_ << "\r\033[2K";
-          if (row + 1 < renderedRows_) out_ << "\033[1A";
+          if (row + 1 < rows) out_ << "\033[1A";
         }
         out_ << std::flush;
         renderedRows_ = 0;
@@ -221,13 +260,8 @@ namespace vix::cli::util
     void render_live_locked(Clock::time_point now)
     {
       clear_live_locked();
-      std::size_t capacity = 8;
-#ifndef _WIN32
-      winsize size{};
-      const int fd = &out_ == &std::cout ? STDOUT_FILENO : STDERR_FILENO;
-      if (::ioctl(fd, TIOCGWINSZ, &size) == 0 && size.ws_row > 2)
-        capacity = std::min(capacity, static_cast<std::size_t>(size.ws_row - 2));
-#endif
+      const auto size = terminal_size_locked();
+      const std::size_t capacity = std::min<std::size_t>(8, size.rows > 2 ? size.rows - 2 : 1);
       std::vector<std::string> lines;
       if (order_.empty())
       {
@@ -248,16 +282,20 @@ namespace vix::cli::util
             activity.completed ? activity.ended : now));
         }
       }
+      // Live rows must never acquire a terminal soft-wrap marker. A later
+      // SIGWINCH/console resize could otherwise turn one logical row into
+      // several physical rows and invalidate cursor-up clearing.
+      out_ << "\033[?7l";
       for (std::size_t index = 0; index < lines.size(); ++index)
       {
         if (index) out_ << '\n';
-        const auto line = truncate_locked(lines[index]);
+        const auto line = truncate_locked(lines[index], size.columns);
         const auto split = line.find(' ');
         if (style::color_enabled(out_) && !line.starts_with("...") && split != std::string::npos)
           out_ << style::PROGRESS << line.substr(0, split) << style::RESET << line.substr(split);
         else out_ << line;
       }
-      out_ << std::flush;
+      out_ << "\033[?7h" << std::flush;
       renderedRows_ = lines.size();
     }
 

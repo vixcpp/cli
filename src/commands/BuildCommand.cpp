@@ -4778,9 +4778,14 @@ namespace vix::commands::BuildCommand
             std::string graphOutputLine;
             std::set<std::string> graphCompiledTargets;
             std::set<std::string> graphLinkedTargets;
+            // The graph executor can report task and backend output events
+            // from different workers. Keep their shared parser state and
+            // complete presentation lines in one order.
+            std::mutex graphPresentationMutex;
             const auto graphOutputObserver =
                 [&](std::string_view chunk)
             {
+              std::lock_guard lock(graphPresentationMutex);
               if (liveBuild)
                 liveBuild->observer()(chunk);
               if (!deferNinjaHeader)
@@ -4835,6 +4840,7 @@ namespace vix::commands::BuildCommand
             executorDependencies.onEvent =
                 [&](const build::BuildGraphExecutorEvent &event)
             {
+              std::lock_guard lock(graphPresentationMutex);
               if (deferNinjaHeader &&
                   event.kind == build::BuildGraphExecutorEventKind::CompilingTask &&
                   !event.taskId.empty())

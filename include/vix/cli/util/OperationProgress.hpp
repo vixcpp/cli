@@ -20,13 +20,8 @@
 #include <unordered_map>
 #include <vector>
 #ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
 #include <io.h>
 #else
-#include <sys/ioctl.h>
 #include <unistd.h>
 #endif
 
@@ -45,12 +40,6 @@ namespace vix::cli::util
       bool announced{false};
       bool completed{false};
     };
-    struct TerminalSize
-    {
-      std::size_t rows{24};
-      std::size_t columns{80};
-    };
-
   public:
     explicit OperationProgress(std::string operation, std::ostream &out = std::cerr,
                                bool quiet = false, bool verbose = false,
@@ -60,14 +49,8 @@ namespace vix::cli::util
         interactive_([&out]
         {
 #ifdef _WIN32
-          const bool stdoutStream = &out == &std::cout;
-          if (!stdoutStream && &out != &std::cerr) return false;
-          const int fd = stdoutStream ? _fileno(stdout) : _fileno(stderr);
-          if (_isatty(fd) == 0) return false;
-          const HANDLE handle = GetStdHandle(stdoutStream ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
-          DWORD mode = 0;
-          return handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode) != 0 &&
-            (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0;
+          return &out == &std::cout ? _isatty(_fileno(stdout)) != 0 :
+            (&out == &std::cerr && _isatty(_fileno(stderr)) != 0);
 #else
           return &out == &std::cout ? ::isatty(STDOUT_FILENO) != 0 :
             (&out == &std::cerr && ::isatty(STDERR_FILENO) != 0);
@@ -91,12 +74,6 @@ namespace vix::cli::util
       changed_.notify_all();
       if (worker_.joinable()) worker_.join();
       std::lock_guard lock(mutex_);
-      clear_live_locked();
-      if (wrapDisabled_)
-      {
-        out_ << "\033[?7h";
-        wrapDisabled_ = false;
-      }
       if (!enabled_) return;
       const auto now = Clock::now();
       for (const auto &label : order_)
@@ -127,12 +104,6 @@ namespace vix::cli::util
     void set_phase(std::string operation, std::size_t, std::string)
     {
       std::lock_guard lock(mutex_);
-      clear_live_locked();
-      if (wrapDisabled_)
-      {
-        out_ << "\033[?7h";
-        wrapDisabled_ = false;
-      }
       for (const auto &label : order_)
       {
         const auto &activity = activities_.at(label);
@@ -146,6 +117,7 @@ namespace vix::cli::util
       operation_ = std::move(operation);
       started_ = Clock::now();
       genericAnnounced_ = false;
+      lastHeartbeat_ = {};
       changed_.notify_all();
     }
 
@@ -214,103 +186,6 @@ namespace vix::cli::util
       return value.str();
     }
 
-    TerminalSize terminal_size_locked() const noexcept
-    {
-      TerminalSize result;
-      if (!interactive_) return result;
-#ifdef _WIN32
-      const HANDLE handle = GetStdHandle(&out_ == &std::cout ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE);
-      CONSOLE_SCREEN_BUFFER_INFO info{};
-      if (handle != INVALID_HANDLE_VALUE && GetConsoleScreenBufferInfo(handle, &info) != 0)
-      {
-        result.rows = static_cast<std::size_t>(info.srWindow.Bottom - info.srWindow.Top + 1);
-        result.columns = static_cast<std::size_t>(info.srWindow.Right - info.srWindow.Left + 1);
-      }
-#else
-      winsize size{};
-      const int fd = &out_ == &std::cout ? STDOUT_FILENO : STDERR_FILENO;
-      if (::ioctl(fd, TIOCGWINSZ, &size) == 0)
-      {
-        if (size.ws_row) result.rows = size.ws_row;
-        if (size.ws_col) result.columns = size.ws_col;
-      }
-#endif
-      return result;
-    }
-
-    static std::string truncate_locked(std::string text, std::size_t columns)
-    {
-      // Keep the last cell free even on terminals that defer wrapping until
-      // the next printable character. Never split a UTF-8 continuation byte.
-      const std::size_t limit = columns > 1 ? columns - 1 : 1;
-      if (text.size() <= limit) return text;
-      if (limit <= 3) return std::string(limit, '.');
-      std::size_t keep = limit - 3;
-      while (keep && (static_cast<unsigned char>(text[keep]) & 0xc0) == 0x80) --keep;
-      return text.substr(0, keep) + "...";
-    }
-
-    void clear_live_locked()
-    {
-      if (interactive_ && renderedRows_)
-      {
-        // A height reduction can scroll the top of the old live region away.
-        // Only rows still visible on the resized screen may be addressed.
-        const auto rows = std::min(renderedRows_, terminal_size_locked().rows);
-        for (std::size_t row = 0; row < rows; ++row)
-        {
-          out_ << "\r\033[2K";
-          if (row + 1 < rows) out_ << "\033[1A";
-        }
-        out_ << std::flush;
-        renderedRows_ = 0;
-      }
-    }
-
-    void render_live_locked(Clock::time_point now)
-    {
-      clear_live_locked();
-      const auto size = terminal_size_locked();
-      const std::size_t capacity = std::min<std::size_t>(8, size.rows > 2 ? size.rows - 2 : 1);
-      std::vector<std::string> lines;
-      if (order_.empty())
-      {
-        lines.push_back(operation_ + "... " + duration(started_, now));
-        genericAnnounced_ = true;
-      }
-      else
-      {
-        const auto first = order_.size() > capacity ?
-          order_.size() - capacity + (capacity > 1 ? 1 : 0) : 0;
-        if (first && capacity > 1)
-          lines.push_back("... " + std::to_string(first) + " earlier activities");
-        for (std::size_t index = first; index < order_.size(); ++index)
-        {
-          const auto &label = order_[index];
-          const auto &activity = activities_.at(label);
-          lines.push_back(label + " " + duration(activity.started,
-            activity.completed ? activity.ended : now));
-        }
-      }
-      // Keep wrap disabled for the entire live region. Some emulators reflow
-      // existing main-screen rows when the window changes size if wrap mode
-      // is enabled at resize time, even when those rows did not wrap before.
-      // finish() restores the mode before any final history or program output.
-      wrapDisabled_ = true;
-      out_ << "\033[?7l";
-      for (std::size_t index = 0; index < lines.size(); ++index)
-      {
-        if (index) out_ << '\n';
-        const auto line = truncate_locked(lines[index], size.columns);
-        const auto split = line.find(' ');
-        if (style::color_enabled(out_) && !line.starts_with("...") && split != std::string::npos)
-          out_ << style::PROGRESS << line.substr(0, split) << style::RESET << line.substr(split);
-        else out_ << line;
-      }
-      out_ << std::flush;
-      renderedRows_ = lines.size();
-    }
-
     void refresh_loop()
     {
       using namespace std::chrono;
@@ -320,13 +195,26 @@ namespace vix::cli::util
         changed_.wait_for(lock, milliseconds(250));
         if (stopped_) break;
         const auto now = Clock::now();
-        if (now - started_ < milliseconds(350)) continue;
         if (interactive_)
         {
-          if (now - lastDisplay_ < milliseconds(250)) continue;
-          render_live_locked(now);
-          lastDisplay_ = now;
+          // Cursor-relative redraws cannot be anchored reliably after a
+          // terminal reflows or scrolls during resize. Keep interactive
+          // activity append-only and print measured target durations at finish.
+          if (now - started_ < milliseconds(350)) continue;
+          if (!genericAnnounced_)
+          {
+            style::message(out_, style::MessageKind::progress, operation_ + "...");
+            genericAnnounced_ = true;
+            lastHeartbeat_ = now;
+          }
+          else if (now - lastHeartbeat_ >= seconds(10))
+          {
+            style::message(out_, style::MessageKind::progress,
+              operation_ + "... " + duration(started_, now));
+            lastHeartbeat_ = now;
+          }
         }
+        else if (now - started_ < milliseconds(350)) continue;
         else if (!order_.empty())
         {
           for (const auto &label : order_)
@@ -351,13 +239,11 @@ namespace vix::cli::util
     std::ostream &out_;
     bool enabled_{false};
     bool interactive_{false};
-    bool wrapDisabled_{false};
-    std::size_t renderedRows_{0};
     bool genericAnnounced_{false};
     bool stopped_{false};
     std::size_t bytes_{0};
     Clock::time_point started_{Clock::now()};
-    Clock::time_point lastDisplay_{};
+    Clock::time_point lastHeartbeat_{};
     std::map<std::string, Activity> activities_;
     std::unordered_map<std::string, std::string> taskLabels_;
     std::vector<std::string> order_;

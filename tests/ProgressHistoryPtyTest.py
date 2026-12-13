@@ -100,14 +100,12 @@ def reconstruct(data):
 def main():
     fixture = sys.argv[1]
     output = run(fixture)
-    screen, overlap = reconstruct(output)
-    final_clear = output.rfind(b"\r\x1b[2K", 0, output.index(b"APPLICATION_MARKER"))
-    assert overlap is not None and overlap < final_clear, (
-        "second activity replaced first while both were running", screen)
+    screen, _ = reconstruct(output)
+    assert b"\x1b" not in output, output
+    assert "Building..." in screen, screen
     assert screen.index("Compiling first ") < screen.index("Compiling second "), screen
     assert screen.count("Compiling first ") == 1 and screen.count("Compiling second ") == 1, screen
     assert screen.index("APPLICATION_MARKER") > screen.index("Compiling second "), screen
-    assert b"\x1b" not in output[output.index(b"APPLICATION_MARKER"):]
     many, _ = reconstruct(run(fixture, "many"))
     assert all(many.index(f"Linking target{i} ") < many.index(f"Linking target{i + 1} ")
                for i in range(9)), many

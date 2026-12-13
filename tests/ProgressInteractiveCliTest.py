@@ -69,7 +69,7 @@ def main():
         wrapper.chmod(0o755)
         env = dict(os.environ, CXX=str(wrapper), TERM="xterm", NO_COLOR="1")
         first = terminal_run(args.cli, root, env, ["run", "main.cpp"], resize=True)
-        assert b"\r\x1b[2K" in first, first.decode(errors="replace")
+        assert b"\x1b" not in first, first.decode(errors="replace")
         assert b"PROGRAM_MARKER" in first, first.decode(errors="replace")
         assert b"% of tasks" not in first and b"tasks (" not in first
         tail = first[first.index(b"PROGRAM_MARKER"):]

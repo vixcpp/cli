@@ -91,6 +91,11 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
+          # The hosted image's Microsoft feed is unrelated to these Ubuntu packages
+          # and can reject apt metadata requests before validation starts.
+          for source in /etc/apt/sources.list.d/*microsoft*; do
+            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
+          done
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential \
@@ -113,6 +118,9 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
+          for source in /etc/apt/sources.list.d/*microsoft*; do
+            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
+          done
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential \

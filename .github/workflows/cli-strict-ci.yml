@@ -389,6 +389,9 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
+          for source in /etc/apt/sources.list.d/*microsoft*; do
+            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
+          done
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $DEPS libbrotli-dev libcurl4-openssl-dev
       - name: Stage the matching native SDK
@@ -456,6 +459,9 @@ jobs:
         shell: bash
         run: |
           set -euxo pipefail
+          for source in /etc/apt/sources.list.d/*microsoft*; do
+            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
+          done
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends $DEPS
       - uses: actions/download-artifact@v4

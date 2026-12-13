@@ -1489,7 +1489,8 @@ namespace vix::commands::RunCommand::detail
 
   int report_cached_script_compile_failure(
       const DirectScriptPlan &plan,
-      const DirectScriptCacheState &cache)
+      const DirectScriptCacheState &cache,
+      bool verbose)
   {
     const std::string stdoutText =
         text::read_text_file_or_empty(
@@ -1510,7 +1511,8 @@ namespace vix::commands::RunCommand::detail
           vix::cli::ErrorHandler::printBuildErrors(
               compileLog,
               plan.scriptPath,
-              "Script compile failed");
+              "Script compile failed",
+              verbose);
     }
 
     if (!handled)
@@ -1543,7 +1545,8 @@ namespace vix::commands::RunCommand::detail
     {
       return report_cached_script_compile_failure(
           plan,
-          cache);
+          cache,
+          opt.verbose);
     }
 
     if (cache.needsRebuild)
@@ -1619,7 +1622,8 @@ namespace vix::commands::RunCommand::detail
               vix::cli::ErrorHandler::printBuildErrors(
                   compileLog,
                   plan.scriptPath,
-                  "Script compile failed");
+                  "Script compile failed",
+                  opt.verbose);
         }
 
         if (!handled)

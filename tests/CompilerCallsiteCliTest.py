@@ -54,9 +54,13 @@ def main():
             assert str(external / "library.hpp") in normal, normal
             assert "compiler reported error here" in normal, normal
             verbose = compile_failure(cli, project, compiler, *flags, verbose=True)
-            assert first_location(verbose).startswith("--> main.cpp:3:"), verbose
+            assert "main.cpp:3:" in first_location(verbose), verbose
             assert str(external / "library.hpp") in verbose, verbose
             assert "instantiation" in verbose.lower(), verbose
+            assert "= provenance: compiler note" in verbose, verbose
+            if name == "g++":
+                assert "required from here" in verbose and \
+                    "required from here" not in normal, (normal, verbose)
 
             multiple = root / (name + "-multiple")
             multiple.mkdir()

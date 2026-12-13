@@ -69,20 +69,25 @@ def run(fixture):
 def main():
     output, marks = run(sys.argv[1])
     text = output.decode(errors="replace")
-    # Each redraw is a bounded, non-wrapping terminal transaction. Without
-    # this guard, shrinking a previously drawn row changes its physical row
-    # count and the next cursor-up operation clears a different activity.
-    draws = list(re.finditer(r"\x1b\[\?7l(.*?)\x1b\[\?7h", text, re.S))
+    # Wrap mode must stay disabled across the resizes. Restoring it after each
+    # individual redraw lets terminals reflow earlier rows before Vix clears
+    # them, even if those rows were originally written without wrapping.
+    restore = text.index("\x1b[?7h")
+    assert text.count("\x1b[?7h") == 1, text
+    draws = []
+    for marker in re.finditer(r"\x1b\[\?7l", text[:restore]):
+        next_clear = text.find("\r\x1b[2K", marker.end())
+        end = min(restore, next_clear if next_clear >= 0 else restore)
+        draws.append((marker.start(), text[marker.end():end]))
     assert len(draws) >= 6, (len(draws), text)
-    assert text.count("\x1b[?7l") == text.count("\x1b[?7h"), text
-    for draw in draws:
-        width = next(columns for offset, _, columns in reversed(marks)
-                     if offset <= draw.start())
-        for line in draw.group(1).split("\n"):
+    for marker_offset, content in draws:
+        width = next(columns for mark_offset, _, columns in reversed(marks)
+                     if mark_offset <= marker_offset)
+        for line in content.split("\n"):
             assert len(line.rstrip("\r")) < width, (width, line)
-    assert any("Compiling first-long-target-name" in draw.group(1) and
-               "Compiling second-long-target-name" in draw.group(1)
-               for draw in draws), "concurrent activities were not visible"
+    assert any("Compiling first-long-target-name" in content and
+               "Compiling second-long-target-name" in content
+               for _, content in draws), "concurrent activities were not visible"
 
     screen, _ = reconstruct(output)
     names = ("Compiling first-long-target-name ",

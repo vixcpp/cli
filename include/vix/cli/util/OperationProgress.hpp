@@ -92,6 +92,11 @@ namespace vix::cli::util
       if (worker_.joinable()) worker_.join();
       std::lock_guard lock(mutex_);
       clear_live_locked();
+      if (wrapDisabled_)
+      {
+        out_ << "\033[?7h";
+        wrapDisabled_ = false;
+      }
       if (!enabled_) return;
       const auto now = Clock::now();
       for (const auto &label : order_)
@@ -123,6 +128,11 @@ namespace vix::cli::util
     {
       std::lock_guard lock(mutex_);
       clear_live_locked();
+      if (wrapDisabled_)
+      {
+        out_ << "\033[?7h";
+        wrapDisabled_ = false;
+      }
       for (const auto &label : order_)
       {
         const auto &activity = activities_.at(label);
@@ -282,9 +292,11 @@ namespace vix::cli::util
             activity.completed ? activity.ended : now));
         }
       }
-      // Live rows must never acquire a terminal soft-wrap marker. A later
-      // SIGWINCH/console resize could otherwise turn one logical row into
-      // several physical rows and invalidate cursor-up clearing.
+      // Keep wrap disabled for the entire live region. Some emulators reflow
+      // existing main-screen rows when the window changes size if wrap mode
+      // is enabled at resize time, even when those rows did not wrap before.
+      // finish() restores the mode before any final history or program output.
+      wrapDisabled_ = true;
       out_ << "\033[?7l";
       for (std::size_t index = 0; index < lines.size(); ++index)
       {
@@ -295,7 +307,7 @@ namespace vix::cli::util
           out_ << style::PROGRESS << line.substr(0, split) << style::RESET << line.substr(split);
         else out_ << line;
       }
-      out_ << "\033[?7h" << std::flush;
+      out_ << std::flush;
       renderedRows_ = lines.size();
     }
 
@@ -339,6 +351,7 @@ namespace vix::cli::util
     std::ostream &out_;
     bool enabled_{false};
     bool interactive_{false};
+    bool wrapDisabled_{false};
     std::size_t renderedRows_{0};
     bool genericAnnounced_{false};
     bool stopped_{false};

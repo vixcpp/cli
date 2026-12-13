@@ -84,6 +84,10 @@ if(Python3_EXECUTABLE)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerWarningsCliTest.py
       --cli $<TARGET_FILE:vix_cli>)
   set_tests_properties(vix_cli_compiler_warnings_workflow PROPERTIES TIMEOUT 120)
+  add_test(NAME vix_cli_compiler_callsite_workflow
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerCallsiteCliTest.py
+      $<TARGET_FILE:vix_cli>)
+  set_tests_properties(vix_cli_compiler_callsite_workflow PROPERTIES TIMEOUT 120)
   add_test(NAME vix_cli_global_options_workflow
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/GlobalOptionsCliTest.py
       --cli $<TARGET_FILE:vix_cli>)

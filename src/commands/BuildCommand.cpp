@@ -5716,7 +5716,8 @@ namespace vix::commands::BuildCommand
         diagnosticText += built.stderrOutput;
         if (diagnosticText.empty()) diagnosticText = built.diagnostic;
         const bool rendered = built.code == vix::cli::project::native::NativeDevelopmentErrorCode::build_failure &&
-          vix::cli::ErrorHandler::printCompilerOrLinkerErrors(diagnosticText, opt.verbose);
+          vix::cli::ErrorHandler::printCompilerOrLinkerErrors(diagnosticText, opt.verbose,
+            projectLocation.location ? projectLocation.location->root : fs::path{});
         if (!opt.quiet && !built.output.empty())
           std::cout << (rendered ?
             without_presented_compiler_findings(built.output, false) : built.output);

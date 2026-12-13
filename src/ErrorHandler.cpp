@@ -279,8 +279,127 @@ namespace
     return std::nullopt;
   }
 
+  bool inside_directory(const fs::path &file, const fs::path &directory)
+  {
+    if (file.empty() || directory.empty()) return false;
+    std::error_code ec;
+    const auto actualFile = fs::weakly_canonical(file, ec);
+    if (ec) return false;
+    const auto actualDirectory = fs::weakly_canonical(directory, ec);
+    if (ec) return false;
+    const auto relative = actualFile.lexically_relative(actualDirectory);
+    return !relative.empty() && !relative.is_absolute() &&
+      *relative.begin() != fs::path("..");
+  }
+
+  fs::path compiler_project_root(const fs::path &hint)
+  {
+    if (!hint.empty()) return hint;
+    std::error_code ec;
+    const auto invocation = fs::current_path(ec);
+    if (ec) return {};
+    for (auto cursor = invocation; !cursor.empty(); cursor = cursor.parent_path())
+    {
+      if (fs::is_regular_file(cursor / "vix.toml", ec) && !ec) return cursor;
+      ec.clear();
+      if (cursor == cursor.root_path()) break;
+    }
+    return invocation;
+  }
+
+  bool instantiation_call_note(std::string_view message)
+  {
+    return message.find("required from here") != std::string_view::npos ||
+      message.find("requested here") != std::string_view::npos ||
+      message.find("instantiated from") != std::string_view::npos;
+  }
+
+  // Only promote a compiler-reported instantiation call in the invocation
+  // project when the reported error is outside that project. Keep the real
+  // error site and every note as related evidence. This applies equally to
+  // SDK, standard-library and other dependency headers.
+  void prefer_verified_project_call(std::string_view log,
+                                    const vix::cli::errors::CompilerError &err,
+                                    vix::cli::diagnostics::Diagnostic &finding,
+                                    const fs::path &root)
+  {
+    namespace d = vix::cli::diagnostics;
+    if (finding.severity != d::Severity::error || !finding.primary ||
+        finding.related.size() >= d::DiagnosticLimits{}.related) return;
+    if (root.empty() || inside_directory(err.file, root)) return;
+
+    const vix::cli::errors::CompilerRelatedNote *call = nullptr;
+    for (const auto &note : err.relatedNotes)
+    {
+      if (note.line <= 0 || !instantiation_call_note(note.message) ||
+          !inside_directory(note.file, root)) continue;
+      std::error_code ec;
+      if (!fs::is_regular_file(note.file, ec) || ec) continue;
+      call = &note; // The outermost compiler call in the project wins.
+    }
+    if (!call) return;
+
+    d::RelatedLocation original;
+    original.location = *finding.primary;
+    original.location.role = "compiler error site";
+    original.message = "compiler reported error here";
+    finding.related.insert(finding.related.begin(), std::move(original));
+
+    vix::cli::errors::CompilerError callSite = err;
+    callSite.file = call->file;
+    callSite.line = call->line;
+    callSite.column = call->column;
+    d::SourceLocation location;
+    location.file = call->file;
+    location.line = static_cast<std::size_t>(call->line);
+    if (call->column > 0) location.column = static_cast<std::size_t>(call->column);
+    location.sourceLine = reported_source_line(log, callSite);
+    location.byteColumnsVerified = location.sourceLine.has_value() &&
+      std::all_of(location.sourceLine->begin(), location.sourceLine->end(),
+        [](char byte) { const auto c = static_cast<unsigned char>(byte);
+                       return c >= 32 && c <= 126; });
+    finding.primary = std::move(location);
+  }
+
+  vix::cli::diagnostics::Diagnostic compiler_display(
+      const vix::cli::diagnostics::Diagnostic &finding, bool verbose)
+  {
+    namespace d = vix::cli::diagnostics;
+    if (verbose || finding.related.empty() ||
+        finding.related.front().location.role != "compiler error site")
+      return finding;
+
+    d::Diagnostic display = finding;
+    std::vector<d::RelatedLocation> related;
+    std::optional<d::RelatedLocation> context;
+    for (std::size_t index = 1; index < finding.related.size(); ++index)
+    {
+      const auto &note = finding.related[index];
+      if (note.message.find("In instantiation of") != std::string::npos ||
+          note.message.find("in instantiation of") != std::string::npos)
+      {
+        if (!context)
+        {
+          context = note;
+          // The original error site below already identifies the library
+          // header; this context line is about the instantiated type.
+          context->location.file.clear();
+        }
+      }
+      else if (note.message.find("required from") == std::string::npos &&
+               note.message.find("requested here") == std::string::npos)
+        related.push_back(note);
+    }
+    display.related.clear();
+    if (context) display.related.push_back(std::move(*context));
+    display.related.push_back(finding.related.front());
+    display.related.insert(display.related.end(), related.begin(), related.end());
+    return display;
+  }
+
   bool present_bounded_compiler_or_linker(std::string_view log, bool verbose,
-                                         bool warningsOnly = false)
+                                         bool warningsOnly = false,
+                                         const fs::path &projectRoot = {})
   {
     namespace d = vix::cli::diagnostics;
     using vix::cli::errors::ClangGccParser;
@@ -289,6 +408,7 @@ namespace
     limits.includeRelatedNotes = true;
     const std::string boundedInput(log.substr(0, limits.inputBytes));
     auto parsed = ClangGccParser::parse_bounded(boundedInput, limits);
+    const auto root = compiler_project_root(projectRoot);
     if (log.size() > limits.inputBytes) parsed.complete = false;
     d::DiagnosticBatch batch;
     bool hasError = false;
@@ -330,6 +450,7 @@ namespace
         related.message = note.message;
         finding.related.push_back(std::move(related));
       }
+      prefer_verified_project_call(boundedInput, err, finding, root);
       // Legacy interpretation rules remain available to their compatibility
       // callers, but cannot independently invent ordinary CLI help. The same
       // evidence-scoped catalog that assigns the identity owns its guidance.
@@ -353,7 +474,7 @@ namespace
       if (!parsed.complete || !batch.complete)
         batch.findings[shown - 1].notes.push_back("Compiler diagnostics are incomplete; inspect the retained build log.");
       for (std::size_t i = 0; i < shown; ++i)
-        d::present_diagnostic(batch.findings[i], d::Category::compiler,
+        d::present_diagnostic(compiler_display(batch.findings[i], verbose), d::Category::compiler,
                               std::cerr, {d::ColorMode::automatic, verbose});
       return true;
     }
@@ -392,8 +513,9 @@ namespace
 namespace vix::cli
 {
   bool ErrorHandler::printCompilerOrLinkerErrors(const std::string &buildLog,
-                                                 bool verbose)
-  { return ::present_bounded_compiler_or_linker(buildLog, verbose); }
+                                                 bool verbose,
+                                                 const fs::path &projectRoot)
+  { return ::present_bounded_compiler_or_linker(buildLog, verbose, false, projectRoot); }
 
   bool ErrorHandler::printCompilerWarnings(const std::string &buildLog,
                                             bool verbose)
@@ -419,7 +541,7 @@ namespace vix::cli
   {
     using namespace vix::cli::errors;
 
-    if (printCompilerOrLinkerErrors(buildLog, verbose)) return true;
+    if (printCompilerOrLinkerErrors(buildLog, verbose, sourceFile.parent_path())) return true;
 
     const std::string cleanedLog = ::trim_build_preamble(buildLog.substr(0, 1024 * 1024));
     if (handle_unrecognized_cli_option_as_script_runtime_args(cleanedLog)) return true;

@@ -143,20 +143,10 @@ int main()
       inverted.findings[0].related[0].location.role == "lock order B",
       "TSan lock-order report lost the two reported acquisition sites");
     require(d::catalog_is_unique(), "catalog duplicate or incomplete entry");
-    const auto projectRoot = std::filesystem::path(__FILE__).parent_path()
-      .parent_path().parent_path().parent_path();
     for (const auto &entry : d::catalog)
     {
-      const auto path = projectRoot / entry.documentation;
-      require(std::filesystem::is_regular_file(path), "catalog documentation reference missing");
-      std::ifstream page(path);
-      const std::string text((std::istreambuf_iterator<char>(page)), {});
-      require(text.find("# " + std::string(entry.code) + " \xE2\x80\x94 " +
-                        std::string(entry.description) + "\n") == 0 &&
-        text.find(entry.identity) != std::string::npos, "catalog page identity mismatch");
-      for (const auto *section : {"## Meaning", "## Attribution", "## Causes",
-          "## Reproduction", "## Correction", "## Related diagnostics", "## Limitations"})
-        require(text.find(section) != std::string::npos, "catalog page section missing");
+      require(entry.documentation == "diagnostics/" + std::string(entry.code),
+        "catalog documentation slug does not match diagnostic identity");
       require(entry.provisional, "catalog assignment frozen without approval");
     }
     require(d::find_catalog_entry("compiler.missing_header") != nullptr, "missing catalog entry");

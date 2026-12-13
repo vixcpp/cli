@@ -41,12 +41,26 @@ cat >"$PROJECT/main.cpp" <<'CPP'
 #include <iostream>
 int main() { std::cout << a_value() << '\n'; }
 CPP
-out="$(normalize_pty_output "$("$VIX_BIN" run app --dir "$PROJECT")")"
-grep -Fxq '42' <<<"$out"
+if ! raw_out="$("$VIX_BIN" run app --dir "$PROJECT")"; then
+  printf 'initial compiled-dependency run failed; output:\n%s\n' "$raw_out" >&2
+  exit 1
+fi
+out="$(normalize_pty_output "$raw_out")"
+grep -Fxq '42' <<<"$out" || {
+  printf 'initial compiled-dependency run did not produce 42; output:\n%s\n' "$out" >&2
+  exit 1
+}
 cat >"$PROJECT/lib-b/b.cpp" <<'CPP'
 #include <b/b.hpp>
 int b_value() { return 50; }
 CPP
-out="$(normalize_pty_output "$("$VIX_BIN" run app --dir "$PROJECT")")"
-grep -Fxq '52' <<<"$out" || { echo 'transitive dependency change did not rebuild' >&2; exit 1; }
+if ! raw_out="$("$VIX_BIN" run app --dir "$PROJECT")"; then
+  printf 'transitive compiled-dependency run failed; output:\n%s\n' "$raw_out" >&2
+  exit 1
+fi
+out="$(normalize_pty_output "$raw_out")"
+grep -Fxq '52' <<<"$out" || {
+  printf 'transitive dependency change did not rebuild; output:\n%s\n' "$out" >&2
+  exit 1
+}
 echo "RunCompiledDependencyContractTest passed"

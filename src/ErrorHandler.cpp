@@ -26,6 +26,7 @@
 #include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <algorithm>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <sstream>
@@ -279,6 +280,34 @@ namespace
     return std::nullopt;
   }
 
+  // GCC often reports an instantiation call without a source excerpt. Read
+  // only the compiler-reported project file, and only when its metadata stays
+  // unchanged throughout this bounded read. If it changes during the read,
+  // keep the compiler location without pairing it with unstable source text.
+  std::optional<std::string> stable_project_source_line(const fs::path &file,
+                                                        int line)
+  {
+    if (line <= 0 || line > 100000) return std::nullopt;
+    std::error_code ec;
+    const auto size = fs::file_size(file, ec);
+    if (ec || size > 4 * 1024 * 1024) return std::nullopt;
+    const auto modified = fs::last_write_time(file, ec);
+    if (ec) return std::nullopt;
+    std::ifstream source(file);
+    if (!source) return std::nullopt;
+    std::string text;
+    for (int current = 1; current <= line; ++current)
+    {
+      if (!std::getline(source, text)) return std::nullopt;
+      if (text.size() > 4096) return std::nullopt;
+    }
+    if (!text.empty() && text.back() == '\r') text.pop_back();
+    const auto sizeAfter = fs::file_size(file, ec);
+    if (ec || sizeAfter != size || fs::last_write_time(file, ec) != modified || ec)
+      return std::nullopt;
+    return text;
+  }
+
   bool inside_directory(const fs::path &file, const fs::path &directory)
   {
     if (file.empty() || directory.empty()) return false;
@@ -354,6 +383,11 @@ namespace
     location.line = static_cast<std::size_t>(call->line);
     if (call->column > 0) location.column = static_cast<std::size_t>(call->column);
     location.sourceLine = reported_source_line(log, callSite);
+    if (!location.sourceLine)
+    {
+      location.sourceLine = stable_project_source_line(call->file, call->line);
+      if (location.sourceLine) location.role = "project file snapshot";
+    }
     location.byteColumnsVerified = location.sourceLine.has_value() &&
       std::all_of(location.sourceLine->begin(), location.sourceLine->end(),
         [](char byte) { const auto c = static_cast<unsigned char>(byte);
@@ -365,6 +399,16 @@ namespace
       const vix::cli::diagnostics::Diagnostic &finding, bool verbose)
   {
     namespace d = vix::cli::diagnostics;
+    if (verbose && finding.primary &&
+        finding.primary->role == "project file snapshot")
+    {
+      d::Diagnostic display = finding;
+      if (display.notes.size() < d::DiagnosticLimits{}.notes)
+        display.notes.push_back(
+          "Source excerpt was read from the project file after compilation; "
+          "its metadata stayed stable during the read.");
+      return display;
+    }
     if (verbose || finding.related.empty() ||
         finding.related.front().location.role != "compiler error site")
       return finding;

@@ -19,8 +19,8 @@ namespace vix::cli::diagnostics
     std::optional<std::size_t> endColumn; // exclusive, if reported
     ClaimBasis basis{ClaimBasis::backend_reported};
     std::string role;
-    // Supplied only from evidence or a verified build-time snapshot. A renderer
-    // must not reopen a possibly changed source file to manufacture a frame.
+    // Supplied only from backend evidence or a stable diagnostic-time source
+    // snapshot. A renderer must not reopen a possibly changed source file.
     std::optional<std::string> sourceLine;
     bool byteColumnsVerified{false};
     // A backend-reported label for this exact span, not inferred by rendering.

@@ -50,6 +50,9 @@ def main():
             flags = ("-c=-I" + str(external),)
             normal = compile_failure(cli, project, compiler, *flags)
             assert first_location(normal).startswith("--> main.cpp:3:"), normal
+            assert "3 | int main() { Thing value; accept(value); }" in normal, normal
+            after_excerpt = normal.split("3 | int main() { Thing value; accept(value); }")[1].splitlines()
+            assert len(after_excerpt) > 1 and "|" in after_excerpt[1] and "^" in after_excerpt[1], normal
             assert "library rejects this type" in normal, normal
             assert str(external / "library.hpp") in normal, normal
             assert "compiler reported error here" in normal, normal
@@ -61,6 +64,7 @@ def main():
             if name == "g++":
                 assert "required from here" in verbose and \
                     "required from here" not in normal, (normal, verbose)
+                assert "Source excerpt was read from the project file after compilation" in verbose, verbose
 
             multiple = root / (name + "-multiple")
             multiple.mkdir()
@@ -99,6 +103,7 @@ def main():
             )
             unsupported = compile_failure(cli, no_call, compiler, *flags)
             assert str(external / "broken.hpp") in first_location(unsupported), unsupported
+            assert "2 | int main() { return broken(); }" not in unsupported, unsupported
 
             constraints = root / (name + "-constraints")
             constraints.mkdir()
@@ -139,6 +144,7 @@ def main():
                                      capture_output=True, text=True, timeout=30)
             assert outside.returncode != 0, (outside.stdout, outside.stderr)
             assert "main.cpp:3:" in first_location(outside.stderr), outside.stderr
+            assert "3 | int main() { Thing value; accept(value); }" in outside.stderr, outside.stderr
 
             # When run inside the Vix root, exercise the real public Standard
             # header that originally exposed the missing call-site location.
@@ -154,6 +160,7 @@ def main():
                 actual = compile_failure(cli, sdk, compiler,
                                          "-c=-I" + str(standard))
                 assert first_location(actual).startswith("--> main.cpp:3:"), actual
+                assert '3 | int main() { User user{10}; vix::print("User: ", user); }' in actual, actual
                 assert "vix::print does not support this type" in actual, actual
                 assert "Print.hpp" in actual and "compiler reported error here" in actual, actual
 

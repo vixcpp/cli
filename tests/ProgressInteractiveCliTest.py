@@ -75,8 +75,9 @@ def main():
         first = terminal_run(args.cli, root, env, ["run", "main.cpp"], resize=True)
         model = TerminalModel(24, 30)
         model.feed(first)
-        assert not model.pending and not model.in_alternate
-        assert any("Compiling" in frame for _, frame, _, _ in model.frames), model.frames
+        assert not model.pending
+        assert b"\x1b[?1049" not in first and b"\x1b[2J" not in first, first
+        assert "Compiling main" in model.main, model.main
         assert "PROGRAM_MARKER" in model.main, model.main
         assert b"% of tasks" not in first and b"tasks (" not in first
         tail = first[first.index(b"PROGRAM_MARKER"):]

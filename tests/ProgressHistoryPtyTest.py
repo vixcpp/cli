@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reconstruct the PTY screen to catch activity replacement and reordering."""
+"""Reconstruct inline PTY progress without permitting full-screen controls."""
 
 import errno
 import fcntl
@@ -21,7 +21,7 @@ def run(fixture, mode=None, terminal=True):
         assert result.returncode == 0, result.stderr
         return result.stdout
     master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 4, 28, 0, 0))
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 5, 80, 0, 0))
     try:
         process = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL,
                                    stdout=slave, stderr=slave)
@@ -29,12 +29,8 @@ def run(fixture, mode=None, terminal=True):
         os.close(slave)
     output = bytearray()
     deadline = time.monotonic() + 12
-    resized = False
     try:
         while time.monotonic() < deadline:
-            if not resized and time.monotonic() > deadline - 11.3:
-                fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 5, 80, 0, 0))
-                resized = True
             try:
                 chunk = os.read(master, 65536)
             except OSError as error:
@@ -54,48 +50,77 @@ def run(fixture, mode=None, terminal=True):
 
 
 class TerminalModel:
-    """Reflow the main screen while the disposable live screen repaints itself."""
+    """Keep main-screen rows and reflow them when terminal dimensions change."""
 
-    def __init__(self, rows=4, columns=28):
+    def __init__(self, rows=5, columns=80):
         self.rows, self.columns = rows, columns
-        self.main = ""
-        self.alternate = ""
-        self.in_alternate = False
+        self.lines = [""]
+        self.breaks = [False]
+        self.row = self.column = 0
         self.frames = []
         self.pending = ""
         self.resize_generation = 0
         self.peak_scrollback = 0
 
     def resize(self, rows, columns):
+        old_lines, old_breaks = self.lines, self.breaks
+        old_row, old_column = self.row, self.column
         self.rows, self.columns = rows, columns
         self.resize_generation += 1
+        self.lines, self.breaks = [], []
+        group, cursor = "", None
+        for index, line in enumerate(old_lines):
+            if index == old_row:
+                cursor = len(group) + old_column
+            group += line
+            if old_breaks[index] or index + 1 == len(old_lines):
+                pieces = [group[start:start + columns]
+                          for start in range(0, len(group), columns)] or [""]
+                first = len(self.lines)
+                self.lines.extend(pieces)
+                self.breaks.extend([False] * (len(pieces) - 1) + [old_breaks[index]])
+                if cursor is not None:
+                    self.row = first + min(cursor // columns, len(pieces) - 1)
+                    self.column = cursor % columns
+                    cursor = None
+                group = ""
         self._layout_main()
 
-    def _layout_main(self):
-        physical = []
-        for line in self.main.split("\n"):
-            physical.extend(line[index:index + self.columns]
-                            for index in range(0, len(line), self.columns))
-            if not line:
-                physical.append("")
-        self.peak_scrollback = max(self.peak_scrollback,
-                                   max(0, len(physical) - self.rows))
+    @property
+    def main(self):
+        return "\n".join(self.lines)
 
-    def _save_frame(self):
-        if self.alternate:
-            self.frames.append((self.resize_generation, self.alternate,
-                                self.rows, self.columns))
+    def _layout_main(self):
+        self.peak_scrollback = max(self.peak_scrollback,
+                                   max(0, len(self.lines) - self.rows))
 
     def feed(self, data):
         self.pending += data.decode(errors="replace")
         while self.pending:
             if self.pending[0] != "\x1b":
                 char, self.pending = self.pending[0], self.pending[1:]
-                if char != "\r":
-                    if self.in_alternate:
-                        self.alternate += char
+                if char == "\r":
+                    self.column = 0
+                elif char == "\n":
+                    self.breaks[self.row] = True
+                    self.row += 1
+                    if self.row == len(self.lines):
+                        self.lines.append("")
+                        self.breaks.append(False)
+                else:
+                    if self.column >= self.columns:
+                        self.row += 1
+                        self.column = 0
+                        if self.row == len(self.lines):
+                            self.lines.append("")
+                            self.breaks.append(False)
+                    line = self.lines[self.row]
+                    if self.column >= len(line):
+                        line += " " * (self.column - len(line)) + char
                     else:
-                        self.main += char
+                        line = line[:self.column] + char + line[self.column + 1:]
+                    self.lines[self.row] = line
+                    self.column += 1
                 continue
             match = re.match(r"\x1b\[([?0-9;]*)([A-Za-z])", self.pending)
             if not match:
@@ -103,20 +128,12 @@ class TerminalModel:
                 break
             self.pending = self.pending[len(match.group()):]
             parameter, command = match.groups()
-            if (parameter, command) == ("?1049", "h"):
-                assert not self.in_alternate
-                self.in_alternate = True
-                self.alternate = ""
-            elif (parameter, command) == ("?1049", "l"):
-                assert self.in_alternate
-                self._save_frame()
-                self.in_alternate = False
-            elif (parameter, command) == ("", "H"):
-                assert self.in_alternate
-                self._save_frame()
-                self.alternate = ""
-            elif (parameter, command) == ("2", "J"):
-                assert self.in_alternate
+            if (parameter, command) == ("2", "K"):
+                self.frames.append((self.resize_generation, self.main,
+                                    self.rows, self.columns))
+                self.lines[self.row] = ""
+            elif (parameter, command) == ("1", "A"):
+                self.row = max(0, self.row - 1)
             elif command == "m":
                 pass  # Semantic color does not move the cursor.
             else:
@@ -127,7 +144,7 @@ class TerminalModel:
 def reconstruct(data):
     model = TerminalModel()
     model.feed(data)
-    assert not model.pending and not model.in_alternate
+    assert not model.pending
     return model
 
 

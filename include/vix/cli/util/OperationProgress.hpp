@@ -59,7 +59,7 @@ namespace vix::cli::util
             (&out == &std::cerr && ::isatty(STDERR_FILENO) != 0);
 #endif
         }()),
-        liveScreen_([this]
+        inlineTerminal_([this]
         {
 #ifdef _WIN32
           return false;
@@ -87,14 +87,7 @@ namespace vix::cli::util
       if (worker_.joinable()) worker_.join();
       std::lock_guard lock(mutex_);
       if (!enabled_) return;
-      if (screenActive_)
-      {
-        // A resized terminal may restore the main-screen cursor inside a
-        // reflowed line. Start the permanent history on a fresh line.
-        out_ << "\033[?1049l\n";
-        out_.flush();
-        screenActive_ = false;
-      }
+      retire_live_locked();
       for (const auto &line : history_)
         style::message(out_, style::MessageKind::progress, line);
       const auto now = Clock::now();
@@ -126,6 +119,7 @@ namespace vix::cli::util
     void set_phase(std::string operation, std::size_t, std::string)
     {
       std::lock_guard lock(mutex_);
+      retire_live_locked();
       for (const auto &label : order_)
       {
         const auto &activity = activities_.at(label);
@@ -138,6 +132,9 @@ namespace vix::cli::util
       operation_ = std::move(operation);
       started_ = Clock::now();
       genericAnnounced_ = false;
+      inlineFallback_ = false;
+      liveSize_ = {};
+      snapshotSize_ = {};
       lastHeartbeat_ = {};
       changed_.notify_all();
     }
@@ -187,6 +184,12 @@ namespace vix::cli::util
     }
 
   private:
+    struct TerminalSize
+    {
+      std::size_t rows{0};
+      std::size_t columns{0};
+    };
+
     static std::string activity_label(const std::string &id)
     {
       if (id.starts_with("compile:"))
@@ -222,25 +225,85 @@ namespace vix::cli::util
       return label.substr(0, available - elapsed.size() - 1) + " " + elapsed;
     }
 
-    // A live display on the main screen cannot retain a reliable cursor
-    // anchor when a terminal reflows its scrollback. The alternate screen is
-    // disposable: repaint from its origin after every resize, then restore
-    // the untouched main screen and print the final chronological history.
-    void render_live(Clock::time_point now)
+    TerminalSize terminal_size() const
     {
 #ifndef _WIN32
       struct winsize size{};
       const int fd = &out_ == &std::cout ? STDOUT_FILENO : STDERR_FILENO;
-      if (::ioctl(fd, TIOCGWINSZ, &size) != 0 || size.ws_row == 0 || size.ws_col == 0)
-        return;
-      if (!screenActive_)
+      if (::ioctl(fd, TIOCGWINSZ, &size) == 0)
+        return {size.ws_row, size.ws_col};
+#endif
+      return {};
+    }
+
+    void retire_live_locked()
+    {
+      if (!renderedRows_) return;
+      const auto size = terminal_size();
+      if (size.rows != liveSize_.rows || size.columns != liveSize_.columns)
       {
-        out_ << "\033[?1049h";
-        screenActive_ = true;
+        // Reflow may have displaced the cursor. Never address the old rows.
+        out_ << "\r\n";
+        inlineFallback_ = true;
       }
-      out_ << "\033[H\033[2J";
+      else
+      {
+        for (std::size_t row = renderedRows_; row > 0; --row)
+        {
+          out_ << "\r\033[2K";
+          if (row > 1) out_ << "\033[1A";
+        }
+      }
+      renderedRows_ = 0;
+      out_.flush();
+    }
+
+    void print_snapshot(Clock::time_point now)
+    {
+      for (const auto &label : order_)
+      {
+        const auto &activity = activities_.at(label);
+        if (activity.completed) continue;
+        style::message(out_, style::MessageKind::progress,
+          label + " " + duration(activity.started, now) + " (active)");
+      }
+      lastSnapshot_ = now;
+      snapshotSize_ = terminal_size();
+    }
+
+    // Main-screen rows can be redrawn only while their width and height stay
+    // fixed. After a resize, leave the old rows in history and report actual
+    // task timers in new lines; cursor-relative cleanup would corrupt reflow.
+    void render_live(Clock::time_point now)
+    {
+      if (inlineFallback_)
+      {
+        const auto size = terminal_size();
+        if (size.rows != snapshotSize_.rows || size.columns != snapshotSize_.columns ||
+            now - lastSnapshot_ >= std::chrono::seconds(2)) print_snapshot(now);
+        return;
+      }
+      const auto size = terminal_size();
+      if (!size.rows || !size.columns ||
+          (renderedRows_ && (size.rows != liveSize_.rows || size.columns != liveSize_.columns)))
+      {
+        if (renderedRows_) out_ << "\r\n";
+        renderedRows_ = 0;
+        inlineFallback_ = true;
+        print_snapshot(now);
+        return;
+      }
+      if (renderedRows_)
+      {
+        retire_live_locked();
+        if (inlineFallback_)
+        {
+          print_snapshot(now);
+          return;
+        }
+      }
       std::vector<std::string> lines;
-      const auto columns = static_cast<std::size_t>(size.ws_col);
+      const auto columns = size.columns;
       for (const auto &label : order_)
       {
         const auto &activity = activities_.at(label);
@@ -249,7 +312,8 @@ namespace vix::cli::util
       }
       if (lines.empty())
         lines.push_back(fit_live_line(operation_, duration(started_, now), columns));
-      const auto visible = std::min(lines.size(), static_cast<std::size_t>(size.ws_row));
+      const auto capacity = std::min<std::size_t>(8, size.rows > 2 ? size.rows - 2 : 1);
+      const auto visible = std::min(lines.size(), capacity);
       const auto first = lines.size() - visible;
       for (std::size_t index = first; index < lines.size(); ++index)
       {
@@ -264,9 +328,8 @@ namespace vix::cli::util
         if (index + 1 < lines.size()) out_ << '\n';
       }
       out_.flush();
-#else
-      (void)now;
-#endif
+      renderedRows_ = visible;
+      liveSize_ = size;
     }
 
     void refresh_loop()
@@ -278,14 +341,14 @@ namespace vix::cli::util
         changed_.wait_for(lock, milliseconds(250));
         if (stopped_) break;
         const auto now = Clock::now();
-        if (liveScreen_ && (screenActive_ || !order_.empty()))
+        if (inlineTerminal_ && (renderedRows_ || inlineFallback_ || !order_.empty()))
         {
           if (now - started_ < milliseconds(350)) continue;
-          if (screenActive_ && now - lastFrame_ < milliseconds(250)) continue;
+          if (now - lastFrame_ < milliseconds(250)) continue;
           render_live(now);
           lastFrame_ = now;
         }
-        else if (liveScreen_)
+        else if (inlineTerminal_)
         {
           // Generic waits may follow instructions already printed on the
           // main screen, such as a browser authorization URL and code. Keep
@@ -329,14 +392,18 @@ namespace vix::cli::util
     std::ostream &out_;
     bool enabled_{false};
     bool interactive_{false};
-    bool liveScreen_{false};
-    bool screenActive_{false};
+    bool inlineTerminal_{false};
+    bool inlineFallback_{false};
     bool genericAnnounced_{false};
     bool stopped_{false};
     std::size_t bytes_{0};
     Clock::time_point started_{Clock::now()};
     Clock::time_point lastFrame_{};
     Clock::time_point lastHeartbeat_{};
+    Clock::time_point lastSnapshot_{};
+    TerminalSize liveSize_{};
+    TerminalSize snapshotSize_{};
+    std::size_t renderedRows_{0};
     std::vector<std::string> history_;
     std::map<std::string, Activity> activities_;
     std::unordered_map<std::string, std::string> taskLabels_;

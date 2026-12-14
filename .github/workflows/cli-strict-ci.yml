@@ -405,7 +405,27 @@ jobs:
             -DVIX_ENABLE_INSTALL=ON
           cmake --build vix-root/sdk-build --target vix_canonical_architecture -j"${BUILD_JOBS}"
           cmake --install vix-root/sdk-build --prefix "$GITHUB_WORKSPACE/vix-root/.ci-sdk"
-          test -f vix-root/.ci-sdk/include/vix/Print.hpp
+          sdk_prefix="$GITHUB_WORKSPACE/vix-root/.ci-sdk"
+          test -f "$sdk_prefix/include/vix/Print.hpp"
+          # The CLI consumes a verified native SDK usage record. Stage the
+          # runner's OpenSSL development files inside this disposable SDK so
+          # the record names real files in the selected prefix.
+          openssl_libdir="$(pkg-config --variable=libdir openssl)"
+          openssl_includedir="$(pkg-config --variable=includedir openssl)"
+          test -f "$openssl_libdir/libssl.so.3"
+          test -f "$openssl_libdir/libcrypto.so.3"
+          mkdir -p "$sdk_prefix/lib"
+          cp -a "$openssl_includedir/openssl" "$sdk_prefix/include/"
+          cp -L "$openssl_libdir/libssl.so" "$openssl_libdir/libssl.so.3" \
+            "$openssl_libdir/libcrypto.so" "$openssl_libdir/libcrypto.so.3" "$sdk_prefix/lib/"
+          python3 vix-root/cmake/GenerateNativeSdkUsage.py \
+            --prefix "$sdk_prefix" --sdk-build vix-root/sdk-build \
+            --distribution "$(git -C vix-root rev-parse HEAD)" \
+            --output "$sdk_prefix/share/vix/native-sdk-usage.json"
+          python3 vix-root/cmake/GenerateNativeSdkUsage.py \
+            --prefix "$sdk_prefix" --sdk-build vix-root/sdk-build \
+            --distribution "$(git -C vix-root rev-parse HEAD)" \
+            --output "$sdk_prefix/share/vix/native-sdk-usage.json" --verify
           echo "VIX_SELECTED_SDK_PREFIX=$GITHUB_WORKSPACE/vix-root/.ci-sdk" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/vix-root/.ci-sdk" >> "$GITHUB_ENV"
       - name: Build complete CLI regression suite

@@ -1141,6 +1141,7 @@ namespace vix::commands::RunCommand
     out << "  Groups end at another group or Vix option; use -c=<arg> for collisions.\n";
     out << "\nDiagnostics:\n";
     out << "  Recommended diagnostics are enabled by default in development when Vix controls compilation.\n";
+    out << "  Automatic sanitizers are off on Windows; explicit modes require a GCC or Clang toolchain.\n";
     out << "  --san                     ASan + UBSan\n";
     out << "  --asan                    Detect memory-safety errors\n";
     out << "  --ubsan                   Detect undefined behavior\n";

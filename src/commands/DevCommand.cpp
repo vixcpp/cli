@@ -65,6 +65,7 @@ namespace vix::commands::DevCommand
         << "  Groups end at another group or Vix option; -- starts program arguments.\n\n"
         << "Diagnostics:\n"
         << "  Recommended diagnostics are enabled by default when Vix controls compilation.\n"
+        << "  Automatic sanitizers are off on Windows; explicit modes require a GCC or Clang toolchain.\n"
         << "  --san                     ASan + UBSan\n"
         << "  --asan                    Detect memory-safety errors\n"
         << "  --ubsan                   Detect undefined behavior\n"

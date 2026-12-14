@@ -57,6 +57,8 @@ The complete native distribution format contains the CLI, its matching native SD
 
 `vix upgrade` is experimental and applies only to an installation that Vix itself manages. It does not adopt a manually extracted archive. Update such an archive by replacing it through your chosen installation method; use the owning package manager for externally managed installations. Unsupported managed-upgrade environments return an error before changing the active distribution.
 
+Development Run, Dev and Test enable supported sanitizers automatically on Linux and macOS. On Windows the default MSVC toolchain does not accept those sanitizer options, so automatic sanitizers are off. An explicit sanitizer request still requires a compatible GCC or Clang toolchain and fails during configuration if the selected compiler cannot provide it.
+
 Publishing requires a valid `vix.package.toml`, Registry publishing configuration, and credentials supplied through the configured environment variable. A successful command reports that the Registry accepted the submission; that message does not by itself guarantee public indexing or website discoverability.
 
 ## Documentation

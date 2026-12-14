@@ -671,6 +671,7 @@ namespace vix::commands::TestsCommand
     out << "  -q, --quiet               Reduce command output\n";
     out << "\nDiagnostics:\n";
     out << "  Recommended diagnostics are enabled by default for native development tests.\n";
+    out << "  Automatic sanitizers are off on Windows; explicit modes require a GCC or Clang toolchain.\n";
     out << "  --san                     ASan + UBSan\n";
     out << "  --asan                    Detect memory-safety errors\n";
     out << "  --ubsan                   Detect undefined behavior\n";

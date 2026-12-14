@@ -242,12 +242,17 @@ namespace
     const auto automaticRunMode = vix::cli::commands::resolve_diagnostic_mode(
         vix::cli::commands::DiagnosticCommand::Run, false,
         vix::cli::commands::DiagnosticProjectKind::NativeVix, {});
+#ifdef _WIN32
+    constexpr Mode expectedAutomaticMode = Mode::None;
+#else
+    constexpr Mode expectedAutomaticMode = Mode::AddressUndefined;
+#endif
     const auto automaticallyRan = run_native_project(
         runRoot.path, std::nullopt, {}, "dev", AcquisitionMode::online,
         &runHooks, automaticRunMode);
     CHECK(automaticallyRan.success());
-    CHECK(runConfigured == Mode::AddressUndefined && runBuilt == Mode::AddressUndefined &&
-           runExecuted == Mode::AddressUndefined);
+    CHECK(runConfigured == expectedAutomaticMode && runBuilt == expectedAutomaticMode &&
+           runExecuted == expectedAutomaticMode);
 
     Root testRoot;
     fs::create_directories(testRoot.path);
@@ -270,8 +275,8 @@ namespace
         testRoot.path, std::string{"smoke"}, false, {}, {}, "dev",
         AcquisitionMode::online, &testHooks, automaticTestMode);
     CHECK(automaticallyTested.success());
-    CHECK(testConfigured == Mode::AddressUndefined && testBuilt == Mode::AddressUndefined &&
-           testExecuted == Mode::AddressUndefined);
+    CHECK(testConfigured == expectedAutomaticMode && testBuilt == expectedAutomaticMode &&
+           testExecuted == expectedAutomaticMode);
   }
 
   void diagnostic_policy_tests()
@@ -280,11 +285,16 @@ namespace
     using RequestKind = vix::cli::commands::DiagnosticRequestKind;
     using Command = vix::cli::commands::DiagnosticCommand;
     using ProjectKind = vix::cli::commands::DiagnosticProjectKind;
+#ifdef _WIN32
+    constexpr Mode expectedAutomaticMode = Mode::None;
+#else
+    constexpr Mode expectedAutomaticMode = Mode::AddressUndefined;
+#endif
 
     CHECK(vix::cli::commands::resolve_diagnostic_mode(
-               Command::Run, false, ProjectKind::NativeVix, {}) == Mode::AddressUndefined);
+               Command::Run, false, ProjectKind::NativeVix, {}) == expectedAutomaticMode);
     CHECK(vix::cli::commands::resolve_diagnostic_mode(
-               Command::Run, false, ProjectKind::StandaloneCpp, {}) == Mode::AddressUndefined);
+               Command::Run, false, ProjectKind::StandaloneCpp, {}) == expectedAutomaticMode);
     CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Run, true, ProjectKind::StandaloneCpp, {}) == Mode::None);
     CHECK(vix::cli::commands::resolve_diagnostic_mode(
@@ -298,7 +308,7 @@ namespace
     CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Build, false, ProjectKind::NativeVix, {}) == Mode::None);
     CHECK(vix::cli::commands::resolve_diagnostic_mode(
-               Command::Test, false, ProjectKind::NativeVix, {}) == Mode::AddressUndefined);
+               Command::Test, false, ProjectKind::NativeVix, {}) == expectedAutomaticMode);
     CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Test, false, ProjectKind::NativeVix,
                {RequestKind::Off, Mode::None}) == Mode::None);
@@ -306,9 +316,9 @@ namespace
                Command::Test, false, ProjectKind::NativeVix,
                {RequestKind::Explicit, Mode::Thread}) == Mode::Thread);
     CHECK(vix::cli::commands::resolve_diagnostic_mode(
-               Command::Dev, false, ProjectKind::NativeVix, {}) == Mode::AddressUndefined);
+               Command::Dev, false, ProjectKind::NativeVix, {}) == expectedAutomaticMode);
     CHECK(vix::cli::commands::resolve_diagnostic_mode(
-               Command::Dev, false, ProjectKind::StandaloneCpp, {}) == Mode::AddressUndefined);
+               Command::Dev, false, ProjectKind::StandaloneCpp, {}) == expectedAutomaticMode);
     CHECK(vix::cli::commands::resolve_diagnostic_mode(
                Command::Dev, true, ProjectKind::NativeVix, {}) == Mode::None);
   }

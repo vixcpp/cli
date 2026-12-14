@@ -64,6 +64,12 @@ namespace vix::cli::commands
     if (release || projectKind == DiagnosticProjectKind::ExternalCMake)
       return DiagnosticMode::None;
 
+#ifdef _WIN32
+    // The default Windows native compiler is MSVC, which does not accept the
+    // GCC/Clang sanitizer options used by Vix. Explicit requests return above
+    // and remain subject to the generated project's compiler check.
+    return DiagnosticMode::None;
+#else
     const bool native = projectKind == DiagnosticProjectKind::NativeVix;
     const bool standalone = projectKind == DiagnosticProjectKind::StandaloneCpp;
     if ((command == DiagnosticCommand::Run && (native || standalone)) ||
@@ -72,6 +78,7 @@ namespace vix::cli::commands
       return DiagnosticMode::AddressUndefined;
 
     return DiagnosticMode::None;
+#endif
   }
 
   inline bool select_diagnostic_request_option(

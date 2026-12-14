@@ -226,8 +226,14 @@ namespace vix::cli::project::native
         component.managedRequirements = strings(data, "managed");
         component.linkOptions = strings(data, "link_options");
         for (const auto &system : component.systemRequirements)
-          if (system != "Threads::Threads")
+        {
+          bool allowed = system == "Threads::Threads";
+#if defined(_WIN32)
+          allowed = allowed || system == "ws2_32";
+#endif
+          if (!allowed)
             throw std::runtime_error("unsupported SDK system requirement: " + system);
+        }
         for (const auto &dependency : component.managedRequirements)
         {
           if (usage.managedLibraries.contains(dependency))

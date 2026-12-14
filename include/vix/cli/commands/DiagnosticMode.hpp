@@ -68,6 +68,7 @@ namespace vix::cli::commands
     // The default Windows native compiler is MSVC, which does not accept the
     // GCC/Clang sanitizer options used by Vix. Explicit requests return above
     // and remain subject to the generated project's compiler check.
+    (void)command;
     return DiagnosticMode::None;
 #else
     const bool native = projectKind == DiagnosticProjectKind::NativeVix;

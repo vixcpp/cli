@@ -229,7 +229,7 @@ namespace vix::cli::project::native
         {
           bool allowed = system == "Threads::Threads";
 #if defined(_WIN32)
-          allowed = allowed || system == "ws2_32";
+          allowed = allowed || system == "ws2_32" || system == "crypt32";
 #endif
           if (!allowed)
             throw std::runtime_error("unsupported SDK system requirement: " + system);

@@ -36,7 +36,7 @@ The Vix 3 command surface is intentionally small:
 | `vix update` | Update dependencies and the lockfile. |
 | `vix install` | Materialize dependencies already recorded in `vix.lock`. |
 | `vix publish` | Submit the current package to its configured Registry. |
-| `vix upgrade` | Upgrade a managed Vix installation. |
+| `vix upgrade` | Experimentally upgrade a managed Vix installation. |
 
 Use `vix help <command>` for command-specific usage, or `vix --help` for the command list. Global options are `--help`, `--version`, `--verbose`, and `--quiet`.
 
@@ -51,12 +51,18 @@ vix install
 
 `vix install` installs the exact dependency set in `vix.lock`; it does not search for or update packages. Use `vix update` when you want to resolve newer compatible versions.
 
+## Distribution ownership
+
+The complete native distribution format contains the CLI, its matching native SDK, and the bundled target SDKs. Extract such an archive to a directory you control and run `bin/vix` (or `bin/vix.exe` on Windows) directly. A managed installation receipt, automatic PATH change, and a second Vix component download are not required. A compatible C++ compiler and the platform development tools remain external prerequisites. Target SDKs are isolated under `target-sdks/<target>`; cross-compilation must select that target prefix explicitly instead of the native prefix. Consult the official Downloads catalog for the archives that have actually been published; the initial 3.0.0 publication predates this complete format.
+
+`vix upgrade` is experimental and applies only to an installation that Vix itself manages. It does not adopt a manually extracted archive. Update such an archive by replacing it through your chosen installation method; use the owning package manager for externally managed installations. Unsupported managed-upgrade environments return an error before changing the active distribution.
+
 Publishing requires a valid `vix.package.toml`, Registry publishing configuration, and credentials supplied through the configured environment variable. A successful command reports that the Registry accepted the submission; that message does not by itself guarantee public indexing or website discoverability.
 
 ## Documentation
 
-- CLI documentation: <https://docs.vixcpp.com/cli/>
-- Vix documentation: <https://docs.vixcpp.com/>
+- CLI documentation: <https://vixcpp.com/docs/toolchain/>
+- Vix documentation: <https://vixcpp.com/docs/>
 - Source: <https://github.com/vixcpp/vix>
 
 ## Build the CLI from source

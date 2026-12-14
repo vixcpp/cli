@@ -171,7 +171,7 @@ namespace
           const auto file = field(*table, "file");
           const auto archive = archive_format(field(*table, "archive"));
           if (!id || !safe_token(*id) || !hostText || !location || !file ||
-              !safe_archive_reference(*file, *location) || !archive || *archive != ArchiveFormat::tar_gz)
+              !safe_archive_reference(*file, *location) || !archive)
           {
             failure = "artifact spec entry has missing or invalid fields";
             return std::nullopt;

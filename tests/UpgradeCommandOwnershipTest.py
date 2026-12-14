@@ -14,7 +14,8 @@ env = dict(os.environ, HOME=str(root / "home"), XDG_DATA_HOME=str(root / "data")
 result = subprocess.run([str(source), "upgrade"], env=env, cwd=root,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
 assert result.returncode == 1, ("missing receipt", result.returncode, result.stdout, result.stderr)
-assert b"receipt" in result.stderr, result.stderr
+assert b"warning: vix upgrade is experimental" in result.stderr, result.stderr
+assert b"not managed" in result.stderr, result.stderr
 assert not result.stdout, result.stdout
 
 for kind, owner, expected in (("archive", None, b"not managed"),
@@ -34,6 +35,7 @@ for kind, owner, expected in (("archive", None, b"not managed"),
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
     assert result.returncode == 1, (kind, result.returncode, result.stdout, result.stderr)
     assert expected in result.stderr, (kind, result.stderr)
+    assert b"warning: vix upgrade is experimental" in result.stderr, (kind, result.stderr)
     assert not result.stdout, (kind, result.stdout)
 
 install = root / "old-generation"

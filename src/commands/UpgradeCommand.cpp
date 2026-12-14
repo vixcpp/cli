@@ -160,11 +160,13 @@ namespace vix::commands
       vix::cli::style::error(std::string("Usage: vix upgrade"), vix::cli::diagnostics::Category::arguments);
       return 2;
     }
+    vix::cli::style::message(std::cerr, vix::cli::style::MessageKind::warning,
+                            "warning: vix upgrade is experimental");
     const auto runningExecutable = cli_executable();
     const auto receiptPath = receipt_path_for_executable(runningExecutable);
     if (receiptPath.empty())
     {
-      vix::cli::style::error("vix: installation receipt is unavailable; reinstall through a managed distribution before using upgrade.", vix::cli::diagnostics::Category::toolchain);
+      vix::cli::style::error("This Vix installation is not managed. Update a manually extracted distribution by replacing its archive, or use its external package manager.", vix::cli::diagnostics::Category::toolchain);
       return 1;
     }
     std::error_code receiptError;
@@ -311,7 +313,8 @@ namespace vix::commands
 
   int UpgradeCommand::help()
   {
-    std::cout << "Usage:\n  vix upgrade\n\nUpgrade a managed current-Vix installation.\n";
+    std::cout << "Usage:\n  vix upgrade\n\nExperimental upgrade of a managed Vix installation.\n"
+                 "Manually extracted and externally managed distributions are updated by their owner.\n";
     return 0;
   }
 }

@@ -14,6 +14,14 @@ execute_process(
 if (NOT archive_result EQUAL 0)
   message(FATAL_ERROR "could not create release-spec fixture archive: ${archive_error}")
 endif()
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E tar cf archive.zip --format=zip payload.txt
+  WORKING_DIRECTORY "${root}"
+  RESULT_VARIABLE zip_result
+  OUTPUT_QUIET ERROR_VARIABLE zip_error)
+if (NOT zip_result EQUAL 0)
+  message(FATAL_ERROR "could not create Windows ZIP fixture archive: ${zip_error}")
+endif()
 
 file(WRITE "${root}/trust.toml"
   "format = 1\n\n[[trusted-key]]\nkey-id = \"runtime-test\"\nalgorithm = \"ed25519\"\npublic-key = \"d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a\"\n")
@@ -21,6 +29,8 @@ file(WRITE "${root}/release-spec.toml"
   "version = \"2.4.0\"\nchannel = \"stable\"\nsequence = 8\n\n"
   "[[artifact]]\nid = \"host-linux\"\nhost = \"x86_64-linux-gnu\"\n"
   "location = \"https://releases.invalid/host.tar.gz\"\narchive = \"tar.gz\"\nfile = \"archive.tar.gz\"\n\n"
+  "[[artifact]]\nid = \"host-windows\"\nhost = \"x86_64-windows-msvc\"\n"
+  "location = \"https://releases.invalid/host.zip\"\narchive = \"zip\"\nfile = \"archive.zip\"\n\n"
   "[[component]]\nid = \"wasi-sdk-p2\"\nkind = \"target-sdk\"\ntarget = \"wasm32-wasip2\"\n"
   "location = \"https://releases.invalid/wasi-sdk.tar.gz\"\narchive = \"tar.gz\"\nfile = \"archive.tar.gz\"\n"
   "install-path = \"target-sdks\"\n")
@@ -43,6 +53,8 @@ endif()
 file(READ "${root}/release-manifest.toml" manifest)
 file(READ "${root}/release-signature.toml" signature)
 if (NOT manifest MATCHES "target = \"wasm32-wasip2\"" OR
+    NOT manifest MATCHES "host = \"x86_64-windows-msvc\"" OR
+    NOT manifest MATCHES "archive = \"zip\"" OR
     NOT manifest MATCHES "kind = \"target-sdk\"" OR
     NOT signature MATCHES "algorithm = \"ed25519\"")
   message(FATAL_ERROR "signed release metadata omitted the requested target component or signature")

@@ -87,14 +87,35 @@ namespace vix::cli::project::native
       const auto document = nlohmann::json::parse(source);
       if (document.at("format").get<int>() != 2)
         throw std::runtime_error("unsupported native SDK metadata format");
-      if (document.at("platform").get<std::string>() != "Linux")
+#if defined(__x86_64__) || defined(_M_X64)
+      constexpr const char *hostArchitecture = "x86_64";
+#elif defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
+      constexpr const char *hostArchitecture = "aarch64";
+#else
+      constexpr const char *hostArchitecture = "unsupported";
+#endif
+      if (document.at("architecture").get<std::string>() != hostArchitecture)
+        throw std::runtime_error("native SDK architecture does not match the host");
+      const auto platform = document.at("platform").get<std::string>();
+#if defined(_WIN32)
+      if (platform != "Windows")
+        throw std::runtime_error("native SDK metadata targets a different platform");
+      if (document.at("binary_abi").get<std::string>() != "MSVC")
+        throw std::runtime_error("native SDK binary ABI is unsupported");
+#elif defined(__APPLE__)
+      if (platform != "Darwin")
+        throw std::runtime_error("native SDK metadata targets a different platform");
+      if (document.at("binary_abi").get<std::string>() != "Mach-O")
+        throw std::runtime_error("native SDK binary ABI is unsupported");
+#else
+      if (platform != "Linux")
         throw std::runtime_error("native SDK metadata targets a different platform");
       if (document.at("binary_abi").get<std::string>() != "ELF")
         throw std::runtime_error("native SDK binary ABI is unsupported");
+#endif
 #if defined(__linux__)
       struct utsname host{};
-      if (uname(&host) != 0 ||
-          document.at("architecture").get<std::string>() != host.machine)
+      if (uname(&host) != 0 || std::string{host.machine} != hostArchitecture)
         throw std::runtime_error("native SDK architecture does not match the host");
       const auto libraryArchitecture =
           document.at("library_architecture").get<std::string>();
@@ -105,18 +126,33 @@ namespace vix::cli::project::native
       NativeSdkUsage usage;
       usage.prefix = absolutePrefix;
       usage.distribution = document.at("distribution").get<std::string>();
-      if (document.at("cxx_standard_library").get<std::string>() != "libstdc++")
+      const auto standardLibrary = document.at("cxx_standard_library").get<std::string>();
+#if defined(_WIN32)
+      if (standardLibrary != "msvc")
         throw std::runtime_error("native SDK C++ standard library is unsupported");
+#elif defined(__APPLE__)
+      if (standardLibrary != "libc++")
+        throw std::runtime_error("native SDK C++ standard library is unsupported");
+#else
+      if (standardLibrary != "libstdc++")
+        throw std::runtime_error("native SDK C++ standard library is unsupported");
+#endif
       usage.libstdcxxAbi = document.at("libstdcxx_abi").get<std::string>();
+#if defined(_WIN32) || defined(__APPLE__)
+      if (usage.libstdcxxAbi != "not-applicable")
+        throw std::runtime_error("native SDK C++ library ABI is unsupported");
+#else
       if (usage.libstdcxxAbi != "0" && usage.libstdcxxAbi != "1")
         throw std::runtime_error("native SDK libstdc++ ABI is unsupported");
+#endif
       if (usage.distribution.size() != 40 ||
           !std::all_of(usage.distribution.begin(), usage.distribution.end(),
                        [](char c) { return (c >= '0' && c <= '9') ||
                                             (c >= 'a' && c <= 'f'); }))
         throw std::runtime_error("native SDK distribution identity is malformed");
       const auto sdkCompiler = document.at("compiler_id").get<std::string>();
-      if ((sdkCompiler != "GNU" && sdkCompiler != "Clang") ||
+      if ((sdkCompiler != "GNU" && sdkCompiler != "Clang" &&
+           sdkCompiler != "AppleClang" && sdkCompiler != "MSVC") ||
           document.at("compiler_version").get<std::string>().empty())
         throw std::runtime_error("native SDK compiler identity is unsupported");
       const auto &components = document.at("components");

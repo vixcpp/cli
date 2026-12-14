@@ -546,7 +546,7 @@ namespace vix
 
     out << "System:\n";
     out << "  plugin                     Manage installed executable plugins\n";
-    out << "  upgrade                    Upgrade Vix\n\n";
+    out << "  upgrade                    Upgrade Vix (experimental)\n\n";
 
     out << "Global options:\n";
     out << "  --verbose                  Show additional details\n";

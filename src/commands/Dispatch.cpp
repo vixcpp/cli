@@ -134,7 +134,7 @@ namespace vix::cli::dispatch
 
     add({"upgrade",
          "System",
-         "Upgrade Vix",
+         "Upgrade Vix (experimental)",
          [](const Args &a)
          { return vix::commands::UpgradeCommand::run(a); },
          []()

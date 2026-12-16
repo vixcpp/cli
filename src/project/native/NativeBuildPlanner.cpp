@@ -1144,8 +1144,9 @@ namespace vix::cli::project::native
         bool needsArtifactRuntime = false;
         for (const auto &[name, library] : plan.sdkUsage->managedLibraries)
         {
-          (void)name;
-          if (dynamic->needs_library(library.filename().string()))
+          (void)library;
+          if (plan.sdkUsage->managedRuntimeNames.contains(name) &&
+              dynamic->needs_library(plan.sdkUsage->managedRuntimeNames.at(name)))
             needsArtifactRuntime = true;
         }
         if (needsArtifactRuntime && !dynamic->has_search_path(requiredPath))
@@ -1163,8 +1164,12 @@ namespace vix::cli::project::native
         bundle.sdkFingerprint = plan.sdkUsage->fingerprint;
         for (const auto &[name, library] : plan.sdkUsage->managedLibraries)
         {
-          (void)name;
-          bundle.libraries.emplace(library.filename().string(), library);
+          if (plan.sdkUsage->managedRuntimeNames.contains(name))
+          {
+            bundle.libraries.emplace(plan.sdkUsage->managedRuntimeNames.at(name), library);
+            bundle.expectedDigests.emplace(plan.sdkUsage->managedRuntimeNames.at(name),
+                                           plan.sdkUsage->managedLibraryDigests.at(name));
+          }
         }
         if (!build::publish_sdk_runtime_bundle(plan.buildRoot, bundle, diagnostic))
         {

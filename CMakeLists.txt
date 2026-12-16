@@ -28,7 +28,7 @@ endif()
 # - If built from umbrella: DO NOT call project() here
 # ----------------------------------------------------
 if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
-  project(vix_cli VERSION 3.0.0 LANGUAGES CXX)
+  project(vix_cli VERSION 3.0.1 LANGUAGES CXX)
 endif()
 
 include(GNUInstallDirs)

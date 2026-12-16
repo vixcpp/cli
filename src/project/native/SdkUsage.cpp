@@ -2,6 +2,7 @@
 
 #include <vix/cli/project/native/CanonicalHash.hpp>
 #include <vix/cli/project/native/SdkComponentContract.hpp>
+#include <vix/cli/build/ElfDynamicInfo.hpp>
 #include <vix/crypto/hash.hpp>
 #include <vix/crypto/hex.hpp>
 
@@ -251,7 +252,31 @@ namespace vix::cli::project::native
               checked_path(absolutePrefix,
                   entry.at("runtime").get<std::string>()) != library)
             throw std::runtime_error("SDK-managed runtime library is incompatible: " + dependency);
+#if defined(__linux__)
+          if (!entry.at("runtime").is_null())
+          {
+            std::string inspectionError;
+            const auto dynamic = build::inspect_elf_dynamic(library, inspectionError);
+            if (!dynamic || !dynamic->soname)
+              throw std::runtime_error("SDK-managed library has no valid ELF SONAME: " +
+                                       dependency + ": " + inspectionError);
+            const auto &runtimeName = *dynamic->soname;
+            if (runtimeName.empty() || runtimeName == "." || runtimeName == ".." ||
+                runtimeName.find('/') != std::string::npos ||
+                runtimeName.find('\\') != std::string::npos ||
+                runtimeName.find(':') != std::string::npos)
+              throw std::runtime_error("SDK-managed library has an unsafe ELF SONAME: " + dependency);
+            if (entry.contains("runtime_identity") &&
+                entry.at("runtime_identity").get<std::string>() != runtimeName)
+              throw std::runtime_error("SDK-managed ELF SONAME differs from metadata: " + dependency);
+            for (const auto &[other, existing] : usage.managedRuntimeNames)
+              if (existing == runtimeName && other != dependency)
+                throw std::runtime_error("SDK-managed libraries have conflicting ELF SONAMEs");
+            usage.managedRuntimeNames.emplace(dependency, runtimeName);
+          }
+#endif
           usage.managedLibraries.emplace(dependency, library);
+          usage.managedLibraryDigests.emplace(dependency, digest);
           fingerprint += digest;
         }
         usage.components.emplace(name, std::move(component));

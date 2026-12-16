@@ -53,6 +53,18 @@ target_include_directories(vix_cli_code_frame_style_tests PRIVATE
 )
 add_test(NAME vix_cli_code_frame_style_tests COMMAND vix_cli_code_frame_style_tests)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(vix_cli_elf_soname_fixture SHARED ElfSonameFixture.cpp)
+  set_target_properties(vix_cli_elf_soname_fixture PROPERTIES VERSION 3.0.0 SOVERSION 3)
+  add_executable(vix_cli_elf_dynamic_info_tests
+    ElfDynamicInfoTests.cpp ../src/build/ElfDynamicInfo.cpp)
+  target_include_directories(vix_cli_elf_dynamic_info_tests PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+  add_test(NAME vix_cli_elf_dynamic_info_tests
+    COMMAND vix_cli_elf_dynamic_info_tests
+      $<TARGET_FILE:vix_cli_elf_soname_fixture>)
+endif()
+
 add_executable(vix_cli_style_windows_macro_compile_test StyleWindowsMacroCompileTest.cpp)
 target_include_directories(vix_cli_style_windows_macro_compile_test PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include

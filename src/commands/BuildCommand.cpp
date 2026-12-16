@@ -5871,8 +5871,9 @@ namespace vix::commands::BuildCommand
       bool needsManagedRuntime = false;
       for (const auto &[name, library] : observation.sdkUsage->managedLibraries)
       {
-        (void)name;
-        if (dynamic->needs_library(library.filename().string()))
+        (void)library;
+        if (observation.sdkUsage->managedRuntimeNames.contains(name) &&
+            dynamic->needs_library(observation.sdkUsage->managedRuntimeNames.at(name)))
           needsManagedRuntime = true;
       }
       if (needsManagedRuntime)
@@ -5889,8 +5890,12 @@ namespace vix::commands::BuildCommand
         runtimeBundle->sdkFingerprint = observation.sdkUsage->fingerprint;
         for (const auto &[name, library] : observation.sdkUsage->managedLibraries)
         {
-          (void)name;
-          runtimeBundle->libraries.emplace(library.filename().string(), library);
+          if (observation.sdkUsage->managedRuntimeNames.contains(name))
+          {
+            runtimeBundle->libraries.emplace(observation.sdkUsage->managedRuntimeNames.at(name), library);
+            runtimeBundle->expectedDigests.emplace(observation.sdkUsage->managedRuntimeNames.at(name),
+                observation.sdkUsage->managedLibraryDigests.at(name));
+          }
         }
       }
     }

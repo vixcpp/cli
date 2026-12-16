@@ -102,11 +102,17 @@ namespace vix::cli::build
         std::memcmp(header.e_ident, ELFMAG, SELFMAG) != 0 ||
         header.e_ident[EI_CLASS] != ELFCLASS64 ||
         header.e_ident[EI_DATA] != ELFDATA2LSB ||
+#if defined(__x86_64__)
         header.e_machine != EM_X86_64 ||
+#elif defined(__aarch64__)
+        header.e_machine != EM_AARCH64 ||
+#else
+        true ||
+#endif
         header.e_phentsize != sizeof(Elf64_Phdr) ||
         header.e_phnum > 1024)
     {
-      diagnostic = "built executable is not a supported Linux x86-64 ELF file";
+      diagnostic = "built executable is not a supported Linux host ELF file";
       return std::nullopt;
     }
     std::vector<Elf64_Phdr> loads;
@@ -136,6 +142,7 @@ namespace vix::cli::build
     std::uint64_t stringSize = 0;
     std::vector<std::uint64_t> neededOffsets;
     std::vector<std::uint64_t> searchOffsets;
+    std::optional<std::uint64_t> sonameOffset;
     for (std::uint64_t i = 0; i < dynamic->p_filesz / sizeof(Elf64_Dyn); ++i)
     {
       Elf64_Dyn entry{};
@@ -149,6 +156,15 @@ namespace vix::cli::build
       if (entry.d_tag == DT_STRTAB) stringAddress = entry.d_un.d_ptr;
       if (entry.d_tag == DT_STRSZ) stringSize = entry.d_un.d_val;
       if (entry.d_tag == DT_NEEDED) neededOffsets.push_back(entry.d_un.d_val);
+      if (entry.d_tag == DT_SONAME)
+      {
+        if (sonameOffset)
+        {
+          diagnostic = "built executable has multiple ELF SONAME entries";
+          return std::nullopt;
+        }
+        sonameOffset = entry.d_un.d_val;
+      }
       if (entry.d_tag == DT_RUNPATH || entry.d_tag == DT_RPATH)
         searchOffsets.push_back(entry.d_un.d_val);
     }
@@ -181,6 +197,16 @@ namespace vix::cli::build
         return std::nullopt;
       }
       result.needed.push_back(std::move(name));
+    }
+    if (sonameOffset)
+    {
+      std::string name;
+      if (!read_string(input, fileSize, *tableOffset, stringSize, *sonameOffset, name))
+      {
+        diagnostic = "built executable has an invalid ELF SONAME";
+        return std::nullopt;
+      }
+      result.soname = std::move(name);
     }
     for (const auto offset : searchOffsets)
     {

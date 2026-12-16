@@ -32,6 +32,8 @@ namespace vix::cli::project::native
     std::string libstdcxxAbi;
     std::map<std::string, NativeSdkComponent> components;
     std::map<std::string, std::filesystem::path> managedLibraries;
+    std::map<std::string, std::string> managedRuntimeNames;
+    std::map<std::string, std::string> managedLibraryDigests;
   };
 
   [[nodiscard]] std::optional<NativeSdkUsage>

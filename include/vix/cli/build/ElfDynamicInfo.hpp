@@ -13,6 +13,7 @@ namespace vix::cli::build
   {
     std::vector<std::string> needed;
     std::vector<std::string> searchPaths;
+    std::optional<std::string> soname;
     bool needs_library(std::string_view name) const;
     bool has_search_path(std::string_view path) const;
   };

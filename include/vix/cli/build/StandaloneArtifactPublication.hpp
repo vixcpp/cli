@@ -19,6 +19,7 @@ namespace vix::cli::build
   {
     std::string sdkFingerprint;
     std::map<std::string, std::filesystem::path> libraries;
+    std::map<std::string, std::string> expectedDigests;
   };
 
   // A receipt next to the output binds its source path and permitted content

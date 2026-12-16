@@ -265,8 +265,10 @@ namespace vix::cli::build
       std::map<std::string, std::string> digests;
       for (const auto &[name, source] : bundle.libraries)
       {
-        if (name.empty() || fs::path(name).filename() != name ||
-            source.filename() != name)
+        if (name.empty() || name == "." || name == ".." ||
+            fs::path(name).filename() != name ||
+            name.find(':') != std::string::npos ||
+            name.find('\\') != std::string::npos)
         {
           diagnostic = "standalone runtime library name is invalid";
           return false;
@@ -275,6 +277,13 @@ namespace vix::cli::build
         if (!digest)
         {
           diagnostic = "SDK-managed runtime library is unavailable: " + source.string();
+          return false;
+        }
+        const auto expected = bundle.expectedDigests.find(name);
+        if (expected == bundle.expectedDigests.end() || expected->second != *digest)
+        {
+          diagnostic = "SDK-managed runtime library no longer matches verified SDK metadata: " +
+                       source.string();
           return false;
         }
         digests.emplace(name, *digest);

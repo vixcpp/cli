@@ -7,6 +7,7 @@ on:
       - master
       - dev
       - release/**
+      - maintenance/**
       - integration/**
     paths:
       - ".github/workflows/cli-release-check.yml"
@@ -26,6 +27,7 @@ on:
       - master
       - dev
       - release/**
+      - maintenance/**
       - integration/**
     paths:
       - ".github/workflows/cli-release-check.yml"

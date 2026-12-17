@@ -17,10 +17,50 @@
 #include <stdexcept>
 #include <iostream>
 
+#if defined(__linux__)
+#include <array>
+#include <cstdlib>
+#include <filesystem>
+#include <unistd.h>
+
+// The OpenSSL bundled in a complete Linux distribution was built in a
+// temporary prefix. Its compiled CA paths do not exist after extraction.
+// Set one process-wide default before Requests creates any TLS contexts.
+// Explicit OpenSSL overrides always remain authoritative.
+static void configure_linux_system_ca()
+{
+  if (std::getenv("SSL_CERT_FILE") || std::getenv("SSL_CERT_DIR")) return;
+
+  constexpr std::array candidates{
+    "/etc/ssl/certs/ca-certificates.crt", // Debian, Ubuntu, Alpine
+    "/etc/pki/tls/certs/ca-bundle.crt", // Fedora, RHEL
+    "/etc/ssl/ca-bundle.pem", // openSUSE
+    "/etc/ssl/cert.pem" // Other Linux distributions
+  };
+  std::error_code error;
+  for (const char *candidate : candidates)
+  {
+    error.clear();
+    if (!std::filesystem::is_regular_file(candidate, error) || error) continue;
+    error.clear();
+    if (std::filesystem::file_size(candidate, error) == 0 || error) continue;
+    if (access(candidate, R_OK) != 0) continue;
+    if (setenv("SSL_CERT_FILE", candidate, 0) != 0)
+      throw std::runtime_error("Could not configure the Linux system CA store");
+    return;
+  }
+  // Requests still verifies the peer and hostname. Without a usable CA store,
+  // its TLS handshake fails closed rather than accepting an untrusted peer.
+}
+#endif
+
 static int cli_main(int argc, char **argv)
 {
   try
   {
+#if defined(__linux__)
+    configure_linux_system_ca();
+#endif
     vix::CLI cli;
     return cli.run(argc, argv);
   }

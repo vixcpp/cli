@@ -16,6 +16,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import ssl
 import subprocess
 import tempfile
@@ -400,6 +401,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         self.request_log.append("POST " + self.path)
+        if self.path == "/api/v1/authorizations":
+            self._json(201, {"authorization_url": "https://localhost/authorize",
+                             "code": "ABCDEF12345", "poll_token": "vixpoll_" + "a" * 64})
+            return
+        if self.path == "/api/v1/authorizations/poll":
+            self._json(200, {"status": "denied"})
+            return
         if self.path != "/packages":
             self.send_error(404)
             return
@@ -439,7 +447,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def run_reference_e2e(cli: pathlib.Path, signer: pathlib.Path) -> None:
+def run_reference_e2e(cli: pathlib.Path, signer: pathlib.Path, system_ca: bool = False,
+                      bundled_lib_dir: pathlib.Path | None = None,
+                      expect_trust_failure: bool = False) -> None:
     """Run two actual CLI publish/add/install/build/run flows (vix and corp)."""
     with tempfile.TemporaryDirectory(prefix="vix-reg-p1-") as directory:
         base = pathlib.Path(directory)
@@ -448,6 +458,17 @@ def run_reference_e2e(cli: pathlib.Path, signer: pathlib.Path) -> None:
         subprocess.run([OPENSSL_EXECUTABLE, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key),
                         "-out", str(cert), "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
                         "-days", "1"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        other_cert = base / "untrusted.pem"
+        subprocess.run([OPENSSL_EXECUTABLE, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-keyout", str(base / "untrusted.key"), "-out", str(other_cert),
+                        "-subj", "/CN=untrusted.local", "-days", "1"], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if system_ca and not expect_trust_failure:
+            # This mode runs only in a disposable root-owned Ubuntu container.
+            # It exercises the OS trust store without any certificate override.
+            trust_file = pathlib.Path("/usr/local/share/ca-certificates/vix-cli-reference.crt")
+            shutil.copyfile(cert, trust_file)
+            subprocess.run(["update-ca-certificates"], check=True, stdout=subprocess.DEVNULL)
         for registry in ("vix", "corp"):
             case = base / registry
             case.mkdir()
@@ -486,8 +507,63 @@ def run_reference_e2e(cli: pathlib.Path, signer: pathlib.Path) -> None:
                 env.pop(proxy_variable, None)
             env.update({"HOME": str(case / "home"), "XDG_CONFIG_HOME": str(case / "config"),
                         "XDG_CACHE_HOME": str(case / "cache"), "XDG_STATE_HOME": str(case / "state"),
-                        "SSL_CERT_FILE": str(cert), "VIX_PUBLISH_CONFIG": str(config), "VIX_TEST_TOKEN": "publisher-token"})
+                        "VIX_PUBLISH_CONFIG": str(config), "VIX_TEST_TOKEN": "publisher-token"})
+            env.pop("SSL_CERT_FILE", None)
+            env.pop("SSL_CERT_DIR", None)
+            if not system_ca:
+                env["SSL_CERT_FILE"] = str(cert)
+            if bundled_lib_dir:
+                env["LD_LIBRARY_PATH"] = str(bundled_lib_dir)
             pathlib.Path(env["HOME"]).mkdir()
+            wrong_host_config = case / "wrong-host-publishing.toml"
+            wrong_host_config.write_text(
+                f'format = 1\n[registries.{registry}]\nendpoint = "https://127.0.0.1:{server.server_port}"\n'
+                'token_env = "VIX_TEST_TOKEN"\n')
+            wrong_host_env = {**env, "VIX_PUBLISH_CONFIG": str(wrong_host_config)}
+            wrong_host = subprocess.run([str(cli), "publish"], cwd=publisher, env=wrong_host_env,
+                                        text=True, capture_output=True, timeout=40)
+            assert wrong_host.returncode != 0 and not Handler.request_log
+            if not system_ca:
+                untrusted_env = {**env, "SSL_CERT_FILE": str(other_cert)}
+                untrusted = subprocess.run([str(cli), "publish"], cwd=publisher, env=untrusted_env,
+                                           text=True, capture_output=True, timeout=40)
+                assert untrusted.returncode != 0 and not Handler.request_log
+            if expect_trust_failure:
+                missing_ca = subprocess.run([str(cli), "publish"], cwd=publisher, env=env,
+                                            text=True, capture_output=True, timeout=40)
+                assert missing_ca.returncode != 0 and not Handler.request_log
+                server.shutdown()
+                return
+            if registry == "vix":
+                browser_config = case / "browser-publishing.toml"
+                browser_config.write_text(
+                    f'format = 1\n[registries.vix]\nendpoint = "{endpoint}"\n')
+                browser_env = env.copy()
+                browser_env.pop("VIX_TEST_TOKEN", None)
+                browser_env.pop("VIX_REGISTRY_TOKEN", None)
+                browser_env.pop("CI", None)
+                browser_env["VIX_PUBLISH_CONFIG"] = str(browser_config)
+                browser = subprocess.run([str(cli), "publish"], cwd=publisher, env=browser_env,
+                                         text=True, capture_output=True, timeout=40)
+                assert browser.returncode != 0 and "Authorization required" in browser.stdout, (
+                    browser.returncode, browser.stdout, browser.stderr)
+                assert "POST /api/v1/authorizations" in Handler.request_log
+                assert "POST /api/v1/authorizations/poll" in Handler.request_log
+                assert not authority.releases.get(("acme", "answer"))
+                if not system_ca:
+                    ca_dir = case / "ca-dir"
+                    ca_dir.mkdir()
+                    shutil.copyfile(cert, ca_dir / "reference.pem")
+                    subprocess.run([OPENSSL_EXECUTABLE, "rehash", str(ca_dir)], check=True,
+                                   stdout=subprocess.DEVNULL)
+                    directory_env = browser_env.copy()
+                    directory_env.pop("SSL_CERT_FILE", None)
+                    directory_env["SSL_CERT_DIR"] = str(ca_dir)
+                    directory_browser = subprocess.run([str(cli), "publish"], cwd=publisher,
+                                                       env=directory_env, text=True,
+                                                       capture_output=True, timeout=40)
+                    assert directory_browser.returncode != 0
+                    assert "Authorization required" in directory_browser.stdout
             result = subprocess.run([str(cli), "publish"], cwd=publisher, env=env, text=True,
                                     capture_output=True, timeout=40)
             if result.returncode != 0:
@@ -731,6 +807,11 @@ def main() -> None:
     parser.add_argument("--signer", type=pathlib.Path)
     parser.add_argument("--openssl", default="openssl")
     parser.add_argument("--unit-only", action="store_true")
+    parser.add_argument("--system-ca", action="store_true",
+                        help="use a disposable container's system CA store instead of SSL_CERT_FILE")
+    parser.add_argument("--missing-ca", action="store_true",
+                        help="verify that a disposable container without a CA store fails closed")
+    parser.add_argument("--bundled-lib-dir", type=pathlib.Path)
     args = parser.parse_args()
     if args.unit_only:
         if not args.signer or not args.signer.is_file():
@@ -743,9 +824,21 @@ def main() -> None:
         raise SystemExit("--cli must name the built vix executable")
     if not args.signer or not args.signer.is_file():
         raise SystemExit("--signer must name the test-only Ed25519 helper")
+    if args.system_ca and args.missing_ca:
+        raise SystemExit("select only one system CA fixture mode")
+    if args.system_ca or args.missing_ca:
+        if os.environ.get("VIX_TEST_ISOLATED_CA_CONTAINER") != "1" or os.geteuid() != 0:
+            raise SystemExit("--system-ca requires a disposable root-owned test container")
+        if not args.bundled_lib_dir:
+            raise SystemExit("system CA fixture mode requires --bundled-lib-dir")
+        loaded = subprocess.run(["ldd", str(args.cli)], check=True, text=True, capture_output=True,
+                                env={**os.environ, "LD_LIBRARY_PATH": str(args.bundled_lib_dir)}).stdout
+        if str(args.bundled_lib_dir / "libcrypto.so.3") not in loaded:
+            raise SystemExit("test CLI did not load the bundled OpenSSL library")
     global OPENSSL_EXECUTABLE
     OPENSSL_EXECUTABLE = args.openssl
-    run_reference_e2e(args.cli.resolve(), args.signer.resolve())
+    run_reference_e2e(args.cli.resolve(), args.signer.resolve(), args.system_ca or args.missing_ca,
+                      args.bundled_lib_dir, args.missing_ca)
 
 
 if __name__ == "__main__":

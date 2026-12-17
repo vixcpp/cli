@@ -297,13 +297,37 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     CHECK(official.configuration->registries[0].id == "vix");
     CHECK(official.configuration->registries[0].locations[0].descriptor ==
       "https://api.registry.vixcpp.com");
-    CHECK(official.configuration->trustedKeys.empty());
+    CHECK(official.configuration->authorities.size() == 1);
+    CHECK(official.configuration->authorities[0].authorityId == "vix-authority");
+    CHECK(official.configuration->trustedKeys.size() == 1);
+    CHECK(official.configuration->trustedKeys[0].authorityId == "vix-authority");
+    CHECK(official.configuration->trustedKeys[0].keys.empty());
+    CHECK(official.configuration->trustedKeys[0].recoveryPublicKeyHex ==
+      "8e001c6edaa85d962ac5698a30b87e1fc9c20e03aa089a08cf9960f04bbd55dd");
     set_environment("VIX_REGISTRY_CONFIG", path.string());
     CHECK(registry_runtime_configuration_path() == path);
     auto overridden = load_active_registry_runtime_configuration();
     CHECK(overridden.valid() && overridden.configuration->registries.size() == 2);
     CHECK(overridden.configuration->registries[0].locations[0].descriptor ==
       "https://mirror.example");
+    CHECK(overridden.configuration->authorities[0].authorityId == "root");
+    CHECK(overridden.configuration->trustedKeys.size() == 1);
+    CHECK(overridden.configuration->trustedKeys[0].authorityId == "root");
+    CHECK(overridden.configuration->trustedKeys[0].recoveryPublicKeyHex.empty());
+    const auto privateOnly = write_config(root / "private-only.toml",
+      "format=1\n[[registry]]\nid='corp'\nauthority-id='corp-root'\n"
+      "locations=['https://corp.example']\n[[trusted-key]]\nauthority-id='corp-root'\n"
+      "key-id='corp-1'\nalgorithm='ed25519'\npublic-key='" + std::string(64, 'a') + "'\n");
+    set_environment("VIX_REGISTRY_CONFIG", privateOnly);
+    auto withPrivate = load_active_registry_runtime_configuration();
+    CHECK(withPrivate.valid() && withPrivate.configuration->registries.size() == 2);
+    CHECK(withPrivate.configuration->registries[0].id == "corp");
+    CHECK(withPrivate.configuration->trustedKeys.size() == 2);
+    CHECK(withPrivate.configuration->trustedKeys[0].authorityId == "corp-root");
+    CHECK(withPrivate.configuration->trustedKeys[1].authorityId == "vix-authority");
+    const auto invalidOverride = write_config(root / "invalid-override.toml", "format=2\n");
+    set_environment("VIX_REGISTRY_CONFIG", invalidOverride);
+    CHECK(!load_active_registry_runtime_configuration().valid());
     clear_environment("VIX_REGISTRY_CONFIG");
     set_environment("XDG_CONFIG_HOME", "");
     CHECK(registry_runtime_configuration_path() == root / ".config/vix/registries.toml");

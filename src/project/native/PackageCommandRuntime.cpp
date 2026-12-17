@@ -659,6 +659,13 @@ namespace vix::cli::project::native
     {
       configuration.registries.push_back({"vix", {{"https://api.registry.vixcpp.com"}}, {}});
       configuration.authorities.push_back({"vix", "vix-authority"});
+      // The recovery key is distributed with the authenticated CLI. The
+      // recovery-signed trust manifest authenticates rotating operational keys.
+      const auto trusted = std::find_if(configuration.trustedKeys.begin(), configuration.trustedKeys.end(),
+        [](const auto &entry) { return entry.authorityId == "vix-authority"; });
+      if (trusted == configuration.trustedKeys.end())
+        configuration.trustedKeys.emplace_back("vix-authority", std::vector<RegistryMetadataTrustedKey>{},
+          "8e001c6edaa85d962ac5698a30b87e1fc9c20e03aa089a08cf9960f04bbd55dd");
     }
     return result;
   }

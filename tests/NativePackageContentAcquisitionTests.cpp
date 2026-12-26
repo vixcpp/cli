@@ -197,7 +197,8 @@ namespace
   {
     CanonicalPackageEntry entry;
     entry.path = std::move(path);
-    for (const unsigned char byte : bytes) entry.content.push_back(static_cast<std::byte>(byte));
+    for (const char byte : bytes)
+      entry.content.push_back(static_cast<std::byte>(static_cast<unsigned char>(byte)));
     return entry;
   }
 

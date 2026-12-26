@@ -102,7 +102,7 @@ namespace vix::cli::project::native
       return candidates;
     }
 
-    std::string compiler_environment_identity()
+    std::string compiler_environment_identity(std::string_view compiler)
     {
       std::string material;
       for (const char *name : {"PATH", "CPATH", "CPLUS_INCLUDE_PATH",
@@ -122,15 +122,19 @@ namespace vix::cli::project::native
       const char *archiver = vix::env::legacy::getenv("AR");
       material += "archiver_file=" + vix::cli::build::executable_file_identity(
           archiver && *archiver ? archiver : "ar") + "\n";
-      std::string linker = "ld";
+      std::string linker;
+      std::vector<std::string> linkOptions;
       if (const char *flags = vix::env::legacy::getenv("LDFLAGS"); flags && *flags)
-        for (const auto &option : vix::engine::split_compile_command(flags))
+      {
+        linkOptions = vix::engine::split_compile_command(flags);
+        for (const auto &option : linkOptions)
           if (option.rfind("-fuse-ld=", 0) == 0)
           {
-            linker = vix::cli::build::linker_executable_name(
-                option.substr(sizeof("-fuse-ld=") - 1));
+            linker = option.substr(sizeof("-fuse-ld=") - 1);
           }
-      material += "linker_file=" + vix::cli::build::executable_file_identity(linker) + "\n";
+      }
+      material += "linker_file=" + vix::cli::build::linker_file_identity(compiler, linker,
+          linkOptions) + "\n";
       return material;
     }
 
@@ -252,9 +256,9 @@ namespace vix::cli::project::native
     }
   } // namespace
 
-  std::string native_compiler_environment_identity()
+  std::string native_compiler_environment_identity(std::string_view compiler)
   {
-    return compiler_environment_identity();
+    return compiler_environment_identity(compiler);
   }
 
   static NativeBuildPlan
@@ -381,7 +385,7 @@ namespace vix::cli::project::native
              ? std::string{}
              : fs::absolute(sdkPrefix).lexically_normal().generic_string()) +
         "\n" + (sdkUsage ? sdkUsage->fingerprint : std::string{}) +
-        "\n" + compiler_environment_identity());
+        "\n" + compiler_environment_identity(plan.compiler));
     plan.configurationIdentity = buildFingerprint;
     const auto operation =
         std::to_string(

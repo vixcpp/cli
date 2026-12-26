@@ -54,6 +54,9 @@ namespace vix::cli::util
       std::vector<fs::path> &out);
   void print_log_tail_fast(const fs::path &logPath, std::size_t maxLines);
   bool executable_on_path(const std::string &exeName);
+  // Return the path that would be invoked, preserving the selected filename
+  // because compiler drivers can change behavior based on argv[0].
+  std::optional<fs::path> resolve_executable_on_path(const fs::path &name);
 
 } // namespace vix::cli::util
 

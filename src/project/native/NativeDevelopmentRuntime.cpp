@@ -1,5 +1,7 @@
 #include <vix/cli/project/native/NativeDevelopmentRuntime.hpp>
 #include <vix/env/Legacy.hpp>
+#include <vix/env/GetOr.hpp>
+#include <vix/cli/util/Fs.hpp>
 #include <vix/cli/project/native/NativeBuildState.hpp>
 #include <vix/cli/project/native/NativeBuildPlanner.hpp>
 #include <vix/cli/build/CompilationPolicy.hpp>
@@ -268,40 +270,16 @@ namespace vix::cli::project::native
 
     NativeToolchainIdentity native_toolchain_identity(const fs::path &projectRoot)
     {
-      const char *configured = vix::env::legacy::getenv("CXX");
+      const std::string configured = vix::env::get_or("CXX");
 #ifdef _WIN32
-      const std::string command = configured && *configured ? configured : "cl";
-      const char separator = ';';
+      const std::string command = configured.empty() ? "cl" : configured;
 #else
-      const std::string command = configured && *configured ? configured : "c++";
-      const char separator = ':';
+      const std::string command = configured.empty() ? "c++" : configured;
 #endif
-      const fs::path candidate{command};
       std::error_code ec;
       NativeToolchainIdentity identity;
-      if (candidate.has_parent_path() && fs::exists(candidate, ec) && !ec)
-        identity.compilerPath = fs::absolute(candidate, ec).lexically_normal().string();
-      else if (const char *path = vix::env::legacy::getenv("PATH"))
-      {
-        std::string paths{path};
-        std::size_t begin = 0;
-        while (begin <= paths.size())
-        {
-          const auto end = paths.find(separator, begin);
-          const auto directory = paths.substr(begin, end == std::string::npos ? end : end - begin);
-          const auto resolved = fs::path{directory} / candidate;
-          ec.clear();
-          if (fs::is_regular_file(resolved, ec) && !ec)
-          {
-            // Keep the invoked filename: clang and clang++ can be symlinks to
-            // one binary while selecting different driver behavior by argv[0].
-            identity.compilerPath = fs::absolute(resolved, ec).lexically_normal().string();
-            break;
-          }
-          if (end == std::string::npos) break;
-          begin = end + 1;
-        }
-      }
+      if (const auto resolved = vix::cli::util::resolve_executable_on_path(fs::path{command}))
+        identity.compilerPath = resolved->string();
       if (identity.compilerPath.empty())
         identity.compilerPath = "unresolved-sha256:" + sha256_hex(command);
 
@@ -893,7 +871,7 @@ namespace vix::cli::project::native
       }
       auto contextToolchain = native_toolchain_identity(root);
       contextToolchain.buildEnvironmentIdentity =
-          sha256_hex(native_compiler_environment_identity());
+          sha256_hex(native_compiler_environment_identity(contextToolchain.compilerPath));
       const auto context = make_native_build_state_context(
           root, preset->buildType == "Release" ? "release" : "development",
           native_platform_identity(), contextToolchain,
@@ -1327,7 +1305,7 @@ namespace vix::cli::project::native
       const std::string profile = preset->buildType == "Release" ? "release" : "debug";
       auto contextToolchain = toolchain;
       contextToolchain.buildEnvironmentIdentity =
-          sha256_hex(native_compiler_environment_identity());
+          sha256_hex(native_compiler_environment_identity(compiler));
       const auto context = make_native_build_state_context(
           root, profile, native_platform_identity(), contextToolchain, "native-engine", diagnosticMode);
       if (clean && !reset_native_build_state_context(context, diagnostic))

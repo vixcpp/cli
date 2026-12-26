@@ -1134,6 +1134,16 @@ add_test(
   COMMAND vix_cli_build_tool_args_tests
 )
 
+add_executable(vix_cli_tool_identity_tests
+  ToolIdentityTests.cpp
+  ../src/util/Fs.cpp
+)
+target_include_directories(vix_cli_tool_identity_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include
+)
+target_link_libraries(vix_cli_tool_identity_tests PRIVATE vix::engine vix::env)
+add_test(NAME vix_cli_tool_identity_tests COMMAND vix_cli_tool_identity_tests)
+
 add_test(
   NAME vix_cli_build_tool_cli_compat
   COMMAND

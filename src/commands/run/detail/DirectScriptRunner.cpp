@@ -73,15 +73,6 @@ namespace vix::commands::RunCommand::detail
 #endif
     }
 
-    std::string path_list_separator()
-    {
-#ifdef _WIN32
-      return ";";
-#else
-      return ":";
-#endif
-    }
-
     fs::path absolute_path_preserving_filename(const fs::path &path)
     {
       std::error_code ec;
@@ -118,52 +109,15 @@ namespace vix::commands::RunCommand::detail
     {
       if (exe.empty())
         return exe;
-
       const fs::path exePath{exe};
+      if (const auto resolved = vix::cli::util::resolve_executable_on_path(exePath))
+        return resolved->string();
       if (exePath.is_absolute() || exe.find('/') != std::string::npos
 #ifdef _WIN32
           || exe.find('\\') != std::string::npos
 #endif
       )
-      {
         return absolute_path_preserving_filename(exePath).string();
-      }
-
-      const char *pathEnv = vix::env::legacy::getenv("PATH");
-      if (!pathEnv || !*pathEnv)
-        return exe;
-
-      const std::string paths{pathEnv};
-      const std::string sep = path_list_separator();
-      std::size_t start = 0;
-
-      while (start <= paths.size())
-      {
-        const std::size_t end = paths.find(sep, start);
-        const std::string entry = paths.substr(
-            start,
-            end == std::string::npos ? std::string::npos : end - start);
-
-        if (!entry.empty())
-        {
-          const fs::path candidate = fs::path(entry) / exe;
-          std::error_code ec;
-          if (fs::exists(candidate, ec) && !ec)
-            return absolute_path_preserving_filename(candidate).string();
-
-#ifdef _WIN32
-          const fs::path exeCandidate = fs::path(entry) / (exe + ".exe");
-          ec.clear();
-          if (fs::exists(exeCandidate, ec) && !ec)
-            return absolute_path_preserving_filename(exeCandidate).string();
-#endif
-        }
-
-        if (end == std::string::npos)
-          break;
-        start = end + sep.size();
-      }
-
       return exe;
     }
 
@@ -695,15 +649,15 @@ namespace vix::commands::RunCommand::detail
         fp.compilerEnvironment.emplace_back(std::string{name} + "=" +
                                             (value ? value : ""));
       }
-      std::string linkerTool = "ld";
+      std::string linkerSelection;
       for (const auto &option : opt.linkerArgs)
         if (option.rfind("-fuse-ld=", 0) == 0)
         {
-          linkerTool = vix::cli::build::linker_executable_name(
-              option.substr(sizeof("-fuse-ld=") - 1));
+          linkerSelection = option.substr(sizeof("-fuse-ld=") - 1);
         }
       fp.compilerEnvironment.push_back("linker_file=" +
-          vix::cli::build::executable_file_identity(linkerTool));
+          vix::cli::build::linker_file_identity(fp.compilerPath, linkerSelection,
+              opt.linkerArgs));
 
       fp.depFingerprints = collect_dep_fingerprints(probe);
       if (probe.sdkUsage)

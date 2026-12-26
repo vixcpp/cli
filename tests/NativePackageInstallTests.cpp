@@ -4,11 +4,13 @@
 #include <vix/cli/project/native/PackageContentDigest.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/project/native/Validation.hpp>
+#include <vix/env/Get.hpp>
+#include <vix/env/Set.hpp>
+#include <vix/env/Unset.hpp>
 
 #include <cassert>
 #include <chrono>
 #include <cstddef>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -220,13 +222,9 @@ namespace
     const auto project = make_project_state();
     write_file(root.path / "vix.toml", project.manifestBytes);
     write_file(root.path / "vix.lock", project.lockBytes);
-    const char *previous = std::getenv("XDG_STATE_HOME");
-    const std::optional<std::string> saved = previous ? std::optional<std::string>{previous} : std::nullopt;
-#ifndef _WIN32
-    assert(::setenv("XDG_STATE_HOME", root.path.string().c_str(), 1) == 0);
-#else
-    assert(_putenv_s("XDG_STATE_HOME", root.path.string().c_str()) == 0);
-#endif
+    const auto previous = vix::env::get("XDG_STATE_HOME");
+    const std::optional<std::string> saved = previous ? std::optional<std::string>{previous.value()} : std::nullopt;
+    assert(!vix::env::set("XDG_STATE_HOME", root.path.string()));
     FilesystemMetadataStorage trusted{default_metadata_state_path()};
     TrustedRegistrySnapshotState state{"vix", 1,
       "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
@@ -244,12 +242,8 @@ namespace
     assert(result.issues.front().message.find("registry: vix") != std::string::npos);
     assert(result.issues.front().message.find("reason: Authenticated withdrawal") != std::string::npos);
     assert(registry.calls == 0 && git.calls == 0);
-#ifndef _WIN32
-    if (saved) assert(::setenv("XDG_STATE_HOME", saved->c_str(), 1) == 0);
-    else assert(::unsetenv("XDG_STATE_HOME") == 0);
-#else
-    assert(_putenv_s("XDG_STATE_HOME", saved ? saved->c_str() : "") == 0);
-#endif
+    if (saved) assert(!vix::env::set("XDG_STATE_HOME", *saved));
+    else assert(!vix::env::unset("XDG_STATE_HOME"));
   }
 
   void missing_lock_fails_without_source_calls()

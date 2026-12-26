@@ -107,13 +107,24 @@ namespace
     assert(fs::is_directory(destination / "assets"));
     assert(read_bytes(destination / "assets/data.bin") == std::string("\0\xff\n\r", 4));
     assert(read_bytes(destination / "docs/readme.txt") == "line\r\n");
+#ifndef _WIN32
     const auto executableStatus = fs::status(destination / "script.sh");
     assert((executableStatus.permissions() & fs::perms::owner_exec) != fs::perms::none);
+#endif
     assert(fs::is_symlink(fs::symlink_status(destination / "include/demo.hpp")));
     assert(fs::read_symlink(destination / "include/demo.hpp").generic_string() == "../docs/readme.txt");
 
     auto reused = materialize_package_content(*content.contentId, store, outputRoot.path);
+    if (!reused.valid() && !reused.issues.empty())
+      std::fprintf(stderr, "materialization reuse failed: %s\n", reused.issues.front().message.c_str());
     assert(reused.valid() && reused.state && *reused.state == PackageMaterializationState::reused);
+#ifndef _WIN32
+    fs::permissions(destination / "script.sh", fs::perms::owner_read | fs::perms::owner_write,
+                    fs::perm_options::replace);
+    auto wrongMode = materialize_package_content(*content.contentId, store, outputRoot.path);
+    assert(!wrongMode.valid() && wrongMode.issues.front().code ==
+           PackageMaterializationErrorCode::destination_conflict);
+#endif
   }
 
   void missing_and_corrupt_p10p_test()

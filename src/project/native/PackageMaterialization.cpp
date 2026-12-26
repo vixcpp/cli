@@ -243,6 +243,7 @@ namespace vix::cli::project::native
             diagnostic = "existing materialization has a contradictory regular-file entry";
             return false;
           }
+#ifndef _WIN32
           const auto permissions = status.permissions();
           const bool executable = (permissions & (fs::perms::owner_exec | fs::perms::group_exec |
             fs::perms::others_exec)) != fs::perms::none;
@@ -251,6 +252,10 @@ namespace vix::cli::project::native
             diagnostic = "existing materialization executable mode differs from canonical content";
             return false;
           }
+#else
+          // Windows filesystem permissions expose read-only state, not POSIX execute bits.
+          // The canonical executable flag remains authenticated by the content digest.
+#endif
           std::ifstream input(iterator->path(), std::ios::binary);
           if (!input)
           {

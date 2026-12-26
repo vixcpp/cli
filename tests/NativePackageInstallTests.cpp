@@ -11,6 +11,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -209,6 +210,8 @@ namespace
 
     result = install_native_project_packages(root.path, AcquisitionMode::online,
       *registryDirectory.value, registry, git, store, materializationRoot);
+    if (!result.valid() && !result.issues.empty())
+      std::fprintf(stderr, "package reuse failed: %s\n", result.issues.front().message.c_str());
     assert(result.valid());
     assert(result.content.size() == 1 && result.content.front().state == PackageContentAcquisitionState::reused);
     assert(registry.calls == 0 && git.calls == 0);

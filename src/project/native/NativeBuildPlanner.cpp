@@ -16,7 +16,11 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
+#ifdef VIX_INPUT_FINGERPRINT_METRICS
+#include <cstdio>
+#endif
 #include <fstream>
 #include <functional>
 #include <map>
@@ -30,6 +34,71 @@ namespace vix::cli::project::native
   namespace
   {
     std::atomic<unsigned long long> operationCounter{0};
+
+#ifdef VIX_INPUT_FINGERPRINT_METRICS
+    struct NativePlanningMetrics
+    {
+      std::atomic<std::uint64_t> includeIdentityRequests{0};
+      std::atomic<std::uint64_t> dependencyMatchRequests{0};
+      std::atomic<std::uint64_t> olderThanRequests{0};
+      std::atomic<std::uint64_t> candidateDirectoryRequests{0};
+      std::atomic<std::uint64_t> includeIdentityNs{0};
+      std::atomic<std::uint64_t> dependencyMatchNs{0};
+      std::atomic<std::uint64_t> olderThanNs{0};
+      std::atomic<std::uint64_t> candidateDirectoryNs{0};
+      std::atomic<std::uint64_t> planNs{0};
+
+      ~NativePlanningMetrics()
+      {
+        std::fprintf(stderr,
+            "NATIVE_PLANNING_METRICS include_identity_requests=%llu "
+            "dependency_match_requests=%llu older_than_requests=%llu "
+            "candidate_directory_requests=%llu include_identity_ns=%llu "
+            "dependency_match_ns=%llu older_than_ns=%llu "
+            "candidate_directory_ns=%llu plan_ns=%llu\n",
+            static_cast<unsigned long long>(includeIdentityRequests.load()),
+            static_cast<unsigned long long>(dependencyMatchRequests.load()),
+            static_cast<unsigned long long>(olderThanRequests.load()),
+            static_cast<unsigned long long>(candidateDirectoryRequests.load()),
+            static_cast<unsigned long long>(includeIdentityNs.load()),
+            static_cast<unsigned long long>(dependencyMatchNs.load()),
+            static_cast<unsigned long long>(olderThanNs.load()),
+            static_cast<unsigned long long>(candidateDirectoryNs.load()),
+            static_cast<unsigned long long>(planNs.load()));
+      }
+    };
+
+    NativePlanningMetrics &planning_metrics()
+    {
+      static NativePlanningMetrics metrics;
+      return metrics;
+    }
+
+    class NativePlanTimer
+    {
+    public:
+      explicit NativePlanTimer(std::atomic<std::uint64_t> &counter)
+          : counter_(counter), started_(std::chrono::steady_clock::now()) {}
+      ~NativePlanTimer()
+      {
+        counter_.fetch_add(static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - started_).count()),
+            std::memory_order_relaxed);
+      }
+    private:
+      std::atomic<std::uint64_t> &counter_;
+      std::chrono::steady_clock::time_point started_;
+    };
+
+#define VIX_PLAN_COUNT(field) planning_metrics().field.fetch_add(1, std::memory_order_relaxed)
+#define VIX_PLAN_CONCAT_IMPL(a, b) a##b
+#define VIX_PLAN_CONCAT(a, b) VIX_PLAN_CONCAT_IMPL(a, b)
+#define VIX_PLAN_TIMER(field) NativePlanTimer VIX_PLAN_CONCAT(vixPlanTimer, __LINE__){planning_metrics().field}
+#else
+#define VIX_PLAN_COUNT(field) ((void)0)
+#define VIX_PLAN_TIMER(field) ((void)0)
+#endif
 
     std::string command_hash(const std::vector<std::string> &argv)
     {
@@ -46,6 +115,8 @@ namespace vix::cli::project::native
 
     std::string include_directory_identity(const std::vector<fs::path> &paths)
     {
+      VIX_PLAN_COUNT(includeIdentityRequests);
+      VIX_PLAN_TIMER(includeIdentityNs);
       std::string material;
       for (const auto &path : paths)
       {
@@ -66,6 +137,8 @@ namespace vix::cli::project::native
         const std::vector<fs::path> &includeDirectories,
         const std::vector<fs::path> &dependencies)
     {
+      VIX_PLAN_COUNT(candidateDirectoryRequests);
+      VIX_PLAN_TIMER(candidateDirectoryNs);
       std::vector<fs::path> candidates;
       std::set<fs::path> seen(includeDirectories.begin(), includeDirectories.end());
       std::vector<std::string> prefixes;
@@ -140,6 +213,8 @@ namespace vix::cli::project::native
 
     bool older_than(const fs::path &output, const fs::path &input)
     {
+      VIX_PLAN_COUNT(olderThanRequests);
+      VIX_PLAN_TIMER(olderThanNs);
       std::error_code ec;
       if (!fs::is_regular_file(input, ec) || ec)
         return true;
@@ -190,6 +265,8 @@ namespace vix::cli::project::native
                                  const fs::path &object,
                                  std::vector<fs::path> &dependencies)
     {
+      VIX_PLAN_COUNT(dependencyMatchRequests);
+      VIX_PLAN_TIMER(dependencyMatchNs);
       const auto parsed = vix::engine::read_dependency_file(path);
       if (!parsed || !parsed->valid())
         return false;
@@ -271,6 +348,7 @@ namespace vix::cli::project::native
                       std::string compilerLibstdcxxAbi,
                       const std::set<std::string> &defaultTargets = {})
   {
+    VIX_PLAN_TIMER(planNs);
     NativeBuildPlan plan;
     plan.projectRoot = fs::absolute(projectRoot).lexically_normal();
     plan.buildRoot = fs::absolute(buildRoot).lexically_normal();
@@ -397,6 +475,7 @@ namespace vix::cli::project::native
       plan.issues.emplace_back("cannot initialize native Engine object cache");
       return plan;
     }
+    vix::engine::InputFingerprintSession inputFingerprints;
     const auto compilationPolicy =
         vix::cli::build::resolve_gnu_compilation_policy(profile, diagnostics);
     std::map<std::string, fs::path> artifacts;
@@ -633,8 +712,16 @@ namespace vix::cli::project::native
           }
         const auto cached = haveDepfile ? objectCache.resolve_compile_task(
                                               cacheTask, source, dependencies,
-                                              object, depfile, buildFingerprint)
+                                              object, depfile, buildFingerprint,
+                                              inputFingerprints)
                                         : vix::engine::ObjectCacheResult{};
+        if (!inputFingerprints.valid())
+        {
+          plan.issues.emplace_back(
+              "cannot verify native input while validating the object cache: " +
+              source.string());
+          return false;
+        }
         bool compileDirty = !cached.hit || candidateDirectoryChanged;
         if (!compileDirty)
           for (const auto &dependency : dependencies)

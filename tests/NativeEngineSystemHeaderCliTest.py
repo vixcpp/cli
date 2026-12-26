@@ -55,7 +55,9 @@ class SystemHeaderInvalidation(unittest.TestCase):
             self.assertEqual((initial.returncode, initial.stdout),
                              (0, b"SYSTEM_OLD\n"), initial.stderr)
 
+            original_mtime = header.stat().st_mtime_ns
             header.write_text('#define SYSTEM_VALUE "SYSTEM_NEW"\n')
+            os.utime(header, ns=(original_mtime, original_mtime))
             second = build()
             self.assertEqual(second.returncode, 0, (second.stdout, second.stderr))
             self.assertIn(b"Compiling app", second.stdout + second.stderr)
@@ -63,6 +65,16 @@ class SystemHeaderInvalidation(unittest.TestCase):
                                      capture_output=True, timeout=10, check=False)
             self.assertEqual((updated.returncode, updated.stdout),
                              (0, b"SYSTEM_NEW\n"), updated.stderr)
+
+            warm = build()
+            self.assertEqual(warm.returncode, 0, (warm.stdout, warm.stderr))
+            self.assertNotIn(b"Compiling app", warm.stdout + warm.stderr)
+
+            depfiles[0].write_text("incomplete dependency rule\n")
+            repaired = build()
+            self.assertEqual(repaired.returncode, 0, (repaired.stdout, repaired.stderr))
+            self.assertIn(b"Compiling app", repaired.stdout + repaired.stderr)
+            self.assertIn(str(header).replace(" ", "\\ "), depfiles[0].read_text())
 
 
 if __name__ == "__main__":

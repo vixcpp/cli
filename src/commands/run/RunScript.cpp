@@ -14,6 +14,7 @@
 #include <vix/cli/Style.hpp>
 #include <vix/cli/build/BuildStyle.hpp>
 #include <vix/cli/commands/InstallCommand.hpp>
+#include <vix/cli/build/CompilationPolicy.hpp>
 #include <vix/cli/commands/helpers/TextHelpers.hpp>
 #include <vix/cli/commands/run/RunDetail.hpp>
 #include <vix/cli/commands/run/RunScriptHelpers.hpp>
@@ -622,6 +623,53 @@ namespace vix::commands::RunCommand::detail
 
     int prepare_script_options_common(Options &opt)
     {
+      if (opt.diagnosticMode != DiagnosticMode::None)
+      {
+        const char *configured = vix::env::legacy::getenv("CXX");
+        const std::string compilerName = fs::path{
+            configured && *configured ? configured : "c++"}.filename().string();
+        bool qualified = compilerName == "c++" ||
+            compilerName.find("g++") != std::string::npos ||
+            compilerName.find("clang++") != std::string::npos;
+        if (!qualified)
+        {
+#ifndef _WIN32
+          vix::engine::process::Command query;
+          query.argv = {configured && *configured ? configured : "c++",
+                        "-dM", "-E", "-x", "c++", "/dev/null"};
+          const auto observed = vix::engine::process::execute(query);
+          const auto &macros = observed.output;
+          qualified = observed.success() &&
+              (macros.find("#define __GNUC__ ") != std::string::npos ||
+               macros.find("#define __clang__ 1") != std::string::npos);
+#endif
+        }
+        if (!qualified)
+        {
+          const bool explicitRequest =
+              opt.diagnosticRequest.kind == vix::cli::commands::DiagnosticRequestKind::Explicit ||
+              opt.projectDiagnosticRequest.kind == vix::cli::commands::DiagnosticRequestKind::Explicit;
+          if (explicitRequest)
+          {
+            error("Selected C++ compiler cannot be qualified for the requested sanitizer: " +
+                      compilerName,
+                  vix::cli::diagnostics::Category::toolchain);
+            return 2;
+          }
+          info(std::cerr, "Automatic sanitizers are unavailable for the selected C++ compiler; continuing without instrumentation.");
+          opt.diagnosticMode = DiagnosticMode::None;
+        }
+      }
+      auto sanitizerError = vix::cli::build::validate_raw_sanitizer_options(
+          opt.diagnosticMode, opt.compilerArgs);
+      if (!sanitizerError)
+        sanitizerError = vix::cli::build::validate_raw_sanitizer_options(
+            opt.diagnosticMode, opt.linkerArgs);
+      if (sanitizerError)
+      {
+        error(*sanitizerError, vix::cli::diagnostics::Category::arguments);
+        return 2;
+      }
 
       if (!ensure_script_exists(opt.cppFile))
         return 1;
@@ -1001,7 +1049,9 @@ namespace vix::commands::RunCommand::detail
         return 0;
 
       vix::engine::process::Command configureCommand;
-      configureCommand.argv = {"cmake", "-S", ".", "-B", "build-ninja", "-G", "Ninja"};
+      configureCommand.argv = {"cmake", "-S", ".", "-B", state.buildDir.string(), "-G", "Ninja",
+                               opt.preset == "release" ? "-DCMAKE_BUILD_TYPE=Release"
+                                                       : "-DCMAKE_BUILD_TYPE=Debug"};
       configureCommand.workingDirectory = state.projectDir;
       configureCommand.mergeStdErr = false;
       if (has_ccache())
@@ -1111,7 +1161,7 @@ namespace vix::commands::RunCommand::detail
         return 0;
 
       vix::engine::process::Command buildCommand;
-      buildCommand.argv = {"cmake", "--build", "build-ninja", "--target", state.targetName};
+      buildCommand.argv = {"cmake", "--build", state.buildDir.string(), "--target", state.targetName};
       buildCommand.workingDirectory = state.projectDir;
       buildCommand.mergeStdErr = true;
 #ifdef _WIN32
@@ -1209,8 +1259,6 @@ namespace vix::commands::RunCommand::detail
 #ifndef _WIN32
     int run_script_binary_posix(const Options &opt, const ScriptProjectState &state)
     {
-      apply_sanitizer_env_if_needed(opt.diagnosticMode);
-
       // A script using vix::io (stdin/stdout) needs stdin forwarded just like
       // a plain script. Only true long-lived server apps should suppress passthrough.
       // Use forceServerLike to distinguish: if the user didn't explicitly say
@@ -1229,6 +1277,7 @@ namespace vix::commands::RunCommand::detail
       launch.cwd = normalize_cwd_if_needed(opt.cwd);
       launch.verboseEvidence = opt.verbose;
       launch.lineBufferedVixOutput = true;
+      launch.diagnosticMode = opt.diagnosticMode;
 
       LiveRunResult rr = run_cmd_live_filtered_capture(
           cmdRun,
@@ -1698,8 +1747,9 @@ namespace vix::commands::RunCommand::detail
 
     plan.projectDir = plan.scriptsRoot / scriptCacheKey;
     plan.cmakeListsPath = plan.projectDir / "CMakeLists.txt";
-    plan.buildDir = plan.projectDir / "build-ninja";
-    plan.signatureFile = plan.projectDir / ".vix-config.sig";
+    const std::string profile = opt.preset == "release" ? "release" : "debug";
+    plan.buildDir = plan.projectDir / ("build-ninja-" + profile);
+    plan.signatureFile = plan.projectDir / (".vix-config-" + profile + ".sig");
     plan.configureLogPath = plan.projectDir / "configure.log";
     plan.buildLogPath = plan.projectDir / "build.log";
 
@@ -1722,7 +1772,7 @@ namespace vix::commands::RunCommand::detail
         opt.diagnosticMode,
         opt.scriptFlags,
         opt.compilerArgs,
-        opt.linkerArgs);
+        opt.linkerArgs) + ";profile=" + profile;
     plan.dependencyRoots = probe.compiledDepPaths;
     // ScriptCMake can discover manifest dependencies independently of the
     // include probe. Include that metadata-owned root in the graph snapshot.
@@ -2287,7 +2337,7 @@ namespace vix::commands::RunCommand::detail
                name == ".vix" ||
                name == "build" ||
                name == "build-dev" ||
-               name == "build-ninja" ||
+               name == "build-ninja" || name.rfind("build-ninja-", 0) == 0 ||
                name == "build-release" ||
                name == "node_modules" ||
                name == ".cache" ||

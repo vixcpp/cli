@@ -1,4 +1,5 @@
 #include <vix/cli/project/native/PackageBuildGraph.hpp>
+#include <vix/cli/build/CompilationPolicy.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -194,21 +195,29 @@ namespace vix::cli::project::native
       if (diagnosticMode != vix::engine::SanitizerMode::None)
       {
         const char *scope = target.kind == TargetKind::interface_library ? "INTERFACE" : "PRIVATE";
-        const char *flag = diagnosticMode == vix::engine::SanitizerMode::Address
-          ? "address"
-          : diagnosticMode == vix::engine::SanitizerMode::Undefined
-            ? "undefined"
-            : diagnosticMode == vix::engine::SanitizerMode::Thread
-              ? "thread"
-              : "address,undefined";
-        out << "target_compile_options(" << generatedName << " " << scope
-            << " -g3 -fno-omit-frame-pointer -fno-optimize-sibling-calls -fsanitize=" << flag;
-        if (diagnosticMode == vix::engine::SanitizerMode::Undefined ||
-            diagnosticMode == vix::engine::SanitizerMode::AddressUndefined)
-          out << " -fno-sanitize-recover=all";
-        out << ")\n";
-        if (target.kind == TargetKind::executable || target.kind == TargetKind::shared_library)
-          out << "target_link_options(" << generatedName << " PRIVATE -fsanitize=" << flag << ")\n";
+        out << "if (NOT CMAKE_CXX_COMPILER_ID MATCHES \"^(GNU|Clang|AppleClang)$\")\n"
+            << "  message(FATAL_ERROR \"Vix sanitizers require a qualified GCC or Clang compiler\")\n"
+            << "endif()\n";
+        const auto emit_options = [&](std::string_view profile)
+        {
+          const auto policy = vix::cli::build::resolve_gnu_compilation_policy(profile, diagnosticMode);
+          out << "target_compile_options(" << generatedName << " " << scope;
+          for (const auto &option : policy.compileOptions)
+            out << " " << option;
+          out << ")\n";
+          if (target.kind == TargetKind::executable || target.kind == TargetKind::shared_library)
+          {
+            out << "target_link_options(" << generatedName << " PRIVATE";
+            for (const auto &option : policy.linkOptions)
+              out << " " << option;
+            out << ")\n";
+          }
+        };
+        out << "if (CMAKE_BUILD_TYPE STREQUAL \"Release\")\n";
+        emit_options("release");
+        out << "else()\n";
+        emit_options("debug");
+        out << "endif()\n";
       }
     }
   }

@@ -42,6 +42,8 @@ namespace vix::cli::project::native
         append_field(canonical, std::to_string(toolchain.executableSize));
         append_field(canonical, std::to_string(toolchain.executableMtimeTicks));
       }
+      if (!toolchain.buildEnvironmentIdentity.empty())
+        append_field(canonical, toolchain.buildEnvironmentIdentity);
       append_field(canonical, generator);
       append_field(canonical, vix::engine::sanitizer_mode_name(diagnosticMode));
       return sha256_hex(canonical).substr(0, 32);
@@ -203,6 +205,7 @@ namespace vix::cli::project::native
         << "compiler_target = " << toml_string(context.toolchain.compilerTarget) << "\n"
         << "cxx_standard_library = " << toml_string(context.toolchain.cxxStandardLibrary) << "\n"
         << "libstdcxx_abi = " << toml_string(context.toolchain.libstdcxxAbi) << "\n"
+        << "build_environment_identity = " << toml_string(context.toolchain.buildEnvironmentIdentity) << "\n"
         << "compiler_executable_stat_available = " << (context.toolchain.executableStatAvailable ? "true" : "false") << "\n"
         << "compiler_executable_size = " << context.toolchain.executableSize << "\n"
         << "compiler_executable_mtime_ticks = " << context.toolchain.executableMtimeTicks << "\n"

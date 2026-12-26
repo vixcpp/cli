@@ -1386,18 +1386,33 @@ namespace vix::commands::RunCommand::detail
         }
         const char *asan = ::getenv("ASAN_OPTIONS");
         const char *ubsan = ::getenv("UBSAN_OPTIONS");
-        if (!asan) command.environment.emplace_back("ASAN_OPTIONS",
+        if (directLaunch->diagnosticMode == DiagnosticMode::Thread && !::getenv("TSAN_OPTIONS"))
+          command.environment.emplace_back("TSAN_OPTIONS",
+              "halt_on_error=1:second_deadlock_stack=1:history_size=7:color=never");
+        if (!asan && (directLaunch->diagnosticMode == DiagnosticMode::Address ||
+                      directLaunch->diagnosticMode == DiagnosticMode::AddressUndefined))
+          command.environment.emplace_back("ASAN_OPTIONS",
             "abort_on_error=1:halt_on_error=1:print_stacktrace=1:"
 #ifndef __APPLE__
             "detect_leaks=1:"
 #endif
             "symbolize=1:fast_unwind_on_malloc=0:strict_init_order=1:"
             "check_initialization_order=1:color=never");
-        if (!ubsan) command.environment.emplace_back("UBSAN_OPTIONS",
+        if (!ubsan && (directLaunch->diagnosticMode == DiagnosticMode::Undefined ||
+                       directLaunch->diagnosticMode == DiagnosticMode::AddressUndefined))
+          command.environment.emplace_back("UBSAN_OPTIONS",
             "halt_on_error=1:print_stacktrace=1:color=never");
         if (!reportPrefix.empty())
           for (const char *name : {"ASAN_OPTIONS", "UBSAN_OPTIONS", "TSAN_OPTIONS"})
           {
+            const bool active = std::strcmp(name, "ASAN_OPTIONS") == 0
+                ? (directLaunch->diagnosticMode == DiagnosticMode::Address ||
+                   directLaunch->diagnosticMode == DiagnosticMode::AddressUndefined)
+                : std::strcmp(name, "UBSAN_OPTIONS") == 0
+                    ? (directLaunch->diagnosticMode == DiagnosticMode::Undefined ||
+                       directLaunch->diagnosticMode == DiagnosticMode::AddressUndefined)
+                    : directLaunch->diagnosticMode == DiagnosticMode::Thread;
+            if (!active) continue;
             const char *previous = ::getenv(name);
             std::string value = previous ? previous : "";
             if (value.empty())
@@ -1406,7 +1421,23 @@ namespace vix::commands::RunCommand::detail
                   command.environment.end(), [&](const auto &entry) { return entry.first == name; });
               if (base != command.environment.end()) value = base->second;
             }
-            value += ":log_path=" + reportPrefix + ":color=never";
+            const auto hasOption = [&](std::string_view key)
+            {
+              std::size_t start = 0;
+              while (start < value.size())
+              {
+                const auto end = value.find(':', start);
+                const std::string_view entry{value.data() + start,
+                    (end == std::string::npos ? value.size() : end) - start};
+                if (entry.starts_with(key) && entry.size() > key.size() &&
+                    entry[key.size()] == '=') return true;
+                if (end == std::string::npos) break;
+                start = end + 1;
+              }
+              return false;
+            };
+            if (!hasOption("log_path")) value += ":log_path=" + reportPrefix;
+            if (!hasOption("color")) value += ":color=never";
             auto base = std::find_if(command.environment.begin(), command.environment.end(),
                 [&](const auto &entry) { return entry.first == name; });
             if (base != command.environment.end()) base->second = std::move(value);

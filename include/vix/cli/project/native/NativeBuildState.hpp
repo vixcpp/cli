@@ -21,6 +21,7 @@ namespace vix::cli::project::native
     bool executableStatAvailable{false};
     std::string cxxStandardLibrary;
     std::string libstdcxxAbi;
+    std::string buildEnvironmentIdentity{};
   };
 
   struct NativeBuildStateContext

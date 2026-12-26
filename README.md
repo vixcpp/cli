@@ -59,6 +59,8 @@ The complete native distribution format contains the CLI, its matching native SD
 
 Development Run, Dev and Test enable supported sanitizers automatically on Linux and macOS. On Windows the default MSVC toolchain does not accept those sanitizer options, so automatic sanitizers are off. An explicit sanitizer request still requires a compatible GCC or Clang toolchain and fails during configuration if the selected compiler cannot provide it.
 
+For Vix-owned GCC and Clang builds, Debug defaults to `-O0 -g` and Release defaults to `-O3 -DNDEBUG`. Debug ThreadSanitizer uses `-O1`; an explicit sanitizer in Release keeps Release optimization and adds debug information for symbolization. Supported explicit compiler options can override profile defaults. External CMake projects retain their own compiler flags, sanitizer settings, and linker selection. For external CMake builds, Vix uses the compiler's default linker unless `vix build --linker-mode=mold` or `--linker-mode=lld` explicitly selects one. The `--linker` argument group remains available for raw linker arguments in single-source builds.
+
 Publishing requires a valid `vix.package.toml`, Registry publishing configuration, and credentials supplied through the configured environment variable. A successful command reports that the Registry accepted the submission; that message does not by itself guarantee public indexing or website discoverability.
 
 ## Documentation

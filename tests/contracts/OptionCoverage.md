@@ -33,6 +33,7 @@ listed as supported syntax.
 | build | `--cmake` |
 | build | `--compiler` |
 | build | `--linker` |
+| build | `--linker-mode` |
 | build | `--san` |
 | build | `--asan` |
 | build | `--ubsan` |

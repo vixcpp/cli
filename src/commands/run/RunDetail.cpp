@@ -164,8 +164,7 @@ namespace vix::commands::RunCommand::detail
           "fast_unwind_on_malloc=0:"
           "strict_init_order=1:"
           "check_initialization_order=1:"
-          "color=never:"
-          "quiet=1",
+          "color=never",
           0);
     }
 #endif

@@ -1,5 +1,7 @@
 #include <vix/cli/project/native/NativeBuildPlanner.hpp>
 
+#include <vix/cli/build/CompilationPolicy.hpp>
+#include <vix/cli/build/ToolIdentity.hpp>
 #include <vix/cli/project/native/CanonicalHash.hpp>
 #include <vix/cli/project/native/Validation.hpp>
 #include <vix/cli/project/native/SdkUsage.hpp>
@@ -114,6 +116,21 @@ namespace vix::cli::project::native
           material += value;
         material.push_back('\n');
       }
+      if (const char *linkFlags = vix::env::legacy::getenv("LDFLAGS");
+          linkFlags && *linkFlags)
+        material += std::string{"LDFLAGS="} + linkFlags + "\n";
+      const char *archiver = vix::env::legacy::getenv("AR");
+      material += "archiver_file=" + vix::cli::build::executable_file_identity(
+          archiver && *archiver ? archiver : "ar") + "\n";
+      std::string linker = "ld";
+      if (const char *flags = vix::env::legacy::getenv("LDFLAGS"); flags && *flags)
+        for (const auto &option : vix::engine::split_compile_command(flags))
+          if (option.rfind("-fuse-ld=", 0) == 0)
+          {
+            linker = vix::cli::build::linker_executable_name(
+                option.substr(sizeof("-fuse-ld=") - 1));
+          }
+      material += "linker_file=" + vix::cli::build::executable_file_identity(linker) + "\n";
       return material;
     }
 
@@ -136,24 +153,6 @@ namespace vix::cli::project::native
       if (kind == TargetKind::shared_library)
         return "lib" + name + ".so";
       return name;
-    }
-
-    std::vector<std::string> diagnostic_flags(vix::engine::SanitizerMode mode)
-    {
-      if (mode == vix::engine::SanitizerMode::None)
-        return {};
-      const char *flag =
-          mode == vix::engine::SanitizerMode::Address     ? "address"
-          : mode == vix::engine::SanitizerMode::Undefined ? "undefined"
-          : mode == vix::engine::SanitizerMode::Thread    ? "thread"
-                                                          : "address,undefined";
-      std::vector<std::string> result{"-g3", "-fno-omit-frame-pointer",
-                                      "-fno-optimize-sibling-calls",
-                                      std::string{"-fsanitize="} + flag};
-      if (mode == vix::engine::SanitizerMode::Undefined ||
-          mode == vix::engine::SanitizerMode::AddressUndefined)
-        result.push_back("-fno-sanitize-recover=all");
-      return result;
     }
 
     void append_requirements(const NativeProject &project,
@@ -252,6 +251,11 @@ namespace vix::cli::project::native
       return !ec;
     }
   } // namespace
+
+  std::string native_compiler_environment_identity()
+  {
+    return compiler_environment_identity();
+  }
 
   static NativeBuildPlan
   plan_native_project_impl(const NativeProject &project, const fs::path &projectRoot,
@@ -389,7 +393,8 @@ namespace vix::cli::project::native
       plan.issues.emplace_back("cannot initialize native Engine object cache");
       return plan;
     }
-    const auto sanitizer = diagnostic_flags(diagnostics);
+    const auto compilationPolicy =
+        vix::cli::build::resolve_gnu_compilation_policy(profile, diagnostics);
     std::map<std::string, fs::path> artifacts;
     std::map<std::string, fs::path> executionArtifacts;
     std::map<std::string, bool> dirtyTargets;
@@ -556,11 +561,11 @@ namespace vix::cli::project::native
             target.cxxStandard ? target.cxxStandard : project.cxxStandard;
         argv.push_back(standard == CxxStandard::cxx23 ? "-std=c++23"
                                                       : "-std=c++20");
-        argv.push_back(profile == "release" ? "-O3" : "-g");
+        argv.insert(argv.end(), compilationPolicy.compileOptions.begin(),
+                    compilationPolicy.compileOptions.end());
         if (target.kind == TargetKind::static_library ||
             target.kind == TargetKind::shared_library)
           argv.push_back("-fPIC");
-        argv.insert(argv.end(), sanitizer.begin(), sanitizer.end());
         std::set<std::string> seenIncludeDirectories;
         for (const auto &include : includes)
         {
@@ -831,7 +836,8 @@ namespace vix::cli::project::native
       else
       {
         linkArgv = {plan.compiler};
-        linkArgv.insert(linkArgv.end(), sanitizer.begin(), sanitizer.end());
+        linkArgv.insert(linkArgv.end(), compilationPolicy.linkOptions.begin(),
+                        compilationPolicy.linkOptions.end());
         if (target.kind == TargetKind::shared_library)
         {
           linkArgv.push_back("-shared");

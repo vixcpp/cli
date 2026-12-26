@@ -1538,6 +1538,9 @@ endif()
 add_test(NAME vix_cli_format_replacements COMMAND vix_cli_format_replacements_tests)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_test(NAME vix_cli_toolchain_consistency
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ToolchainConsistencyCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_toolchain_consistency PROPERTIES TIMEOUT 300)
   add_test(NAME vix_cli_format_command
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/FormattingCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_format_command PROPERTIES TIMEOUT 90 SKIP_RETURN_CODE 77)

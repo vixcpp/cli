@@ -2,6 +2,7 @@
 #include <vix/env/Legacy.hpp>
 #include <vix/cli/project/native/NativeBuildState.hpp>
 #include <vix/cli/project/native/NativeBuildPlanner.hpp>
+#include <vix/cli/build/CompilationPolicy.hpp>
 #include <vix/cli/project/native/CanonicalHash.hpp>
 
 #include <vix/cli/project/ProjectDiscovery.hpp>
@@ -19,6 +20,7 @@
 #include <vix/cli/project/native/RegistryDirectory.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/engine/Process.hpp>
+#include <vix/engine/CompileCommands.hpp>
 #include <vix/engine/Engine.hpp>
 #include <vix/engine/InterruptionScope.hpp>
 #include <vix/engine/Preset.hpp>
@@ -570,20 +572,22 @@ namespace vix::cli::project::native
       vix::engine::process::Command command;
       command.argv = std::move(argv);
       command.workingDirectory = cwd;
-      if (diagnosticMode == vix::engine::SanitizerMode::Thread)
+      if (diagnosticMode == vix::engine::SanitizerMode::Thread && !std::getenv("TSAN_OPTIONS"))
         command.environment.emplace_back("TSAN_OPTIONS", "halt_on_error=1:second_deadlock_stack=1:history_size=7:color=never");
       else
       {
         if (diagnosticMode == vix::engine::SanitizerMode::Undefined ||
             diagnosticMode == vix::engine::SanitizerMode::AddressUndefined)
+          if (!std::getenv("UBSAN_OPTIONS"))
           command.environment.emplace_back("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1:color=never");
         if (diagnosticMode == vix::engine::SanitizerMode::Address ||
             diagnosticMode == vix::engine::SanitizerMode::AddressUndefined)
+          if (!std::getenv("ASAN_OPTIONS"))
           command.environment.emplace_back("ASAN_OPTIONS", "abort_on_error=1:"
 #ifndef __APPLE__
             "detect_leaks=1:"
 #endif
-            "symbolize=1:allocator_may_return_null=1:fast_unwind_on_malloc=0:strict_init_order=1:check_initialization_order=1:color=never:quiet=1");
+            "symbolize=1:allocator_may_return_null=1:fast_unwind_on_malloc=0:strict_init_order=1:check_initialization_order=1:color=never");
       }
       return command;
     }
@@ -887,9 +891,12 @@ namespace vix::cli::project::native
         diagnostic = "unknown build preset";
         return std::nullopt;
       }
+      auto contextToolchain = native_toolchain_identity(root);
+      contextToolchain.buildEnvironmentIdentity =
+          sha256_hex(native_compiler_environment_identity());
       const auto context = make_native_build_state_context(
           root, preset->buildType == "Release" ? "release" : "development",
-          native_platform_identity(), native_toolchain_identity(root),
+          native_platform_identity(), contextToolchain,
           preset->generator, diagnosticMode);
       prepared.configurationEvidence = native_build_context_metadata(context, {});
       prepared.sourceRoot = context.generatedSourceDir;
@@ -1318,8 +1325,11 @@ namespace vix::cli::project::native
           std::to_string(toolchain.executableSize) + ":" +
           std::to_string(toolchain.executableMtimeTicks);
       const std::string profile = preset->buildType == "Release" ? "release" : "debug";
+      auto contextToolchain = toolchain;
+      contextToolchain.buildEnvironmentIdentity =
+          sha256_hex(native_compiler_environment_identity());
       const auto context = make_native_build_state_context(
-          root, profile, native_platform_identity(), toolchain, "native-engine", diagnosticMode);
+          root, profile, native_platform_identity(), contextToolchain, "native-engine", diagnosticMode);
       if (clean && !reset_native_build_state_context(context, diagnostic))
         return failure(std::move(diagnostic), 1, NativeDevelopmentErrorCode::build_failure);
       const char *sdk = vix::env::legacy::getenv("VIX_SELECTED_SDK_PREFIX");
@@ -1330,6 +1340,48 @@ namespace vix::cli::project::native
       if (!plan.valid())
         return failure(plan.issues.empty() ? "native Engine planning failed" : plan.issues.front(),
                        2, NativeDevelopmentErrorCode::build_failure);
+      if (hooks && hooks->buildConfiguration)
+      {
+        const auto policy = vix::cli::build::resolve_gnu_compilation_policy(
+            profile, diagnosticMode);
+        const char *sanitizer =
+            diagnosticMode == vix::engine::SanitizerMode::Address ? "Address"
+            : diagnosticMode == vix::engine::SanitizerMode::Undefined ? "Undefined"
+            : diagnosticMode == vix::engine::SanitizerMode::Thread ? "Thread"
+            : diagnosticMode == vix::engine::SanitizerMode::AddressUndefined
+                ? "Address + Undefined" : "none";
+        std::string linker = "compiler default";
+        if (const char *flags = vix::env::legacy::getenv("LDFLAGS"); flags && *flags)
+          for (const auto &option : vix::engine::split_compile_command(flags))
+            if (option.rfind("-fuse-ld=", 0) == 0)
+              linker = option.substr(sizeof("-fuse-ld=") - 1) + " (LDFLAGS)";
+        std::ostringstream configuration;
+        configuration << "build configuration:\n"
+                      << "  compiler: " << toolchain.compilerPath << " ("
+                      << toolchain.compilerFamily << ' ' << toolchain.compilerVersion << ")\n"
+                      << "  target: " << toolchain.compilerTarget << "\n"
+                      << "  profile: " << (profile == "release" ? "Release" : "Debug") << "\n"
+                      << "  optimization: " << policy.compileOptions.front()
+                      << " (profile or sanitizer)\n"
+                      << "  NDEBUG: " << (profile == "release" ? "enabled" : "disabled") << "\n"
+                      << "  debug information: "
+                      << (profile == "debug" || diagnosticMode != vix::engine::SanitizerMode::None
+                              ? "enabled" : "not imposed") << "\n"
+                      << "  sanitizer: " << sanitizer << "\n"
+                      << "  linker: " << linker << "\n"
+                      << "  cache: " << (plan.tasks.empty() ? "HIT" : "REBUILD") << "\n";
+        for (const auto &candidate : backend.verified->project.targets)
+          for (const auto &artifact : plan.artifacts)
+            if (artifact.target == candidate.name)
+            {
+              const auto standard = candidate.cxxStandard
+                  ? candidate.cxxStandard : backend.verified->project.cxxStandard;
+              configuration << "  target standard: " << candidate.name << " C++"
+                            << (standard == CxxStandard::cxx23 ? "23" : "20") << "\n";
+            }
+        const auto description = configuration.str();
+        hooks->buildConfiguration(description);
+      }
       if (hooks && hooks->planReady) hooks->planReady(plan.tasks.size());
 
       vix::engine::ExecutionResult executed;

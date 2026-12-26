@@ -100,6 +100,7 @@ namespace vix::cli::project::native
     std::function<void(std::size_t)> planReady;
     std::function<void(std::size_t)> testPlanReady;
     std::function<void(std::size_t)> transferBytes;
+    std::function<void(std::string_view)> buildConfiguration;
     bool showInternalTaskIdentities{false};
     // Optional command-owned cancellation for observed test execution.
     std::atomic<bool> *stopRequested{nullptr};

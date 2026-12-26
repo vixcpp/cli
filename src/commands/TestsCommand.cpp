@@ -434,6 +434,9 @@ namespace
             : literal_ctest_filter(std::string(testPattern));
         vix::cli::project::native::NativeDevelopmentHooks hooks;
         hooks.showInternalTaskIdentities = false;
+        if (verbose)
+          hooks.buildConfiguration = [](std::string_view description)
+          { std::cerr << description; };
         hooks.stopRequested = &g_stop;
         vix::cli::util::OperationProgress buildProgress{"Building tests", std::cerr, quiet, verbose};
         if (!quiet && !verbose)

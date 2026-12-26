@@ -19,6 +19,8 @@
 #include <vix/cli/commands/helpers/TextHelpers.hpp>
 #include <vix/cli/commands/run/RunScriptHelpers.hpp>
 #include <vix/cli/commands/run/detail/DirectScriptRunner.hpp>
+#include <vix/cli/build/CompilationPolicy.hpp>
+#include <vix/cli/build/ToolIdentity.hpp>
 #include <vix/cli/util/Fs.hpp>
 #include <vix/cli/errors/RawLogDetectors.hpp>
 #include <vix/engine/DependencyFile.hpp>
@@ -497,12 +499,16 @@ namespace vix::commands::RunCommand::detail
     /**
      * @brief Detect the effective C++ standard used by direct script mode.
      */
-    std::string detect_cpp_standard(const ScriptProbeResult &probe)
+    std::string detect_cpp_standard(const ScriptProbeResult &probe,
+                                    const Options &opt)
     {
-      for (const auto &opt : probe.compileOpts)
+      for (auto it = opt.compilerArgs.rbegin(); it != opt.compilerArgs.rend(); ++it)
+        if (it->rfind("-std=", 0) == 0)
+          return it->substr(5);
+      for (const auto &compileOption : probe.compileOpts)
       {
-        if (opt.rfind("-std=", 0) == 0)
-          return opt.substr(5);
+        if (compileOption.rfind("-std=", 0) == 0)
+          return compileOption.substr(5);
       }
 
       return "c++20";
@@ -654,14 +660,14 @@ namespace vix::commands::RunCommand::detail
       const std::string compiler = resolve_executable_path(choose_cxx_compiler());
 
       DirectBuildFingerprint fp{};
-      fp.formatVersion = "4";
+      fp.formatVersion = "7";
       fp.vixVersion = vix_version_string();
 
       fp.compilerPath = compiler;
       fp.compilerVersion = compiler_version_string(compiler, opt);
       fp.targetTriple = compiler_target_triple(compiler, opt);
 
-      fp.cppStandard = detect_cpp_standard(probe);
+      fp.cppStandard = detect_cpp_standard(probe, opt);
       fp.buildMode = direct_build_mode_string(opt);
 
       fp.scriptPath = abs.string();
@@ -671,13 +677,33 @@ namespace vix::commands::RunCommand::detail
       fp.includeDirs = probe.includeDirs;
       fp.systemIncludeDirs = probe.systemIncludeDirs;
       fp.defines = probe.defines;
-      fp.compileOpts = probe.compileOpts;
+      fp.compileOpts = vix::cli::build::resolve_gnu_compilation_policy(
+          opt.preset == "release" ? "release" : "debug", opt.diagnosticMode).compileOptions;
+      fp.compileOpts.insert(fp.compileOpts.end(), probe.compileOpts.begin(),
+                            probe.compileOpts.end());
       fp.explicitCompilerArgs = opt.compilerArgs;
 
       fp.libDirs = probe.libDirs;
       fp.libs = probe.libs;
       fp.linkOpts = probe.linkOpts;
       fp.explicitLinkerArgs = opt.linkerArgs;
+      for (const char *name : {"PATH", "CPATH", "CPLUS_INCLUDE_PATH",
+                               "C_INCLUDE_PATH", "LIBRARY_PATH",
+                               "COMPILER_PATH", "GCC_EXEC_PREFIX"})
+      {
+        const char *value = vix::env::legacy::getenv(name);
+        fp.compilerEnvironment.emplace_back(std::string{name} + "=" +
+                                            (value ? value : ""));
+      }
+      std::string linkerTool = "ld";
+      for (const auto &option : opt.linkerArgs)
+        if (option.rfind("-fuse-ld=", 0) == 0)
+        {
+          linkerTool = vix::cli::build::linker_executable_name(
+              option.substr(sizeof("-fuse-ld=") - 1));
+        }
+      fp.compilerEnvironment.push_back("linker_file=" +
+          vix::cli::build::executable_file_identity(linkerTool));
 
       fp.depFingerprints = collect_dep_fingerprints(probe);
       if (probe.sdkUsage)
@@ -697,13 +723,8 @@ namespace vix::commands::RunCommand::detail
           dependencyHeaders.begin(),
           dependencyHeaders.end());
 
-      sort_unique(fp.includeDirs);
-      sort_unique(fp.systemIncludeDirs);
-      sort_unique(fp.defines);
-      sort_unique(fp.compileOpts);
-      sort_unique(fp.libDirs);
-      sort_unique(fp.libs);
-      sort_unique(fp.linkOpts);
+      // These lists are compiler and linker arguments. Their order, and even
+      // repeated entries, can affect the resulting artifact.
       sort_unique(fp.depFingerprints);
       sort_unique(fp.headerFingerprints);
 
@@ -740,6 +761,7 @@ namespace vix::commands::RunCommand::detail
       append_fingerprint_list(oss, "libs", fp.libs);
       append_fingerprint_list(oss, "link_opts", fp.linkOpts);
       append_fingerprint_list(oss, "explicit_linker_args", fp.explicitLinkerArgs);
+      append_fingerprint_list(oss, "compiler_environment", fp.compilerEnvironment);
 
       append_fingerprint_list(oss, "dep_fingerprints", fp.depFingerprints);
       append_fingerprint_list(oss, "header_fingerprints", fp.headerFingerprints);
@@ -1053,6 +1075,52 @@ namespace vix::commands::RunCommand::detail
           fingerprint_section(meta) ==
               serialize_direct_build_fingerprint(plan.fingerprint);
 
+      std::string optimization;
+      std::string optimizationOrigin = "profile";
+      bool ndebug = false;
+      bool debugInformation = false;
+      const auto inspect = [&](const std::vector<std::string> &options,
+                               std::string_view origin)
+      {
+        for (const auto &option : options)
+        {
+          if (option.rfind("-O", 0) == 0)
+          {
+            optimization = option;
+            optimizationOrigin = origin;
+          }
+          if (option == "-DNDEBUG" || option.rfind("-DNDEBUG=", 0) == 0)
+            ndebug = true;
+          else if (option == "-UNDEBUG")
+            ndebug = false;
+          if (option == "-g0") debugInformation = false;
+          else if (option == "-g" || option.rfind("-g", 0) == 0)
+            debugInformation = true;
+        }
+      };
+      inspect(plan.fingerprint.compileOpts, "profile or sanitizer");
+      inspect(plan.fingerprint.explicitCompilerArgs, "CLI");
+      const char *sanitizer =
+          opt.diagnosticMode == DiagnosticMode::Address ? "Address"
+          : opt.diagnosticMode == DiagnosticMode::Undefined ? "Undefined"
+          : opt.diagnosticMode == DiagnosticMode::Thread ? "Thread"
+          : opt.diagnosticMode == DiagnosticMode::AddressUndefined ? "Address + Undefined"
+                                                          : "none";
+      std::string linker = "compiler default";
+      for (const auto &option : opt.linkerArgs)
+        if (option.rfind("-fuse-ld=", 0) == 0)
+          linker = option.substr(sizeof("-fuse-ld=") - 1) + " (CLI)";
+      std::cerr << "build configuration:\n"
+                << "  compiler: " << plan.fingerprint.compilerPath << "\n"
+                << "  compiler identity: " << plan.fingerprint.compilerVersion << "\n"
+                << "  target: " << plan.fingerprint.targetTriple << "\n"
+                << "  profile: " << (opt.preset == "release" ? "Release" : "Debug") << "\n"
+                << "  standard: " << plan.fingerprint.cppStandard << "\n"
+                << "  optimization: " << optimization << " (" << optimizationOrigin << ")\n"
+                << "  NDEBUG: " << (ndebug ? "enabled" : "disabled") << "\n"
+                << "  debug information: " << (debugInformation ? "enabled" : "disabled") << "\n"
+                << "  sanitizer: " << sanitizer << "\n"
+                << "  linker: " << linker << "\n";
       std::cerr << "script strategy: direct\n";
       std::cerr << "cache key: " << plan.cacheKey << "\n";
       std::cerr << "cache dir: " << plan.cacheDir.string() << "\n";
@@ -1096,8 +1164,11 @@ namespace vix::commands::RunCommand::detail
       if (!hasStd)
         argv.push_back("-std=c++20");
 
-      if (opt.preset == "release")
-        argv.insert(argv.end(), {"-O3", "-DNDEBUG"});
+      const auto compilationPolicy =
+          vix::cli::build::resolve_gnu_compilation_policy(
+              opt.preset == "release" ? "release" : "debug", opt.diagnosticMode);
+      argv.insert(argv.end(), compilationPolicy.compileOptions.begin(),
+                  compilationPolicy.compileOptions.end());
 
       // --- Vix runtime fast path ---
       // If vix is installed (~/.vix/include + ~/.vix/lib/libvix.a), link directly
@@ -1168,31 +1239,11 @@ namespace vix::commands::RunCommand::detail
       for (const auto &compilerArg : opt.compilerArgs)
         argv.push_back(compilerArg);
 
+      argv.insert(argv.end(), compilationPolicy.linkOptions.begin(),
+                  compilationPolicy.linkOptions.end());
+
       for (const auto &linkerArg : opt.linkerArgs)
         argv.push_back(linkerArg);
-
-      const bool san = want_any_sanitizer(opt.diagnosticMode);
-
-      if (san)
-      {
-        if (opt.diagnosticMode == DiagnosticMode::Thread)
-        {
-          argv.insert(argv.end(), {"-fsanitize=thread", "-O1", "-g", "-fno-omit-frame-pointer"});
-        }
-        else if (opt.diagnosticMode == DiagnosticMode::Undefined)
-        {
-          argv.insert(argv.end(), {"-fsanitize=undefined", "-g", "-fno-sanitize-recover=all"});
-        }
-        else if (opt.diagnosticMode == DiagnosticMode::Address)
-        {
-          argv.insert(argv.end(), {"-fsanitize=address", "-fno-omit-frame-pointer", "-g"});
-        }
-        else
-        {
-          argv.insert(argv.end(), {"-fsanitize=address,undefined", "-fno-omit-frame-pointer",
-                                   "-fno-sanitize-recover=all", "-g"});
-        }
-      }
 
       for (const auto &dir : plan.probe.libDirs)
         argv.push_back("-L" + dir);
@@ -1527,6 +1578,21 @@ namespace vix::commands::RunCommand::detail
   {
     if (compileStarted) *compileStarted = false;
     std::error_code ec;
+    const fs::path selectedCompiler{plan.fingerprint.compilerPath};
+    if (!fs::is_regular_file(selectedCompiler, ec) || ec)
+    {
+      error("Selected C++ compiler is unavailable: " + selectedCompiler.string());
+      return 2;
+    }
+    const std::string compilerName = selectedCompiler.filename().string();
+    if (compilerName == "cl" || compilerName == "cl.exe" ||
+        compilerName.starts_with("clang-cl"))
+    {
+      error("Selected C++ compiler does not support the GCC/Clang options used by direct builds: " +
+            selectedCompiler.string());
+      return 2;
+    }
+    ec.clear();
     fs::create_directories(plan.cacheDir, ec);
 
     if (ec)
@@ -1534,10 +1600,6 @@ namespace vix::commands::RunCommand::detail
       error("Failed to create direct script cache directory.");
       return 1;
     }
-
-#ifndef _WIN32
-    apply_sanitizer_env_if_needed(opt.diagnosticMode);
-#endif
 
     const DirectScriptCacheState &cache = plan.cacheState;
 
@@ -1700,6 +1762,7 @@ namespace vix::commands::RunCommand::detail
     launch.arguments.insert(launch.arguments.end(), opt.runArgs.begin(), opt.runArgs.end());
     launch.cwd = normalize_cwd_if_needed(opt.cwd);
     launch.verboseEvidence = opt.verbose;
+    launch.diagnosticMode = opt.diagnosticMode;
     if (plan.probe.sdkUsage)
       for (const auto &[name, library] :
            plan.probe.sdkUsage->managedLibraries)

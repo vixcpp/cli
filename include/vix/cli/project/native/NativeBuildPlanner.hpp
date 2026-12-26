@@ -65,6 +65,8 @@ namespace vix::cli::project::native
     [[nodiscard]] bool valid() const noexcept { return issues.empty(); }
   };
 
+  [[nodiscard]] std::string native_compiler_environment_identity();
+
   // Plans validated package-free native manifest targets into Engine tasks.
   [[nodiscard]] NativeBuildPlan plan_native_project(
       const NativeProject &project, const std::filesystem::path &projectRoot,

@@ -383,6 +383,7 @@ namespace
     launch.arguments.insert(launch.arguments.end(), opt.runArgs.begin(), opt.runArgs.end());
     launch.cwd = vix::commands::RunCommand::detail::normalize_cwd_if_needed(opt.cwd);
     launch.verboseEvidence = opt.verbose;
+    launch.diagnosticMode = opt.diagnosticMode;
     const LiveRunResult rr =
         vix::commands::RunCommand::detail::run_cmd_live_filtered_capture(
             runCmd,
@@ -610,6 +611,9 @@ namespace vix::commands::RunCommand
 
         vix::cli::project::native::NativeDevelopmentHooks buildHooks;
         buildHooks.showInternalTaskIdentities = false;
+        if (opt.verbose)
+          buildHooks.buildConfiguration = [](std::string_view description)
+          { std::cerr << description; };
         vix::cli::util::OperationProgress buildProgress{"Building", std::cerr, opt.quiet, opt.verbose,
                                                         false, false};
         if (!opt.quiet && !opt.verbose)
@@ -985,6 +989,9 @@ namespace vix::commands::RunCommand
         {
           vix::cli::project::native::NativeDevelopmentHooks hooks;
           hooks.showInternalTaskIdentities = false;
+          if (opt.verbose)
+            hooks.buildConfiguration = [](std::string_view description)
+            { std::cerr << description; };
           vix::cli::util::OperationProgress buildProgress{"Building", std::cerr, opt.quiet, opt.verbose,
                                                           false, false};
           hooks.launch = [&opt, &buildProgress](const std::vector<std::string> &argv,
@@ -997,6 +1004,7 @@ namespace vix::commands::RunCommand
             launch.arguments[0] = fs::absolute(argv[0]).string();
             launch.cwd = childDirectory.string();
             launch.verboseEvidence = opt.verbose;
+            launch.diagnosticMode = mode;
             const auto observed = run_cmd_live_filtered_capture(
                 {}, {}, true, effective_timeout_sec(opt), want_any_sanitizer(mode),
                 false, {}, {}, &launch);

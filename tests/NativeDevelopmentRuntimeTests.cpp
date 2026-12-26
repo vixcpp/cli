@@ -784,13 +784,13 @@ namespace
     Root root;
     fs::create_directories(root.path);
     const NativeToolchainIdentity gcc13{
-      "/usr/bin/x86_64-linux-gnu-g++-13", "gcc", "13.3.0", "x86_64-linux-gnu", 123456, 987654, true, "libstdc++", "1"};
+      "/usr/bin/x86_64-linux-gnu-g++-13", "gcc", "13.3.0", "x86_64-linux-gnu", 123456, 987654, true, "libstdc++", "1", ""};
     const NativeToolchainIdentity sameGcc13{
-      "/usr/bin/x86_64-linux-gnu-g++-13", "gcc", "13.3.0", "x86_64-linux-gnu", 123456, 987654, true, "libstdc++", "1"};
+      "/usr/bin/x86_64-linux-gnu-g++-13", "gcc", "13.3.0", "x86_64-linux-gnu", 123456, 987654, true, "libstdc++", "1", ""};
     const NativeToolchainIdentity gcc14{
-      "/usr/bin/x86_64-linux-gnu-g++-13", "gcc", "14.1.0", "x86_64-linux-gnu", 123456, 987654, true, "libstdc++", "1"};
+      "/usr/bin/x86_64-linux-gnu-g++-13", "gcc", "14.1.0", "x86_64-linux-gnu", 123456, 987654, true, "libstdc++", "1", ""};
     const NativeToolchainIdentity gcc13OtherTarget{
-      "/usr/bin/x86_64-linux-gnu-g++-13", "gcc", "13.3.0", "aarch64-linux-gnu", 123456, 987654, true, "libstdc++", "1"};
+      "/usr/bin/x86_64-linux-gnu-g++-13", "gcc", "13.3.0", "aarch64-linux-gnu", 123456, 987654, true, "libstdc++", "1", ""};
     const auto normal = make_native_build_state_context(
       root.path, "development", "x86_64-linux-gnu", gcc13, "Ninja",
       vix::engine::SanitizerMode::None);
@@ -813,7 +813,7 @@ namespace
       root.path, "development", "x86_64-linux-gnu", gcc13OtherTarget, "Ninja",
       vix::engine::SanitizerMode::None);
     const NativeToolchainIdentity clang{
-      "/usr/bin/clang++", "clang", "18.1.0", "x86_64-unknown-linux-gnu", 111000, 987654, true, "libstdc++", "1"};
+      "/usr/bin/clang++", "clang", "18.1.0", "x86_64-unknown-linux-gnu", 111000, 987654, true, "libstdc++", "1", ""};
     const auto otherCompiler = make_native_build_state_context(
       root.path, "development", "x86_64-linux-gnu", clang, "Ninja",
       vix::engine::SanitizerMode::None);

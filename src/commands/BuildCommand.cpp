@@ -2145,12 +2145,12 @@ namespace vix::commands::BuildCommand
         {
           o.useCache = false;
         }
-        else if (a == "--linker")
+        else if (a == "--linker" || a == "--linker-mode")
         {
           auto v = util::take_value(args, i);
           if (!v)
           {
-            error("Missing value for --linker <auto|default|mold|lld>");
+            error("Missing value for --linker-mode <auto|default|mold|lld>");
             exitCode = 2;
             return o;
           }
@@ -2158,19 +2158,19 @@ namespace vix::commands::BuildCommand
           const auto parsed = util::parse_linker_mode(*v);
           if (!parsed)
           {
-            error("Invalid value for --linker: " + std::string(*v), vix::cli::diagnostics::Category::runtime, std::cerr, {"Valid: auto, default, mold, lld"});
+            error("Invalid value for --linker-mode: " + std::string(*v), vix::cli::diagnostics::Category::runtime, std::cerr, {"Valid: auto, default, mold, lld"});
             exitCode = 2;
             return o;
           }
           o.linker = *parsed;
         }
-        else if (a.rfind("--linker=", 0) == 0)
+        else if (a.rfind("--linker=", 0) == 0 || a.rfind("--linker-mode=", 0) == 0)
         {
-          const std::string v = a.substr(std::string("--linker=").size());
+          const std::string v = a.substr(a.find('=') + 1);
           const auto parsed = util::parse_linker_mode(v);
           if (!parsed)
           {
-            error("Invalid value for --linker: " + v, vix::cli::diagnostics::Category::runtime, std::cerr, {"Valid: auto, default, mold, lld"});
+            error("Invalid value for --linker-mode: " + v, vix::cli::diagnostics::Category::runtime, std::cerr, {"Valid: auto, default, mold, lld"});
             exitCode = 2;
             return o;
           }
@@ -2480,7 +2480,10 @@ namespace vix::commands::BuildCommand
       process::Plan plan = layout.plan;
 
       plan.launcher = detect_launcher(opt);
-      plan.fastLinkerFlag = detect_fast_linker_flag(opt);
+      // An external CMake project owns its linker selection. The presence of
+      // mold or lld on PATH must not silently alter its configuration.
+      plan.fastLinkerFlag = opt.linker == process::LinkerMode::Auto
+          ? std::nullopt : detect_fast_linker_flag(opt);
       plan.projectFingerprint =
           util::compute_cmake_config_fingerprint(plan.cmakeSourceDir);
 
@@ -5427,6 +5430,8 @@ namespace vix::commands::BuildCommand
           normalized.push_back("--dir"); normalized.push_back(args[++i]); continue;
         }
         if (arg.rfind("--dir=", 0) == 0) { if (arg.size() == 6) { error("Missing value for --dir", vix::cli::diagnostics::Category::arguments); return false; } normalized.push_back(arg); continue; }
+        if (take_option_value("--linker-mode")) continue;
+        if (arg == "--linker-mode" || arg.rfind("--linker-mode=", 0) == 0) return false;
         if (take_option_value("-m", "--cmake", true) ||
             take_option_value("-c", "--compiler-arg", true) ||
             take_option_value("-l", "--linker-arg", true) ||
@@ -5570,6 +5575,14 @@ namespace vix::commands::BuildCommand
       error("--compiler-arg and --linker-arg are available only for a single .cpp source file.");
       return 2;
     }
+    if (!externalCmakeProject &&
+        (opt.linker == process::LinkerMode::Mold ||
+         opt.linker == process::LinkerMode::Lld))
+    {
+      error("--linker-mode is supported only for external CMake builds; native and single-source builds cannot apply it consistently.",
+            vix::cli::diagnostics::Category::toolchain);
+      return 2;
+    }
     const auto diagnosticProjectKind = opt.singleCpp
         ? vix::cli::commands::DiagnosticProjectKind::StandaloneCpp
         : (!projectLocation.success()
@@ -5582,6 +5595,18 @@ namespace vix::commands::BuildCommand
         opt.preset == "release",
         diagnosticProjectKind,
         diagnosticRequest);
+    if (externalCmakeProject &&
+        (opt.linker == process::LinkerMode::Mold ||
+         opt.linker == process::LinkerMode::Lld))
+    {
+      const auto selected = vix::engine::select_fast_linker(opt.linker);
+      if (!selected.selected())
+      {
+        error("Requested linker is unavailable: " + selected.reason,
+              vix::cli::diagnostics::Category::toolchain);
+        return 2;
+      }
+    }
     if (!opt.singleCpp && projectLocation.success() &&
         projectLocation.location->system == vix::cli::project::ProjectSystem::cmake &&
         opt.sanitizerMode != process::SanitizerMode::None)
@@ -5674,6 +5699,9 @@ namespace vix::commands::BuildCommand
           {
             vix::cli::project::native::NativeDevelopmentHooks hooks;
             hooks.showInternalTaskIdentities = false;
+            if (verbose)
+              hooks.buildConfiguration = [](std::string_view description)
+              { std::cerr << description; };
             vix::cli::util::OperationProgress progress{"Building", std::cout, quiet, verbose};
             if (!quiet && !verbose)
             {
@@ -6650,6 +6678,7 @@ namespace vix::commands::BuildCommand
     out << "  -m, --cmake <args...>    Configure arguments for external CMake projects\n";
     out << "  -c, --compiler <args...> Compiler arguments for one source file\n";
     out << "  -l, --linker <args...>   Linker arguments for one source file\n";
+    out << "  --linker-mode <mode>    Select default, mold, or lld for external CMake builds\n";
     out << "  Groups end at another group or Vix option; use -c=<arg> for collisions.\n";
     out << "\nDiagnostics:\n";
     out << "  Diagnostics are off by default; select a mode explicitly.\n";

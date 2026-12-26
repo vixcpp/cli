@@ -303,6 +303,7 @@ namespace vix::commands::RunCommand::detail
     std::vector<std::string> libs;
     std::vector<std::string> linkOpts;
     std::vector<std::string> explicitLinkerArgs;
+    std::vector<std::string> compilerEnvironment;
 
     std::vector<std::string> depFingerprints;
     std::vector<std::string> headerFingerprints;
@@ -396,6 +397,7 @@ namespace vix::commands::RunCommand::detail
     std::string cwd;
     bool verboseEvidence = false;
     bool lineBufferedVixOutput = false; // legacy script child environment only
+    DiagnosticMode diagnosticMode = DiagnosticMode::None;
     std::vector<std::string> runtimeLibraryDirs;
   };
 

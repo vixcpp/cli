@@ -12,6 +12,7 @@
  *
  */
 #include <vix/cli/commands/run/detail/ScriptCMake.hpp>
+#include <vix/cli/build/CompilationPolicy.hpp>
 #include <vix/cli/commands/run/detail/ScriptProbe.hpp>
 #include <vix/env/Legacy.hpp>
 
@@ -818,49 +819,50 @@ namespace vix::commands::RunCommand::detail
 
     void append_sanitizer_runtime_block(std::string &s, const std::string &targetName)
     {
-      append_line(s, "if (VIX_ENABLE_SANITIZERS AND NOT MSVC)");
-      append_line(s, "  if (VIX_SANITIZER_MODE STREQUAL \"tsan\")");
-      append_line(s, "    message(STATUS \"Sanitizers: TSan enabled\")");
-      append_line(s, "    target_compile_options(" + targetName + " PRIVATE");
-      append_line(s, "      -O1 -g3");
-      append_line(s, "      -fno-omit-frame-pointer");
-      append_line(s, "      -fsanitize=thread");
-      append_line(s, "    )");
-      append_line(s, "    target_link_options(" + targetName + " PRIVATE -fsanitize=thread)");
-      append_line(s, "  elseif (VIX_SANITIZER_MODE STREQUAL \"asan\")");
-      append_line(s, "    message(STATUS \"Sanitizers: ASan enabled\")");
-      append_line(s, "    target_compile_options(" + targetName + " PRIVATE");
-      append_line(s, "      -O1 -g3");
-      append_line(s, "      -fno-omit-frame-pointer");
-      append_line(s, "      -fsanitize=address");
-      append_line(s, "    )");
-      append_line(s, "    target_link_options(" + targetName + " PRIVATE -fsanitize=address)");
-      append_line(s, "  elseif (VIX_SANITIZER_MODE STREQUAL \"ubsan\")");
-      append_line(s, "    message(STATUS \"Sanitizers: UBSan enabled\")");
-      append_line(s, "    target_compile_options(" + targetName + " PRIVATE");
-      append_line(s, "      -O0 -g3");
-      append_line(s, "      -fno-omit-frame-pointer");
-      append_line(s, "      -fsanitize=undefined");
-      append_line(s, "      -fno-sanitize-recover=all");
-      append_line(s, "    )");
-      append_line(s, "    target_link_options(" + targetName + " PRIVATE -fsanitize=undefined)");
+      const auto emit = [&](std::string_view profile, vix::engine::SanitizerMode mode)
+      {
+        const auto policy = vix::cli::build::resolve_gnu_compilation_policy(profile, mode);
+        std::string compile = "      target_compile_options(" + targetName + " PRIVATE";
+        for (const auto &option : policy.compileOptions)
+          compile += " " + option;
+        append_line(s, compile + ")");
+        if (!policy.linkOptions.empty())
+        {
+          std::string link = "      target_link_options(" + targetName + " PRIVATE";
+          for (const auto &option : policy.linkOptions)
+            link += " " + option;
+          append_line(s, link + ")");
+        }
+      };
+      const auto emit_profile = [&](std::string_view profile)
+      {
+        append_line(s, "    if (VIX_ENABLE_SANITIZERS)");
+        append_line(s, "      if (VIX_SANITIZER_MODE STREQUAL \"tsan\")");
+        emit(profile, vix::engine::SanitizerMode::Thread);
+        append_line(s, "      elseif (VIX_SANITIZER_MODE STREQUAL \"asan\")");
+        emit(profile, vix::engine::SanitizerMode::Address);
+        append_line(s, "      elseif (VIX_SANITIZER_MODE STREQUAL \"ubsan\")");
+        emit(profile, vix::engine::SanitizerMode::Undefined);
+        append_line(s, "      elseif (VIX_SANITIZER_MODE STREQUAL \"asan_ubsan\")");
+        emit(profile, vix::engine::SanitizerMode::AddressUndefined);
+        append_line(s, "      else()");
+        append_line(s, "        message(FATAL_ERROR \"Unsupported Vix sanitizer mode\")");
+        append_line(s, "      endif()");
+        append_line(s, "    else()");
+        emit(profile, vix::engine::SanitizerMode::None);
+        append_line(s, "    endif()");
+      };
+      append_line(s, "if (VIX_ENABLE_SANITIZERS AND NOT CMAKE_CXX_COMPILER_ID MATCHES \"^(GNU|Clang|AppleClang)$\")");
+      append_line(s, "  message(FATAL_ERROR \"Vix sanitizers require a qualified GCC or Clang compiler\")");
+      append_line(s, "endif()");
+      append_line(s, "if (CMAKE_CXX_COMPILER_ID MATCHES \"^(GNU|Clang|AppleClang)$\")");
+      append_line(s, "  if (CMAKE_BUILD_TYPE STREQUAL \"Release\")");
+      emit_profile("release");
       append_line(s, "  else()");
-      append_line(s, "    message(STATUS \"Sanitizers: ASan+UBSan enabled\")");
-      append_line(s, "    target_compile_options(" + targetName + " PRIVATE");
-      append_line(s, "      -O1 -g3");
-      append_line(s, "      -fno-omit-frame-pointer");
-      append_line(s, "      -fsanitize=address,undefined");
-      append_line(s, "      -fno-sanitize-recover=all");
-      append_line(s, "    )");
-      append_line(s, "    target_link_options(" + targetName + " PRIVATE -fsanitize=address,undefined)");
-      append_line(s, "    target_compile_definitions(" + targetName + " PRIVATE VIX_ASAN_QUIET=1)");
+      emit_profile("debug");
       append_line(s, "  endif()");
       append_line(s, "endif()");
       append_line(s);
-
-      append_line(s, "if (UNIX AND NOT APPLE)");
-      append_line(s, "  target_compile_options(" + targetName + " PRIVATE -g)");
-      append_line(s, "endif()");
     }
 
   } // namespace
@@ -954,12 +956,8 @@ namespace vix::commands::RunCommand::detail
     }
 
     append_target_compile_definitions(s, targetName, cf.defines);
-    append_target_compile_options(s, targetName, cf.compileOpts);
-    append_explicit_target_options(s, "target_compile_options", targetName, compilerArgs);
     append_target_link_directories(s, targetName, lf.libDirs);
     append_target_link_libraries_block(s, targetName, lf.libs);
-    append_target_link_options(s, targetName, lf.linkOpts);
-    append_explicit_target_options(s, "target_link_options", targetName, linkerArgs);
     append_base_warning_and_platform_flags(s, targetName);
 
     if (!effectiveUseVixRuntime)
@@ -972,6 +970,10 @@ namespace vix::commands::RunCommand::detail
     }
 
     append_sanitizer_runtime_block(s, targetName);
+    append_target_compile_options(s, targetName, cf.compileOpts);
+    append_explicit_target_options(s, "target_compile_options", targetName, compilerArgs);
+    append_target_link_options(s, targetName, lf.linkOpts);
+    append_explicit_target_options(s, "target_link_options", targetName, linkerArgs);
 
     append_line(s, "message(STATUS \"Vix script fallback mode: external non-Vix libraries are not auto-guessed\")");
     append_line(s, "message(STATUS \"If link fails, pass an explicit linker argument, for example: vix run file.cpp --linker-arg=-lfmt\")");

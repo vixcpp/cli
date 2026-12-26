@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -57,12 +58,14 @@ namespace
   struct ScriptedRegistrySource final : RegistryPackageContentSource
   {
     std::string canonicalBytes;
+    std::function<void()> onAcquire;
     std::optional<RegistryPackageContentRequest> requested;
     int calls{0};
     RegistryPackageContentSourceResult acquire(const RegistryContentLocation &,
       const RegistryPackageContentRequest &request) override
     {
       ++calls;
+      if (onAcquire) onAcquire();
       requested = request;
       return {RegistryPackageContentSourceStatus::available, canonicalBytes, {}};
     }
@@ -442,6 +445,71 @@ namespace
     assert(read_file(root.path / "vix.toml") == originalManifest);
     assert(read_file(root.path / "vix.lock") == originalLock);
   }
+
+  void changed_prepared_graph_fails_before_acquisition_test()
+  {
+    TempRoot root;
+    const auto state = make_project_state();
+    write_file(root.path / "vix.toml", state.manifestBytes);
+    write_file(root.path / "vix.lock", state.lockBytes);
+    const auto directory = build_registry_directory({});
+    assert(directory.valid());
+    CountingRegistrySource registry;
+    CountingGitSource git;
+    FilesystemPackageContentStore store{root.path / "store"};
+    FilesystemPackageContentStore::VerificationSession session{store};
+
+    auto expectedProject = state.project;
+    expectedProject.name = "previous-project-name";
+    const auto manifestMismatch = install_native_project_packages(root.path,
+      AcquisitionMode::online, *directory.value, registry, git, store,
+      root.path / ".vix" / "packages", &session, &expectedProject, &state.lock);
+    assert(!manifestMismatch.valid());
+    assert(manifestMismatch.issues.front().code == NativePackageInstallIssueCode::lock_stale);
+
+    auto expectedLock = state.lock;
+    std::get<RegistryLockNode>(expectedLock.nodes.front()).contentDigest =
+      "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const auto lockMismatch = install_native_project_packages(root.path,
+      AcquisitionMode::online, *directory.value, registry, git, store,
+      root.path / ".vix" / "packages", &session, &state.project, &expectedLock);
+    assert(!lockMismatch.valid());
+    assert(lockMismatch.issues.front().code == NativePackageInstallIssueCode::lock_stale);
+    assert(registry.calls == 0 && git.calls == 0);
+    assert(!fs::exists(root.path / ".vix" / "packages"));
+  }
+
+  void manifest_mutation_during_acquisition_fails_before_materialization_test()
+  {
+    for (const bool changeLock : {false, true})
+    {
+      TempRoot root;
+      const auto state = make_project_state();
+      write_file(root.path / "vix.toml", state.manifestBytes);
+      write_file(root.path / "vix.lock", state.lockBytes);
+      const auto directory = build_registry_directory({RegistryDefinition{"vix", {{"file:///mirror"}},
+        {{"file:///mirror"}}}});
+      assert(directory.valid());
+      const auto canonical = canonicalize_package_content_tree(state.tree);
+      assert(canonical.valid());
+      ScriptedRegistrySource registry;
+      registry.canonicalBytes = *canonical.canonicalBytes;
+      registry.onAcquire = [&]()
+      {
+        const auto path = root.path / (changeLock ? "vix.lock" : "vix.toml");
+        write_file(path, (changeLock ? state.lockBytes : state.manifestBytes) +
+          "\n# changed during acquisition\n");
+      };
+      CountingGitSource git;
+      FilesystemPackageContentStore store{root.path / "store"};
+      const auto result = install_native_project_packages(root.path, AcquisitionMode::online,
+        *directory.value, registry, git, store, root.path / ".vix" / "packages");
+      assert(!result.valid());
+      assert(result.issues.front().code == NativePackageInstallIssueCode::lock_stale);
+      assert(registry.calls == 1 && git.calls == 0);
+      assert(!fs::exists(root.path / ".vix" / "packages"));
+    }
+  }
 }
 
 int main()
@@ -457,4 +525,6 @@ int main()
   invalid_lock_is_rejected_before_sources();
   online_registry_content_uses_exact_lock_and_admits_p10p();
   online_git_content_uses_exact_locked_commit();
+  changed_prepared_graph_fails_before_acquisition_test();
+  manifest_mutation_during_acquisition_fails_before_materialization_test();
 }

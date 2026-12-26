@@ -640,6 +640,7 @@ target_include_directories(vix_cli_native_filesystem_package_content_store_tests
 target_include_directories(vix_cli_native_filesystem_package_content_store_tests SYSTEM PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
+target_link_libraries(vix_cli_native_filesystem_package_content_store_tests PRIVATE Threads::Threads)
 add_test(NAME vix_cli_native_filesystem_package_content_store_tests
   COMMAND vix_cli_native_filesystem_package_content_store_tests)
 
@@ -660,6 +661,7 @@ target_include_directories(vix_cli_native_package_materialization_tests PRIVATE
 target_include_directories(vix_cli_native_package_materialization_tests SYSTEM PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
+target_link_libraries(vix_cli_native_package_materialization_tests PRIVATE Threads::Threads)
 add_test(NAME vix_cli_native_package_materialization_tests
   COMMAND vix_cli_native_package_materialization_tests)
 

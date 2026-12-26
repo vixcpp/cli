@@ -4,6 +4,8 @@
 #include <cerrno>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -22,6 +24,7 @@
 #endif
 
 #include <vix/cli/project/native/CanonicalHash.hpp>
+#include "PackageVerificationMetrics.hpp"
 
 namespace vix::cli::project::native
 {
@@ -68,12 +71,13 @@ namespace vix::cli::project::native
         error = ec.message();
         return false;
       }
-      fs::create_directories(absolute, ec);
-      if (ec)
+      (void)fs::create_directories(absolute, ec);
+      if (ec && ec != std::errc::file_exists)
       {
         error = ec.message();
         return false;
       }
+      ec.clear();
       const auto status = fs::symlink_status(absolute, ec);
       if (ec || fs::is_symlink(status) || !fs::is_directory(status))
       {
@@ -212,16 +216,36 @@ namespace vix::cli::project::native
     };
 
     enum class ObjectReadState { missing, valid, corrupt, io_error };
+
+#ifdef __linux__
+    std::optional<PackageContentFileObservation> observe_file(const fs::path &path)
+    {
+      struct stat value{};
+      if (::lstat(path.c_str(), &value) != 0 || !S_ISREG(value.st_mode)) return std::nullopt;
+      return PackageContentFileObservation{
+        static_cast<std::uint64_t>(value.st_dev),
+        static_cast<std::uint64_t>(value.st_ino),
+        static_cast<std::uint64_t>(value.st_mode),
+        static_cast<std::uint64_t>(value.st_size),
+        static_cast<std::int64_t>(value.st_mtim.tv_sec),
+        static_cast<std::int64_t>(value.st_mtim.tv_nsec),
+        static_cast<std::int64_t>(value.st_ctim.tv_sec),
+        static_cast<std::int64_t>(value.st_ctim.tv_nsec)};
+    }
+#endif
+
     struct ObjectRead
     {
       ObjectReadState state{ObjectReadState::missing};
       std::string bytes;
       std::string message;
       std::optional<CanonicalPackageTree> verifiedTree{};
+      std::optional<PackageContentFileObservation> observation{};
     };
 
     ObjectRead read_object(const fs::path &path, const PackageContentId &id)
     {
+      VIX_P10P_TIMER(readNs);
       std::error_code ec;
       const auto status = fs::symlink_status(path, ec);
       if (ec == std::errc::no_such_file_or_directory || status.type() == fs::file_type::not_found)
@@ -230,12 +254,20 @@ namespace vix::cli::project::native
       if (fs::is_symlink(status) || !fs::is_regular_file(status))
         return {ObjectReadState::corrupt, {}, "content object is not a regular non-symlink file"};
 
+#ifdef __linux__
+      const auto before = observe_file(path);
+      if (!before) return {ObjectReadState::io_error, {}, "cannot observe content object before reading"};
+#endif
+
       std::ifstream input(path, std::ios::binary);
       if (!input) return {ObjectReadState::io_error, {}, "cannot open content object"};
       std::string bytes{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
       if (input.bad()) return {ObjectReadState::io_error, {}, "cannot read complete content object"};
+      VIX_P10P_COUNT(canonicalReads);
+      VIX_P10P_ADD(canonicalBytes, bytes.size());
       // Reject corrupted storage before allocating a parsed tree. The parser then
       // proves exact canonical encoding; its result needs no third encoding/hash.
+      VIX_P10P_COUNT(packageObjectDigests);
       if (sha256_digest(bytes) != id.digest())
         return {ObjectReadState::corrupt, {}, "content object SHA-256 does not match its content ID"};
       auto parsed = parse_canonical_package_content(bytes);
@@ -245,7 +277,14 @@ namespace vix::cli::project::native
       if (*parsed.contentId != id)
         return {
             ObjectReadState::corrupt, {}, "content object SHA-256 does not match its content ID"};
+#ifdef __linux__
+      const auto after = observe_file(path);
+      if (!after || *after != *before)
+        return {ObjectReadState::io_error, {}, "content object changed during verification"};
+      return {ObjectReadState::valid, std::move(bytes), {}, std::move(parsed.tree), after};
+#else
       return {ObjectReadState::valid, std::move(bytes), {}, std::move(parsed.tree)};
+#endif
     }
 
     enum class PublishState { published, already_exists, failed };
@@ -392,6 +431,9 @@ namespace vix::cli::project::native
 
   PackageContentStoreResult FilesystemPackageContentStore::inspect(const PackageContentId &id) const
   {
+    VIX_P10P_COUNT(inspectRequests);
+    VIX_P10P_OBJECT(id.digest());
+    VIX_P10P_TIMER(inspectNs);
     if (!is_sha256_id(id))
       return {std::nullopt, {store_issue(PackageContentIssueCode::invalid_content_id, id,
         "persistent P10O objects require a SHA-256 content ID")}};
@@ -411,6 +453,7 @@ namespace vix::cli::project::native
   PersistentPackageContentReadResult FilesystemPackageContentStore::read_canonical_object(
     const PackageContentId &id) const
   {
+    VIX_P10P_OBJECT(id.digest());
     if (!is_sha256_id(id))
       return {std::nullopt, {store_issue(PackageContentIssueCode::invalid_content_id, id,
         "persistent P10O objects require a SHA-256 content ID")}};
@@ -428,7 +471,7 @@ namespace vix::cli::project::native
     switch (read.state)
     {
     case ObjectReadState::valid:
-      return {std::move(read.bytes), {}, std::move(read.verifiedTree)};
+      return {std::move(read.bytes), {}, std::move(read.verifiedTree), read.observation};
     case ObjectReadState::missing:
       return {std::nullopt, {store_issue(PackageContentIssueCode::package_content_unavailable, id,
         "verified package content is missing from P10P")}};
@@ -487,6 +530,7 @@ namespace vix::cli::project::native
     // Recheck immediately before publication; the stored payload is exactly
     // the P10O byte stream and remains streamable by format, even though this
     // implementation currently buffers it in memory.
+    VIX_P10P_COUNT(packageObjectDigests);
     if (sha256_digest(*canonical.canonicalBytes) != id.digest() ||
         !parse_canonical_package_content(*canonical.canonicalBytes).valid())
       return {false, {store_issue(PackageContentIssueCode::package_content_encoding_invalid, id,
@@ -505,5 +549,139 @@ namespace vix::cli::project::native
           "concurrently published object conflicts with verified content")}};
     }
     return {true, {}};
+  }
+
+  struct FilesystemPackageContentStore::VerificationSession::State
+  {
+    struct Entry
+    {
+      CanonicalPackageTree tree;
+      PackageContentFileObservation observation;
+      std::size_t encodedSize{0};
+    };
+    std::map<std::string, Entry> entries;
+    std::optional<CanonicalPackageTree> transientTree;
+    std::size_t retainedBytes{0};
+  };
+
+  FilesystemPackageContentStore::VerificationSession::VerificationSession(
+    FilesystemPackageContentStore &store) : store_(store), state_(std::make_unique<State>()) {}
+
+  FilesystemPackageContentStore::VerificationSession::~VerificationSession() = default;
+
+  FilesystemPackageContentStore::VerificationSession::ReadResult
+  FilesystemPackageContentStore::VerificationSession::read_verified_tree(const PackageContentId &id) const
+  {
+    auto &entries = state_->entries;
+    auto cached = entries.find(id.digest());
+    if (cached != entries.end())
+    {
+#ifdef __linux__
+      std::string error;
+      fs::path root;
+      if (prepare_root(store_.root_, root, error))
+      {
+        ContentFileLock lock{root / "content.lock"};
+        const auto path = object_path(root, id);
+        if (lock.valid() && prepare_managed_directory(root, path.parent_path(), error))
+        {
+          const auto current = observe_file(path);
+          if (current && *current == cached->second.observation)
+          {
+            VIX_P10P_COUNT(verifiedReuses);
+            return {&cached->second.tree, {}};
+          }
+        }
+      }
+#endif
+      state_->retainedBytes -= cached->second.encodedSize;
+      entries.erase(cached);
+    }
+
+    // A changed observation is reverified once; a contradictory or missing
+    // object fails through the store's normal integrity diagnostics.
+    for (unsigned attempt = 0; attempt < 2; ++attempt)
+    {
+      auto stored = store_.read_canonical_object(id);
+      if (!stored.valid()) return {nullptr, std::move(stored.issues)};
+      if (!stored.verifiedTree)
+        return {nullptr, {store_issue(PackageContentIssueCode::package_content_store_corrupt,
+          id, "verified content read returned no canonical tree")}};
+
+#ifdef __linux__
+      if (stored.observation)
+      {
+        std::string error;
+        fs::path root;
+        if (prepare_root(store_.root_, root, error))
+        {
+          ContentFileLock lock{root / "content.lock"};
+          const auto path = object_path(root, id);
+          if (lock.valid() && prepare_managed_directory(root, path.parent_path(), error))
+          {
+            const auto current = observe_file(path);
+            if (current && *current == *stored.observation)
+            {
+              constexpr std::size_t maximumRetainedBytes = 64u * 1024u * 1024u;
+              const auto size = stored.canonicalBytes->size();
+              if (size <= maximumRetainedBytes &&
+                  state_->retainedBytes <= maximumRetainedBytes - size)
+              {
+                auto [entry, inserted] = entries.emplace(id.digest(), State::Entry{
+                  std::move(*stored.verifiedTree), *stored.observation, size});
+                (void)inserted;
+                state_->retainedBytes += size;
+                return {&entry->second.tree, {}};
+              }
+              state_->transientTree = std::move(*stored.verifiedTree);
+              return {&*state_->transientTree, {}};
+            }
+          }
+        }
+      }
+      if (attempt == 0) continue;
+      return {nullptr, {store_issue(PackageContentIssueCode::package_content_store_io_error,
+        id, "content object changed after verification")}};
+#else
+      state_->transientTree = std::move(*stored.verifiedTree);
+      return {&*state_->transientTree, {}};
+#endif
+    }
+    return {nullptr, {store_issue(PackageContentIssueCode::package_content_store_io_error,
+      id, "content object could not be verified consistently")}};
+  }
+
+  PackageContentStoreResult FilesystemPackageContentStore::VerificationSession::inspect(
+    const PackageContentId &id) const
+  {
+    VIX_P10P_COUNT(inspectRequests);
+    VIX_P10P_OBJECT(id.digest());
+    VIX_P10P_TIMER(inspectNs);
+    auto read = read_verified_tree(id);
+    if (read.valid()) return {PackageContentAvailability::available, {}};
+    if (!read.issues.empty() &&
+        read.issues.front().code == PackageContentIssueCode::package_content_unavailable)
+      return {PackageContentAvailability::missing, {}};
+    if (!read.issues.empty() &&
+        read.issues.front().code == PackageContentIssueCode::package_content_store_corrupt)
+      return {PackageContentAvailability::corrupt, std::move(read.issues)};
+    return {std::nullopt, std::move(read.issues)};
+  }
+
+  PackageContentAdmissionResult FilesystemPackageContentStore::VerificationSession::admit(
+    const VerifiedPackageContent &content)
+  {
+    auto admitted = store_.admit(content);
+    if (admitted.valid())
+    {
+      const auto found = state_->entries.find(content.id().digest());
+      if (found != state_->entries.end())
+      {
+        state_->retainedBytes -= found->second.encodedSize;
+        state_->entries.erase(found);
+      }
+      state_->transientTree.reset();
+    }
+    return admitted;
   }
 } // namespace vix::cli::project::native

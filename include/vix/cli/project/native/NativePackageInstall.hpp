@@ -65,7 +65,10 @@ namespace vix::cli::project::native
     RegistryPackageContentSource &registrySource,
     GitPackageContentSource &gitSource,
     FilesystemPackageContentStore &store,
-    const std::filesystem::path &materializationRoot);
+    const std::filesystem::path &materializationRoot,
+    FilesystemPackageContentStore::VerificationSession *verificationSession = nullptr,
+    const NativeProject *expectedProject = nullptr,
+    const Lockfile *expectedLock = nullptr);
 
   [[nodiscard]] std::filesystem::path package_content_store_path();
   [[nodiscard]] std::filesystem::path package_materialization_root(

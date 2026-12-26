@@ -1,4 +1,5 @@
 #include <vix/cli/project/native/NativeDevelopmentRuntime.hpp>
+#include "PackageVerificationMetrics.hpp"
 #include <vix/env/Legacy.hpp>
 #include <vix/env/GetOr.hpp>
 #include <vix/env/Has.hpp>
@@ -37,6 +38,7 @@
 #include <exception>
 #include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <map>
 #include <regex>
 #include <set>
@@ -715,7 +717,12 @@ namespace vix::cli::project::native
             return std::nullopt;
           }
           FilesystemPackageContentStore store{storePath};
-          const auto plan = required_package_content(lock);
+          FilesystemPackageContentStore::VerificationSession verification{store};
+          const auto plan = [&]()
+          {
+            VIX_P10P_TIMER(planNs);
+            return required_package_content(lock);
+          }();
           if (!plan.valid())
           {
             diagnostic = "could not derive required content from valid lock";
@@ -725,7 +732,7 @@ namespace vix::cli::project::native
           bool registrySourceRequired = false;
           for (const auto &required : plan.required)
           {
-            const auto inspected = store.inspect(required.id);
+            const auto inspected = verification.inspect(required.id);
             if (!inspected.valid() || !inspected.value || *inspected.value == PackageContentAvailability::corrupt)
             {
               diagnostic = "locked P10P content is corrupt or cannot be inspected: " + required.id.digest();
@@ -772,7 +779,8 @@ namespace vix::cli::project::native
                                                                    std::chrono::steady_clock::now().time_since_epoch().count()));
           GitCliPackageContentSource gitSource{gitWorkRoot, runner};
           auto installed = install_native_project_packages(root, mode, *directory.value,
-                                                           registrySource, gitSource, store, package_materialization_root(root));
+                                                           registrySource, gitSource, store, package_materialization_root(root),
+                                                           &verification, &project, &lock);
           if (!installed.valid())
           {
             diagnostic = installed.issues.empty() ? "locked package preparation failed" : installed.issues.front().message;

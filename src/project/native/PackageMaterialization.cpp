@@ -1,4 +1,5 @@
 #include <vix/cli/project/native/PackageMaterialization.hpp>
+#include "PackageVerificationMetrics.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -92,9 +93,10 @@ namespace vix::cli::project::native
       if (ec == std::errc::no_such_file_or_directory || status.type() == fs::file_type::not_found)
       {
         ec.clear();
-        if (!fs::create_directory(path, ec) && ec != std::errc::file_exists)
+        (void)fs::create_directory(path, ec);
+        if (ec && ec != std::errc::file_exists)
         {
-          diagnostic = ec ? ec.message() : "could not create directory";
+          diagnostic = ec.message();
           return false;
         }
         ec.clear();
@@ -122,12 +124,13 @@ namespace vix::cli::project::native
         diagnostic = ec.message();
         return false;
       }
-      fs::create_directories(absolute, ec);
-      if (ec)
+      (void)fs::create_directories(absolute, ec);
+      if (ec && ec != std::errc::file_exists)
       {
         diagnostic = ec.message();
         return false;
       }
+      ec.clear();
       const auto status = fs::symlink_status(absolute, ec);
       if (ec || fs::is_symlink(status) || !fs::is_directory(status))
       {
@@ -381,25 +384,14 @@ namespace vix::cli::project::native
     };
   }
 
-  PackageMaterializationResult materialize_package_content(const PackageContentId &id,
-    const FilesystemPackageContentStore &store, const fs::path &destinationRoot)
+  static PackageMaterializationResult materialize_verified_tree(const PackageContentId &id,
+    const CanonicalPackageTree &tree, const fs::path &destinationRoot)
   {
-    auto stored = store.read_canonical_object(id);
-    if (!stored.valid())
-      return failure(issue(PackageMaterializationErrorCode::content_store_failure,
-        "could not read verified P10P package content", stored.issues));
-
-    // The concrete store has already validated exact canonical encoding and ID.
-    // Keep that owned snapshot alive while checking/writing the filesystem tree.
-    if (!stored.verifiedTree)
-      return failure(issue(PackageMaterializationErrorCode::invalid_content,
-                           "P10P read did not return a verified canonical tree"));
-
-    stored.canonicalBytes
-        .reset(); // The tree owns its bytes; materialization needs no encoded copy.
+    VIX_P10P_COUNT(materializationChecks);
+    VIX_P10P_TIMER(materializationNs);
     std::map<std::string, const CanonicalPackageEntry *> leaves;
     std::set<std::string> directories;
-    if (!expected_tree(*stored.verifiedTree, leaves, directories))
+    if (!expected_tree(tree, leaves, directories))
       return failure(issue(PackageMaterializationErrorCode::invalid_content,
         "canonical package content contains duplicate paths"));
 
@@ -446,8 +438,9 @@ namespace vix::cli::project::native
         "could not reserve a temporary sibling for package materialization"));
     staging.owned = true;
 
-    if (!create_stage_tree(staging.path, *stored.verifiedTree, directories, diagnostic))
+    if (!create_stage_tree(staging.path, tree, directories, diagnostic))
       return failure(issue(PackageMaterializationErrorCode::filesystem_failure, std::move(diagnostic)));
+    VIX_P10P_COUNT(materializationWrites);
 
     ec.clear();
     fs::rename(staging.path, finalPath, ec);
@@ -462,5 +455,36 @@ namespace vix::cli::project::native
     }
     staging.published = true;
     return {finalPath, PackageMaterializationState::materialized, {}};
+  }
+
+  PackageMaterializationResult materialize_package_content(const PackageContentId &id,
+    const FilesystemPackageContentStore &store, const fs::path &destinationRoot)
+  {
+    auto stored = store.read_canonical_object(id);
+    if (!stored.valid())
+      return failure(issue(PackageMaterializationErrorCode::content_store_failure,
+        "could not read verified P10P package content", stored.issues));
+    if (!stored.verifiedTree)
+      return failure(issue(PackageMaterializationErrorCode::invalid_content,
+        "P10P read did not return a verified canonical tree"));
+    stored.canonicalBytes.reset();
+    return materialize_verified_tree(id, *stored.verifiedTree, destinationRoot);
+  }
+
+  PackageMaterializationResult materialize_package_content(const PackageContentId &id,
+    const FilesystemPackageContentStore::VerificationSession &session,
+    const fs::path &destinationRoot)
+  {
+    auto stored = session.read_verified_tree(id);
+    if (!stored.valid())
+      return failure(issue(PackageMaterializationErrorCode::content_store_failure,
+        "could not read verified P10P package content", std::move(stored.issues)));
+    auto materialized = materialize_verified_tree(id, *stored.tree, destinationRoot);
+    if (!materialized.valid()) return materialized;
+    auto checked = session.read_verified_tree(id);
+    if (!checked.valid())
+      return failure(issue(PackageMaterializationErrorCode::content_store_failure,
+        "P10P content changed during package materialization", std::move(checked.issues)));
+    return materialized;
   }
 } // namespace vix::cli::project::native

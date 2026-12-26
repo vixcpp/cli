@@ -1,4 +1,5 @@
 #include <vix/cli/project/native/CanonicalHash.hpp>
+#include "PackageVerificationMetrics.hpp"
 
 #include <algorithm>
 #include <array>
@@ -214,6 +215,8 @@ namespace vix::cli::project::native
 
   std::string sha256_hex(std::string_view bytes)
   {
+    VIX_P10P_COUNT(digestComputations);
+    VIX_P10P_TIMER(hashNs);
     constexpr char hex[] = "0123456789abcdef";
     const auto digest = sha256_bytes(bytes);
     std::string output;
@@ -230,10 +233,16 @@ namespace vix::cli::project::native
   { return "sha256:" + sha256_hex(bytes); }
 
   std::string registry_node_id(const RegistryNodeIdentity &identity)
-  { return sha256_digest(canonical_registry_node_bytes(identity)); }
+  {
+    VIX_P10P_COUNT(nodeIdentityDigests);
+    return sha256_digest(canonical_registry_node_bytes(identity));
+  }
 
   std::string git_node_id(const GitNodeIdentity &identity)
-  { return sha256_digest(canonical_git_node_bytes(identity)); }
+  {
+    VIX_P10P_COUNT(nodeIdentityDigests);
+    return sha256_digest(canonical_git_node_bytes(identity));
+  }
 
   std::string canonical_root_requirements_bytes(const std::vector<RootRequirementDigestEntry> &requirements)
   {
@@ -250,5 +259,8 @@ namespace vix::cli::project::native
   }
 
   std::string root_requirements_digest(const std::vector<RootRequirementDigestEntry> &requirements)
-  { return sha256_digest(canonical_root_requirements_bytes(requirements)); }
+  {
+    VIX_P10P_COUNT(rootRequirementDigests);
+    return sha256_digest(canonical_root_requirements_bytes(requirements));
+  }
 } // namespace vix::cli::project::native

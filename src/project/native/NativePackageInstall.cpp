@@ -1,10 +1,14 @@
 #include <vix/cli/project/native/NativePackageInstall.hpp>
+#include "PackageVerificationMetrics.hpp"
 
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/project/native/MetadataStorage.hpp>
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -43,6 +47,15 @@ namespace vix::cli::project::native
       return std::move(*parsed.value);
     }
 
+    std::optional<std::string> read_snapshot(const fs::path &path)
+    {
+      std::ifstream input(path, std::ios::binary);
+      if (!input) return std::nullopt;
+      std::string bytes{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+      if (input.bad()) return std::nullopt;
+      return bytes;
+    }
+
   } // namespace
 
   NativePackageInstallParseResult parse_native_install_arguments(
@@ -64,8 +77,12 @@ namespace vix::cli::project::native
   NativePackageInstallResult install_native_project_packages(
     const fs::path &projectRoot, AcquisitionMode mode, const RegistryDirectory &registries,
     RegistryPackageContentSource &registrySource, GitPackageContentSource &gitSource,
-    FilesystemPackageContentStore &store, const fs::path &materializationRoot)
+    FilesystemPackageContentStore &store, const fs::path &materializationRoot,
+    FilesystemPackageContentStore::VerificationSession *verificationSession,
+    const NativeProject *expectedProject, const Lockfile *expectedLock)
   {
+    FilesystemPackageContentStore::VerificationSession localSession{store};
+    auto &session = verificationSession ? *verificationSession : localSession;
     NativePackageInstallResult result;
     const auto manifestPath = projectRoot / "vix.toml";
     if (!fs::is_regular_file(manifestPath))
@@ -74,7 +91,18 @@ namespace vix::cli::project::native
         "native project is required (vix.toml not found)");
       return result;
     }
-    const auto project = parse_native_manifest_file(manifestPath);
+    const auto manifestBefore = read_snapshot(manifestPath);
+    if (!manifestBefore)
+    {
+      add_issue(result, NativePackageInstallIssueCode::invalid_project, manifestPath.string(),
+        "vix.toml could not be read consistently");
+      return result;
+    }
+    const auto project = [&]()
+    {
+      VIX_P10P_TIMER(manifestLockNs);
+      return parse_native_manifest_file(manifestPath);
+    }();
     if (!project.valid())
     {
       add_issue(result, NativePackageInstallIssueCode::invalid_project, manifestPath.string(),
@@ -83,9 +111,14 @@ namespace vix::cli::project::native
     }
 
     const auto lockPath = projectRoot / "vix.lock";
+    const auto lockBefore = read_snapshot(lockPath);
     std::string lockDiagnostic;
     std::optional<Lockfile> lock;
-    if (fs::exists(lockPath)) lock = read_lock(lockPath, lockDiagnostic);
+    if (fs::exists(lockPath))
+    {
+      VIX_P10P_TIMER(manifestLockNs);
+      lock = read_lock(lockPath, lockDiagnostic);
+    }
     if (fs::exists(lockPath) && !lock)
     {
       add_issue(result, NativePackageInstallIssueCode::lock_invalid, lockPath.string(),
@@ -105,6 +138,22 @@ namespace vix::cli::project::native
       add_issue(result, code, lockPath.string(),
         std::string{"install requires a valid current lock; lock state is "} + lock_state_name(status.state) + detail);
       return result;
+    }
+
+    if (expectedProject && expectedLock)
+    {
+      const auto originalManifest = serialize_native_manifest(*expectedProject);
+      const auto currentManifest = serialize_native_manifest(*project.value);
+      const auto originalLock = serialize_lockfile(*expectedLock);
+      const auto currentLock = serialize_lockfile(*lock);
+      if (!originalManifest.valid() || !currentManifest.valid() || !originalLock.valid() ||
+          !currentLock.valid() || originalManifest.text != currentManifest.text ||
+          originalLock.text != currentLock.text)
+      {
+        add_issue(result, NativePackageInstallIssueCode::lock_stale, lockPath.string(),
+          "vix.toml or vix.lock changed during native package preparation");
+        return result;
+      }
     }
 
     const auto metadataPath = default_metadata_state_path();
@@ -150,7 +199,7 @@ namespace vix::cli::project::native
         }
     }
 
-    auto acquired = acquire_locked_package_content(*lock, mode, registries, registrySource, gitSource, store);
+    auto acquired = acquire_locked_package_content(*lock, mode, registries, registrySource, gitSource, session);
     if (!acquired.valid())
     {
       const auto &failure = acquired.issues.front();
@@ -180,7 +229,22 @@ namespace vix::cli::project::native
       return result;
     }
 
-    const auto plan = required_package_content(*lock);
+    const auto state_changed = [&]()
+    {
+      return read_snapshot(manifestPath) != manifestBefore || read_snapshot(lockPath) != lockBefore;
+    };
+    if (state_changed())
+    {
+      add_issue(result, NativePackageInstallIssueCode::lock_stale, lockPath.string(),
+        "vix.toml or vix.lock changed during native package preparation");
+      return result;
+    }
+
+    const auto plan = [&]()
+    {
+      VIX_P10P_TIMER(planNs);
+      return required_package_content(*lock);
+    }();
     if (!plan.valid())
     {
       add_issue(result, NativePackageInstallIssueCode::lock_invalid, lockPath.string(),
@@ -191,7 +255,7 @@ namespace vix::cli::project::native
     // been verified/admitted in P10P.
     for (const auto &required : plan.required)
     {
-      auto materialized = materialize_package_content(required.id, store, materializationRoot);
+      auto materialized = materialize_package_content(required.id, session, materializationRoot);
       if (!materialized.valid())
       {
         const auto message = materialized.issues.empty() ? "package materialization failed" :
@@ -205,6 +269,11 @@ namespace vix::cli::project::native
       result.materializations.push_back(std::move(materialized));
     }
     result.content = std::move(acquired.entries);
+    if (state_changed())
+    {
+      add_issue(result, NativePackageInstallIssueCode::lock_stale, lockPath.string(),
+        "vix.toml or vix.lock changed during native package preparation");
+    }
     return result;
   }
 

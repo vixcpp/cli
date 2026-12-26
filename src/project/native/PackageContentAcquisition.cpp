@@ -1,4 +1,5 @@
 #include <vix/cli/project/native/PackageContentAcquisition.hpp>
+#include "PackageVerificationMetrics.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -98,6 +99,7 @@ namespace vix::cli::project::native
       bool sawTransportFailure = false;
       for (const auto &location : definition->contentLocations)
       {
+        VIX_P10P_COUNT(sourceAcquisitions);
         const auto response = source.acquire(location, request);
         if (response.status == RegistryPackageContentSourceStatus::configuration_error ||
             response.status == RegistryPackageContentSourceStatus::payload_too_large)
@@ -176,6 +178,7 @@ namespace vix::cli::project::native
     {
       const GitPackageContentRequest request{node.normalizedRepository, node.repositoryRoot,
         node.commit, required.id};
+      VIX_P10P_COUNT(sourceAcquisitions);
       const auto response = source.acquire(request);
       if (response.status == PackageContentSourceStatus::unavailable)
         return failure(acquisition_issue(PackageContentAcquisitionIssueCode::package_content_source_unavailable,
@@ -198,7 +201,12 @@ namespace vix::cli::project::native
     GitPackageContentSource &gitSource,
     PackageContentStore &store)
   {
-    const auto plan = required_package_content(lockfile);
+    VIX_P10P_TIMER(acquisitionNs);
+    const auto plan = [&]()
+    {
+      VIX_P10P_TIMER(planNs);
+      return required_package_content(lockfile);
+    }();
     if (!plan.valid())
     {
       PackageContentAcquisitionIssue issue;

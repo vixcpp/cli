@@ -45,6 +45,11 @@ namespace vix::cli::project::native
     const PackageContentId &id,
     const FilesystemPackageContentStore &store,
     const std::filesystem::path &destinationRoot);
+
+  [[nodiscard]] PackageMaterializationResult materialize_package_content(
+    const PackageContentId &id,
+    const FilesystemPackageContentStore::VerificationSession &session,
+    const std::filesystem::path &destinationRoot);
 } // namespace vix::cli::project::native
 
 #endif // VIX_CLI_PROJECT_NATIVE_PACKAGE_MATERIALIZATION_HPP

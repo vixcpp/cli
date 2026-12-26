@@ -8,6 +8,7 @@
 #include <utility>
 
 #include <vix/cli/project/native/CanonicalHash.hpp>
+#include "PackageVerificationMetrics.hpp"
 
 namespace vix::cli::project::native
 {
@@ -244,6 +245,8 @@ namespace vix::cli::project::native
 
   CanonicalPackageContentResult canonicalize_package_content_tree(const CanonicalPackageTree &tree)
   {
+    VIX_P10P_COUNT(canonicalizationCalls);
+    VIX_P10P_TIMER(canonicalizationNs);
     CanonicalPackageContentResult result;
     std::vector<const CanonicalPackageEntry *> ordered;
     ordered.reserve(tree.entries.size());
@@ -312,6 +315,7 @@ namespace vix::cli::project::native
     std::string bytes{"VIX-PACKAGE-CONTENT-v1\n"};
     bytes += "entry-count=" + std::to_string(ordered.size()) + "\n";
     for (const auto *entry : ordered) append_entry(bytes, *entry);
+    VIX_P10P_COUNT(packageObjectDigests);
     auto id = PackageContentId::parse(sha256_digest(bytes));
     if (!id)
     {
@@ -326,6 +330,8 @@ namespace vix::cli::project::native
 
   CanonicalPackageContentParseResult parse_canonical_package_content(std::string_view bytes)
   {
+    VIX_P10P_COUNT(parseCalls);
+    VIX_P10P_TIMER(parseNs);
     CanonicalReader reader{bytes};
     if (!reader.consume("VIX-PACKAGE-CONTENT-v1\n") || !reader.consume("entry-count="))
       return invalid_encoding("canonical package content has an invalid domain or entry-count field");

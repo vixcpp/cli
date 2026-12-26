@@ -4,15 +4,19 @@
 #include <vix/cli/project/native/Validation.hpp>
 
 #include <algorithm>
+#include <barrier>
 #include <cassert>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -389,10 +393,196 @@ namespace
       { return issue.code == PackageContentIssueCode::package_content_store_corrupt && issue.digest == x.contentId->digest(); }));
     assert(serialize_lockfile(lock).text == lockBefore.text);
   }
+
+  void verification_session_rechecks_changed_objects_test()
+  {
+    TestRoot root{"session-observation"};
+    FilesystemPackageContentStore store{root.path()};
+    const CanonicalPackageTree tree{{file("include/value.hpp", "constexpr int value = 7;\n")}};
+    const auto content = canonical(tree);
+    assert(content.valid());
+    const auto id = *content.contentId;
+    const auto path = object_path(root.path(), id);
+    assert(store.admit(verify(tree, id)).valid());
+
+    FilesystemPackageContentStore::VerificationSession session{store};
+    assert(session.inspect(id).value == PackageContentAvailability::available);
+    assert(session.read_verified_tree(id).valid());
+    const auto originalTime = fs::last_write_time(path);
+    auto altered = *content.canonicalBytes;
+    altered.back() ^= 1;
+    write_bytes(path, altered);
+    fs::last_write_time(path, originalTime);
+    assert(fs::file_size(path) == content.canonicalBytes->size());
+    const auto rejected = session.inspect(id);
+    assert(rejected.value == PackageContentAvailability::corrupt);
+    assert(!session.read_verified_tree(id).valid());
+    assert(store.inspect(id).value == PackageContentAvailability::corrupt);
+
+    write_bytes(path, *content.canonicalBytes);
+    assert(session.inspect(id).value == PackageContentAvailability::available);
+    assert(session.read_verified_tree(id).valid());
+    fs::remove(path);
+    assert(session.inspect(id).value == PackageContentAvailability::missing);
+    assert(!session.read_verified_tree(id).valid());
+    write_bytes(path, *content.canonicalBytes);
+    assert(session.inspect(id).value == PackageContentAvailability::available);
+    assert(session.read_verified_tree(id).valid());
+    const auto outside = root.path() / "outside-object";
+    write_bytes(outside, *content.canonicalBytes);
+    fs::remove(path);
+    std::error_code ec;
+    fs::create_symlink(outside, path, ec);
+    if (!ec)
+    {
+      assert(session.inspect(id).value == PackageContentAvailability::corrupt);
+      fs::remove(path);
+      write_bytes(path, *content.canonicalBytes);
+      assert(session.inspect(id).value == PackageContentAvailability::available);
+    }
+  }
+
+  void simultaneous_admission_preserves_one_immutable_object_test()
+  {
+    TestRoot root{"concurrent-admission"};
+    const CanonicalPackageTree tree{{file("include/value.hpp", "same payload\n")}};
+    const auto content = canonical(tree);
+    assert(content.valid());
+    const auto verified = verify(tree, *content.contentId);
+    std::barrier start{3};
+    bool firstSucceeded = false;
+    bool secondSucceeded = false;
+    const auto admit = [&](bool &succeeded)
+    {
+      FilesystemPackageContentStore store{root.path()};
+      start.arrive_and_wait();
+      succeeded = store.admit(verified).valid();
+    };
+    std::thread first{admit, std::ref(firstSucceeded)};
+    std::thread second{admit, std::ref(secondSucceeded)};
+    start.arrive_and_wait();
+    first.join();
+    second.join();
+    assert(firstSucceeded && secondSucceeded);
+    FilesystemPackageContentStore store{root.path()};
+    assert(store.inspect(*content.contentId).value == PackageContentAvailability::available);
+    assert(read_bytes(object_path(root.path(), *content.contentId)) == *content.canonicalBytes);
+  }
+
+  void publication_failure_preserves_existing_content_test()
+  {
+    TestRoot root{"publication-failure"};
+    FilesystemPackageContentStore store{root.path()};
+    const CanonicalPackageTree preservedTree{{file("preserved.txt", "preserved\n")}};
+    const CanonicalPackageTree pendingTree{{file("pending.txt", "pending\n")}};
+    const auto preserved = canonical(preservedTree);
+    const auto pending = canonical(pendingTree);
+    assert(preserved.valid() && pending.valid());
+    assert(store.admit(verify(preservedTree, *preserved.contentId)).valid());
+
+    const auto pendingPath = object_path(root.path(), *pending.contentId);
+    auto temporary = pendingPath;
+    temporary += ".tmp";
+    fs::create_directories(temporary);
+    const auto rejected = store.admit(verify(pendingTree, *pending.contentId));
+    assert(!rejected.valid());
+    assert(!fs::exists(pendingPath));
+    assert(store.inspect(*preserved.contentId).value == PackageContentAvailability::available);
+
+    fs::remove(temporary);
+    assert(store.admit(verify(pendingTree, *pending.contentId)).valid());
+    assert(store.inspect(*pending.contentId).value == PackageContentAvailability::available);
+  }
+
+  void large_shared_digest_plans_one_verified_object_test()
+  {
+    TestRoot root{"shared-graph"};
+    const CanonicalPackageTree tree{{file("include/shared.hpp", "shared\n")}};
+    const auto content = canonical(tree);
+    assert(content.valid());
+    FilesystemPackageContentStore store{root.path()};
+    assert(store.admit(verify(tree, *content.contentId)).valid());
+
+    for (const unsigned count : {1u, 10u, 50u, 100u})
+    {
+      Lockfile lock;
+      std::vector<RootRequirementDigestEntry> entries;
+      const Version version{1, 0, 0, std::nullopt};
+      for (unsigned index = 0; index < count; ++index)
+      {
+        const auto alias = "pkg" + std::to_string(index);
+        const RegistryPackageIdentity identity{"vix", "scale", alias};
+        const NormalizedDeclaredRegistry declared{identity, ExactVersion{version}};
+        const auto nodeId = registry_node_id(RegistryNodeIdentity{identity, version});
+        entries.push_back({alias, declared});
+        lock.roots.push_back({alias, declared, nodeId});
+        lock.nodes.emplace_back(RegistryLockNode{nodeId, identity, version,
+          content.contentId->digest(), {}});
+      }
+      lock.rootRequirementsDigest = root_requirements_digest(entries);
+      std::sort(lock.nodes.begin(), lock.nodes.end(), [](const auto &left, const auto &right)
+      {
+        const auto id = [](const auto &node)
+        { return std::visit([](const auto &value) -> const std::string & { return value.id; }, node); };
+        return id(left) < id(right);
+      });
+      assert(validate_lockfile(lock).valid() && validate_lockfile_integrity(lock).valid());
+      const auto plan = required_package_content(lock);
+      assert(plan.valid() && plan.required.size() == 1);
+      assert(plan.required.front().nodeIds.size() == count);
+      FilesystemPackageContentStore::VerificationSession session{store};
+      assert(check_package_content_availability(lock, session).complete);
+      assert(session.read_verified_tree(*content.contentId).valid());
+    }
+  }
+
+  void distinct_object_scalability_test(std::size_t count, std::size_t payloadSize)
+  {
+    TestRoot root{"scale-distinct"};
+    FilesystemPackageContentStore store{root.path()};
+    std::vector<PackageContentId> ids;
+    ids.reserve(count);
+    std::string payload(payloadSize, 'x');
+    const auto started = std::chrono::steady_clock::now();
+    for (std::size_t index = 0; index < count; ++index)
+    {
+      const auto suffix = std::to_string(index);
+      const CanonicalPackageTree tree{{file("payload-" + suffix, payload)}};
+      const auto content = canonical(tree);
+      assert(content.valid());
+      assert(store.admit(verify(tree, *content.contentId)).valid());
+      ids.push_back(*content.contentId);
+    }
+    const auto admitted = std::chrono::steady_clock::now();
+    FilesystemPackageContentStore::VerificationSession session{store};
+    for (const auto &id : ids)
+      assert(session.inspect(id).value == PackageContentAvailability::available);
+    const auto inspected = std::chrono::steady_clock::now();
+    for (const auto &id : ids)
+      assert(session.read_verified_tree(id).valid());
+    const auto reused = std::chrono::steady_clock::now();
+    const auto milliseconds = [](const auto first, const auto last)
+    { return std::chrono::duration_cast<std::chrono::milliseconds>(last - first).count(); };
+    std::printf("objects=%zu payload_bytes=%zu admission_ms=%lld inspection_ms=%lld reuse_ms=%lld\n",
+      count, payloadSize,
+      static_cast<long long>(milliseconds(started, admitted)),
+      static_cast<long long>(milliseconds(admitted, inspected)),
+      static_cast<long long>(milliseconds(inspected, reused)));
+  }
 }
 
-int main()
+int main(int argc, char **argv)
 {
+  if (argc == 3 && std::string_view{argv[1]} == "--scale")
+  {
+    distinct_object_scalability_test(static_cast<std::size_t>(std::stoull(argv[2])), 256u * 1024u);
+    return 0;
+  }
+  if (argc == 3 && std::string_view{argv[1]} == "--large")
+  {
+    distinct_object_scalability_test(static_cast<std::size_t>(std::stoull(argv[2])), 9u * 1024u * 1024u);
+    return 0;
+  }
   static_assert(!std::is_default_constructible_v<VerifiedPackageContent>);
   durable_reopen_exact_payload_and_idempotence_test();
   multiple_instances_and_cross_context_reuse_test();
@@ -402,5 +592,9 @@ int main()
   temporary_and_symlink_object_test();
   canonical_roundtrip_and_lock_completeness_test();
   persistent_completeness_and_corruption_test();
+  verification_session_rechecks_changed_objects_test();
+  simultaneous_admission_preserves_one_immutable_object_test();
+  publication_failure_preserves_existing_content_test();
+  large_shared_digest_plans_one_verified_object_test();
   return 0;
 }

@@ -3,14 +3,18 @@
 #include <vix/cli/project/native/PackageMaterialization.hpp>
 
 #include <cassert>
+#include <barrier>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 using namespace vix::cli::project::native;
@@ -169,6 +173,78 @@ namespace
     assert(a.path->filename() == b.path->filename());
     assert(read_bytes(*a.path / "nested/file.txt") == read_bytes(*b.path / "nested/file.txt"));
   }
+
+  void session_materialization_rechecks_content_and_destination_test()
+  {
+    TempRoot storeRoot{"session-store"};
+    TempRoot outputRoot{"session-output"};
+    FilesystemPackageContentStore store{storeRoot.path};
+    const CanonicalPackageTree tree{{file("include/value.hpp", "original\n")}};
+    const auto content = canonical(tree);
+    admit_tree(store, content);
+    FilesystemPackageContentStore::VerificationSession session{store};
+    assert(session.inspect(*content.contentId).value == PackageContentAvailability::available);
+
+    auto first = materialize_package_content(*content.contentId, session, outputRoot.path);
+    assert(first.valid() && *first.state == PackageMaterializationState::materialized);
+    const auto installedFile = *first.path / "include/value.hpp";
+    const auto originalWriteTime = fs::last_write_time(installedFile);
+    auto reused = materialize_package_content(*content.contentId, session, outputRoot.path);
+    assert(reused.valid() && *reused.state == PackageMaterializationState::reused);
+    assert(fs::last_write_time(installedFile) == originalWriteTime);
+
+    write_bytes(installedFile, "tampered\n");
+    auto changedDestination = materialize_package_content(*content.contentId, session, outputRoot.path);
+    assert(!changedDestination.valid());
+    assert(changedDestination.issues.front().code == PackageMaterializationErrorCode::destination_conflict);
+    write_bytes(installedFile, "original\n");
+
+    const auto object = object_path(storeRoot.path, *content.contentId);
+    write_bytes(object, "corrupted object");
+    auto changedObject = materialize_package_content(*content.contentId, session, outputRoot.path);
+    assert(!changedObject.valid());
+    assert(changedObject.issues.front().code == PackageMaterializationErrorCode::content_store_failure);
+    write_bytes(object, *content.canonicalBytes);
+    assert(materialize_package_content(*content.contentId, session, outputRoot.path).valid());
+  }
+
+  void simultaneous_materialization_validates_published_content_test()
+  {
+    TempRoot storeRoot{"concurrent-store"};
+    TempRoot outputRoot{"concurrent-output"};
+    FilesystemPackageContentStore store{storeRoot.path};
+    const CanonicalPackageTree tree{{file("include/value.hpp", "shared\n")}};
+    const auto content = canonical(tree);
+    admit_tree(store, content);
+
+    std::barrier start{3};
+    bool firstSucceeded = false;
+    bool secondSucceeded = false;
+    std::string firstDiagnostic;
+    std::string secondDiagnostic;
+    const auto materialize = [&](bool &succeeded, std::string &diagnostic)
+    {
+      FilesystemPackageContentStore localStore{storeRoot.path};
+      FilesystemPackageContentStore::VerificationSession session{localStore};
+      start.arrive_and_wait();
+      const auto result = materialize_package_content(*content.contentId, session, outputRoot.path);
+      succeeded = result.valid();
+      if (!succeeded && !result.issues.empty()) diagnostic = result.issues.front().message;
+    };
+    std::thread first{materialize, std::ref(firstSucceeded), std::ref(firstDiagnostic)};
+    std::thread second{materialize, std::ref(secondSucceeded), std::ref(secondDiagnostic)};
+    start.arrive_and_wait();
+    first.join();
+    second.join();
+    if (!firstSucceeded || !secondSucceeded)
+      std::fprintf(stderr, "concurrent materialization failed: first=%s second=%s\n",
+        firstDiagnostic.c_str(), secondDiagnostic.c_str());
+    assert(firstSucceeded && secondSucceeded);
+    FilesystemPackageContentStore::VerificationSession session{store};
+    const auto checked = materialize_package_content(*content.contentId, session, outputRoot.path);
+    assert(checked.valid() && *checked.state == PackageMaterializationState::reused);
+    assert(read_bytes(*checked.path / "include/value.hpp") == "shared\n");
+  }
 }
 
 int main()
@@ -177,4 +253,6 @@ int main()
   missing_and_corrupt_p10p_test();
   invalid_tree_rejection_tests();
   corrupt_destination_and_reopen_test();
+  session_materialization_rechecks_content_and_destination_test();
+  simultaneous_materialization_validates_published_content_test();
 }

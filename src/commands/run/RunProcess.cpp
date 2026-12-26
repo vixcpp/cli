@@ -17,6 +17,9 @@
 #include <atomic>
 #include <mutex>
 #include <vix/env/Legacy.hpp>
+#include <vix/env/Get.hpp>
+#include <vix/env/GetOr.hpp>
+#include <vix/env/Has.hpp>
 #include <vix/cli/diagnostics/SanitizerEvidence.hpp>
 #include <memory>
 #include <vix/cli/diagnostics/SanitizerDiagnostic.hpp>
@@ -1360,8 +1363,7 @@ namespace vix::commands::RunCommand::detail
       command.mergeStdErr = false;
       if (!directLaunch->runtimeLibraryDirs.empty())
       {
-        const char *existing = ::getenv("LD_LIBRARY_PATH");
-        std::string libraryPath = existing ? existing : "";
+        std::string libraryPath = vix::env::get_or("LD_LIBRARY_PATH");
         for (const auto &directory : directLaunch->runtimeLibraryDirs)
         {
           if (!libraryPath.empty()) libraryPath.push_back(':');
@@ -1371,7 +1373,7 @@ namespace vix::commands::RunCommand::detail
       }
       if (directLaunch->lineBufferedVixOutput)
         command.environment.emplace_back("VIX_STDOUT_MODE", "line");
-      if (!::getenv("VIX_MODE")) command.environment.emplace_back("VIX_MODE", "run");
+      if (!vix::env::has("VIX_MODE")) command.environment.emplace_back("VIX_MODE", "run");
 
       std::unique_ptr<vix::cli::diagnostics::SanitizerReportDestination> reports;
       std::string reportPrefix;
@@ -1384,12 +1386,12 @@ namespace vix::commands::RunCommand::detail
           reports = std::make_unique<vix::cli::diagnostics::SanitizerReportDestination>(parent);
           if (reports->available()) reportPrefix = reports->log_prefix().string();
         }
-        const char *asan = ::getenv("ASAN_OPTIONS");
-        const char *ubsan = ::getenv("UBSAN_OPTIONS");
-        if (directLaunch->diagnosticMode == DiagnosticMode::Thread && !::getenv("TSAN_OPTIONS"))
+        const bool asanSet = vix::env::has("ASAN_OPTIONS");
+        const bool ubsanSet = vix::env::has("UBSAN_OPTIONS");
+        if (directLaunch->diagnosticMode == DiagnosticMode::Thread && !vix::env::has("TSAN_OPTIONS"))
           command.environment.emplace_back("TSAN_OPTIONS",
               "halt_on_error=1:second_deadlock_stack=1:history_size=7:color=never");
-        if (!asan && (directLaunch->diagnosticMode == DiagnosticMode::Address ||
+        if (!asanSet && (directLaunch->diagnosticMode == DiagnosticMode::Address ||
                       directLaunch->diagnosticMode == DiagnosticMode::AddressUndefined))
           command.environment.emplace_back("ASAN_OPTIONS",
             "abort_on_error=1:halt_on_error=1:print_stacktrace=1:"
@@ -1398,7 +1400,7 @@ namespace vix::commands::RunCommand::detail
 #endif
             "symbolize=1:fast_unwind_on_malloc=0:strict_init_order=1:"
             "check_initialization_order=1:color=never");
-        if (!ubsan && (directLaunch->diagnosticMode == DiagnosticMode::Undefined ||
+        if (!ubsanSet && (directLaunch->diagnosticMode == DiagnosticMode::Undefined ||
                        directLaunch->diagnosticMode == DiagnosticMode::AddressUndefined))
           command.environment.emplace_back("UBSAN_OPTIONS",
             "halt_on_error=1:print_stacktrace=1:color=never");
@@ -1413,8 +1415,8 @@ namespace vix::commands::RunCommand::detail
                        directLaunch->diagnosticMode == DiagnosticMode::AddressUndefined)
                     : directLaunch->diagnosticMode == DiagnosticMode::Thread;
             if (!active) continue;
-            const char *previous = ::getenv(name);
-            std::string value = previous ? previous : "";
+            const auto previous = vix::env::get(name);
+            std::string value = previous ? previous.value() : "";
             if (value.empty())
             {
               const auto base = std::find_if(command.environment.begin(),
@@ -1612,7 +1614,7 @@ namespace vix::commands::RunCommand::detail
     if (!setup.valid())
     {
       close_safe(stderrPipe[0]); close_safe(stderrPipe[1]);
-      error("Unable to create child setup evidence pipe");
+      vix::cli::style::error("Unable to create child setup evidence pipe");
       result.exitCode = 1; result.failureHandled = true;
       return result;
     }

@@ -174,23 +174,48 @@ runtime_source.write_text('''#include <cstdlib>
 #include <iostream>
 int main() {
   const char* value = std::getenv("ASAN_OPTIONS");
-  if (value) std::cout << value << "\\n";
+  std::cout << "ASAN_OPTIONS=" << (value ? value : "<absent>") << "\\n";
 }
 ''')
+sanitizer_environment = dict(os.environ)
+for option_name in ("ASAN_OPTIONS", "UBSAN_OPTIONS", "TSAN_OPTIONS"):
+    sanitizer_environment.pop(option_name, None)
 user_options = f"halt_on_error=0:color=always:log_path={ROOT / 'user-asan'}"
 runtime = run([runtime_source, "--asan"],
-              environment=dict(os.environ, ASAN_OPTIONS=user_options))
+              environment=dict(sanitizer_environment, ASAN_OPTIONS=user_options))
 assert user_options in runtime and runtime.count("log_path=") == 1, runtime
 runtime_first = run([runtime_source, "--asan", "--verbose"],
-                    environment=dict(os.environ, ASAN_OPTIONS=user_options))
+                    environment=dict(sanitizer_environment, ASAN_OPTIONS=user_options))
 runtime_binary = binary_from_verbose(runtime_first, "runtime_options")
 runtime_mtime = runtime_binary.stat().st_mtime_ns
 changed_runtime_options = user_options.replace("color=always", "color=never")
 runtime_warm = run([runtime_source, "--asan", "--verbose"],
-                   environment=dict(os.environ, ASAN_OPTIONS=changed_runtime_options))
+                   environment=dict(sanitizer_environment, ASAN_OPTIONS=changed_runtime_options))
 assert changed_runtime_options in runtime_warm
 assert "rebuild reason: cache hit" in runtime_warm, runtime_warm
 assert runtime_binary.stat().st_mtime_ns == runtime_mtime
+empty_runtime = run([runtime_source, "--asan"],
+                    environment=dict(sanitizer_environment, ASAN_OPTIONS=""))
+assert "ASAN_OPTIONS=" in empty_runtime and "abort_on_error=1" not in empty_runtime, empty_runtime
+
+native_runtime = ROOT / "native-runtime-options"
+native_runtime.mkdir()
+(native_runtime / "vix.toml").write_text('''format = 1
+[project]
+name = "runtime-options"
+[[targets]]
+name = "app"
+kind = "executable"
+sources = ["main.cpp"]
+''')
+(native_runtime / "main.cpp").write_text(runtime_source.read_text())
+native_default = run(["run", "--asan"], cwd=native_runtime,
+                     environment=sanitizer_environment)
+assert "ASAN_OPTIONS=abort_on_error=1" in native_default, native_default
+native_empty = run(["run", "--asan"], cwd=native_runtime,
+                   environment=dict(sanitizer_environment, ASAN_OPTIONS=""))
+assert "ASAN_OPTIONS=:log_path=" in native_empty, native_empty
+assert "abort_on_error=1" not in native_empty, native_empty
 
 fallback = ROOT / "cmake-backed-script"
 include = fallback / ".vix" / "deps" / "fixture.dep" / "include" / "fixture"

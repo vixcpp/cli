@@ -47,6 +47,7 @@ namespace vix::cli::build
   {
     if (compiler.empty()) return "unresolved-compiler-linker";
 #ifdef _WIN32
+    (void)linkOptions;
     return "compiler-selected:" + std::string{compiler} + ':' + std::string{selection};
 #else
     const std::string linker = linker_executable_name(selection);

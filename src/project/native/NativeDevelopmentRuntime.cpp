@@ -1,6 +1,7 @@
 #include <vix/cli/project/native/NativeDevelopmentRuntime.hpp>
 #include <vix/env/Legacy.hpp>
 #include <vix/env/GetOr.hpp>
+#include <vix/env/Has.hpp>
 #include <vix/cli/util/Fs.hpp>
 #include <vix/cli/project/native/NativeBuildState.hpp>
 #include <vix/cli/project/native/NativeBuildPlanner.hpp>
@@ -550,22 +551,26 @@ namespace vix::cli::project::native
       vix::engine::process::Command command;
       command.argv = std::move(argv);
       command.workingDirectory = cwd;
-      if (diagnosticMode == vix::engine::SanitizerMode::Thread && !std::getenv("TSAN_OPTIONS"))
+      if (diagnosticMode == vix::engine::SanitizerMode::Thread && !vix::env::has("TSAN_OPTIONS"))
         command.environment.emplace_back("TSAN_OPTIONS", "halt_on_error=1:second_deadlock_stack=1:history_size=7:color=never");
       else
       {
         if (diagnosticMode == vix::engine::SanitizerMode::Undefined ||
             diagnosticMode == vix::engine::SanitizerMode::AddressUndefined)
-          if (!std::getenv("UBSAN_OPTIONS"))
-          command.environment.emplace_back("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1:color=never");
+        {
+          if (!vix::env::has("UBSAN_OPTIONS"))
+            command.environment.emplace_back("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1:color=never");
+        }
         if (diagnosticMode == vix::engine::SanitizerMode::Address ||
             diagnosticMode == vix::engine::SanitizerMode::AddressUndefined)
-          if (!std::getenv("ASAN_OPTIONS"))
-          command.environment.emplace_back("ASAN_OPTIONS", "abort_on_error=1:"
+        {
+          if (!vix::env::has("ASAN_OPTIONS"))
+            command.environment.emplace_back("ASAN_OPTIONS", "abort_on_error=1:"
 #ifndef __APPLE__
             "detect_leaks=1:"
 #endif
             "symbolize=1:allocator_may_return_null=1:fast_unwind_on_malloc=0:strict_init_order=1:check_initialization_order=1:color=never");
+        }
       }
       return command;
     }

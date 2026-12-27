@@ -1000,10 +1000,6 @@ add_test(
     -P ${CMAKE_CURRENT_SOURCE_DIR}/RunTargetMigrationTest.cmake
 )
 
-file(GLOB VIX_RUNTIME_DIAGNOSTIC_RULE_SOURCES
-  "${CMAKE_CURRENT_SOURCE_DIR}/../src/errors/runtime/*.cpp"
-)
-
 file(GLOB VIX_COMPILER_DIAGNOSTIC_RULE_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/errors/rules/*.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/errors/template/*.cpp"
@@ -1016,7 +1012,6 @@ add_executable(vix_cli_runtime_diagnostics_tests
   ../src/errors/RawLogDetectors.cpp
   ../src/errors/ErrorPipeline.cpp
   ../src/errors/CodeFrame.cpp
-  ${VIX_RUNTIME_DIAGNOSTIC_RULE_SOURCES}
   ${VIX_COMPILER_DIAGNOSTIC_RULE_SOURCES}
 )
 

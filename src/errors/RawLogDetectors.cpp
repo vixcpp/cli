@@ -17,8 +17,6 @@
 #include <vix/env/Legacy.hpp>
 #include <vix/cli/errors/BuildFailureClassification.hpp>
 #include <vix/cli/errors/CompilerError.hpp>
-#include <vix/cli/errors/runtime/IRuntimeErrorRule.hpp>
-#include <vix/cli/errors/runtime/RuntimeRuleUtils.hpp>
 #include <vix/diagnostics/LinkerAnalysis.hpp>
 #include <vix/diagnostics/RuntimeAnalysis.hpp>
 
@@ -41,176 +39,26 @@ namespace vix::cli::errors
 {
   namespace
   {
-    char to_lower_ascii(unsigned char c) noexcept
+    // Source access is a frontend policy. Only the explicitly supplied source
+    // is read, with bounded text retention, for optional linker presentation.
+    std::optional<std::vector<std::string>> read_file_lines(const std::filesystem::path &path)
     {
-      return static_cast<char>(std::tolower(c));
-    }
-
-    bool icontains(std::string_view haystack, std::string_view needle) noexcept
-    {
-      if (needle.empty())
-        return true;
-
-      if (haystack.size() < needle.size())
-        return false;
-
-      for (std::size_t i = 0; i + needle.size() <= haystack.size(); ++i)
-      {
-        bool ok = true;
-
-        for (std::size_t j = 0; j < needle.size(); ++j)
-        {
-          const unsigned char a = static_cast<unsigned char>(haystack[i + j]);
-          const unsigned char b = static_cast<unsigned char>(needle[j]);
-
-          if (to_lower_ascii(a) != to_lower_ascii(b))
-          {
-            ok = false;
-            break;
-          }
-        }
-
-        if (ok)
-          return true;
-      }
-
-      return false;
-    }
-
-    bool log_looks_sanitized(const std::string &log) noexcept
-    {
-      return icontains(log, "AddressSanitizer") ||
-             icontains(log, "UndefinedBehaviorSanitizer") ||
-             icontains(log, "LeakSanitizer") ||
-             icontains(log, "ThreadSanitizer") ||
-             icontains(log, "MemorySanitizer") ||
-             (icontains(log, "==") && icontains(log, "==ABORTING"));
-    }
-
-    bool has_source_style_runtime_diagnostic(const std::string &log) noexcept
-    {
-      const std::string marker = "runtime error:";
-      std::size_t search = 0;
-
-      while (true)
-      {
-        const std::size_t markerPos = log.find(marker, search);
-        if (markerPos == std::string::npos)
-          return false;
-
-        const std::size_t lineStart = log.rfind('\n', markerPos);
-        const std::size_t prefixStart =
-            lineStart == std::string::npos ? 0 : lineStart + 1;
-        std::string_view prefix(
-            log.data() + prefixStart,
-            markerPos - prefixStart);
-
-        while (!prefix.empty() &&
-               std::isspace(static_cast<unsigned char>(prefix.back())) != 0)
-        {
-          prefix.remove_suffix(1);
-        }
-
-        if (!prefix.empty() && prefix.back() == ':')
-          prefix.remove_suffix(1);
-
-        const std::size_t columnSeparator = prefix.rfind(':');
-        if (columnSeparator != std::string_view::npos)
-        {
-          const std::string_view column =
-              prefix.substr(columnSeparator + 1);
-          const std::string_view beforeColumn =
-              prefix.substr(0, columnSeparator);
-          const std::size_t lineSeparator = beforeColumn.rfind(':');
-
-          if (lineSeparator != std::string_view::npos)
-          {
-            const std::string_view line =
-                beforeColumn.substr(lineSeparator + 1);
-            const bool lineIsNumeric =
-                !line.empty() &&
-                std::all_of(
-                    line.begin(),
-                    line.end(),
-                    [](unsigned char character)
-                    {
-                      return std::isdigit(character) != 0;
-                    });
-            const bool columnIsNumeric =
-                !column.empty() &&
-                std::all_of(
-                    column.begin(),
-                    column.end(),
-                    [](unsigned char character)
-                    {
-                      return std::isdigit(character) != 0;
-                    });
-
-            if (lineIsNumeric && columnIsNumeric)
-              return true;
-          }
-        }
-
-        search = markerPos + marker.size();
-      }
-    }
-
-    bool has_recognized_sanitizer_runtime_diagnostic(
-        const std::string &log) noexcept
-    {
-      return log_looks_sanitized(log) ||
-             has_source_style_runtime_diagnostic(log);
-    }
-
-    bool has_authoritative_division_by_zero_evidence(
-        const std::string &log,
-        const RuntimeCrashEvidence &evidence) noexcept
-    {
-      if (evidence.terminatedBySignal && evidence.termSignal == SIGFPE)
-        return true;
-
-      if (!has_recognized_sanitizer_runtime_diagnostic(log))
-        return false;
-
-      return icontains(log, "division by zero") ||
-             icontains(log, "divide by zero") ||
-             icontains(log, "integer division by zero");
-    }
-
-    bool runtime_technical_details_enabled()
-    {
-      const char *level = vix::env::legacy::getenv("VIX_LOG_LEVEL");
-
-      if (level == nullptr || *level == '\0')
-        return false;
-
-      std::string value(level);
-
-      for (char &character : value)
-      {
-        character = static_cast<char>(
-            std::tolower(
-                static_cast<unsigned char>(character)));
-      }
-
-      return value == "debug" || value == "trace";
-    }
-
-    std::vector<std::string> split_lines(const std::string &text)
-    {
+      std::ifstream input(path, std::ios::binary);
+      if (!input) return std::nullopt;
       std::vector<std::string> lines;
-      std::istringstream input(text);
       std::string line;
-
-      while (std::getline(input, line))
-        lines.push_back(line);
-
+      std::size_t bytes = 0;
+      char c;
+      while (input.get(c))
+      {
+        if (++bytes > 1024 * 1024 || lines.size() >= 16384 || c == '\0') return std::nullopt;
+        if (c == '\n') { lines.push_back(std::move(line)); line.clear(); }
+        else line += c;
+      }
+      if (input.bad()) return std::nullopt;
+      if (!line.empty()) lines.push_back(std::move(line));
       return lines;
     }
-
-    static std::optional<std::vector<std::string>> read_file_lines(const std::filesystem::path &path)
-    { return runtime::read_file_lines(path); }
-
 
     std::string trim_linker_text(std::string text)
     {
@@ -453,272 +301,6 @@ namespace vix::cli::errors
       return true;
     }
 
-    std::vector<std::unique_ptr<runtime::IRuntimeErrorRule>> make_runtime_rules()
-    {
-      std::vector<std::unique_ptr<runtime::IRuntimeErrorRule>> rules;
-
-      rules.push_back(runtime::makeThreadJoinableRule());
-      rules.push_back(runtime::makeDataRaceRule());
-      rules.push_back(runtime::makeDeadlockRule());
-      rules.push_back(runtime::makeConditionVariableMisuseRule());
-      rules.push_back(runtime::makeMutexMisuseRule());
-      rules.push_back(runtime::makeFuturePromiseRule());
-      rules.push_back(runtime::makeThreadCreationFailureRule());
-      rules.push_back(runtime::makeDetachedThreadLifetimeRule());
-      rules.push_back(runtime::makeEmptyContainerFrontBackRule());
-      rules.push_back(runtime::makeOutOfRangeAccessRule());
-      rules.push_back(runtime::makeInvalidIteratorDereferenceRule());
-      rules.push_back(runtime::makeIteratorInvalidationRule());
-      rules.push_back(runtime::makeStringViewDanglingRuntimeRule());
-      rules.push_back(runtime::makeSpanLifetimeRule());
-
-      // Memory safety
-      rules.push_back(runtime::makeDoubleFreeRule());
-      rules.push_back(runtime::makeInvalidFreeRule());
-      rules.push_back(runtime::makeUseAfterFreeRule());
-      rules.push_back(runtime::makeMemoryLeakRule());
-      rules.push_back(runtime::makeBufferOverflowRule());
-      rules.push_back(runtime::makeStackOverflowRule());
-
-      // Pointer / arithmetic / undefined behavior
-      rules.push_back(runtime::makeNullPointerRule());
-      rules.push_back(runtime::makeIntegerOverflowRule());
-      rules.push_back(runtime::makeUninitializedMemoryRule());
-      rules.push_back(runtime::makeMisalignedAccessRule());
-      rules.push_back(runtime::makeBadVariantAccessRule());
-      rules.push_back(runtime::makeInvalidCastRule());
-      rules.push_back(runtime::makePureVirtualCallRule());
-
-      // Filesystem / OS / I/O / network
-      rules.push_back(runtime::makeResourceNotFoundRule());
-      rules.push_back(runtime::makeFilesystemRuntimeRule());
-      rules.push_back(runtime::makePermissionDeniedRule());
-      rules.push_back(runtime::makeAddressAlreadyInUseRule());
-      rules.push_back(runtime::makeBrokenPipeRule());
-      rules.push_back(runtime::makeTimeoutRuntimeRule());
-
-      // Data / config parsing
-      rules.push_back(runtime::makeJsonParseRuntimeRule());
-      rules.push_back(runtime::makeConfigParseRuntimeRule());
-
-      // Generic exception fallback
-      rules.push_back(runtime::makeUncaughtExceptionRuntimeRule());
-
-      // Last-resort crash/abort fallbacks
-      rules.push_back(runtime::makeSegfaultRule());
-      rules.push_back(runtime::makeAbortRule());
-
-      return rules;
-    }
-
-    bool handle_runtime_rules(
-        const std::string &rawLog,
-        const std::filesystem::path &sourceFile,
-        const RuntimeCrashEvidence &evidence)
-    {
-      constexpr std::size_t inputLimit = 1024 * 1024;
-      const std::string log = rawLog.substr(0, inputLimit);
-      const auto present = [&](const runtime::IRuntimeErrorRule &rule) {
-        auto finding = rule.interpret(log, sourceFile);
-        if (rawLog.size() > inputLimit)
-          finding.notes.push_back("Runtime interpretation is incomplete: input limit reached; consult original evidence.");
-        if (runtime::runtime_technical_details_enabled())
-          finding.notes.push_back("runtime log:\n" + log.substr(0, 2048) +
-              (log.size() > 2048 ? "\n(excerpt incomplete)" : ""));
-        diagnostics::present_diagnostic(finding, diagnostics::Category::runtime, std::cerr);
-        return true;
-      };
-      if (has_authoritative_division_by_zero_evidence(log, evidence))
-      {
-        const auto divisionByZero = runtime::makeDivisionByZeroRule();
-
-        if (evidence.terminatedBySignal && evidence.termSignal == SIGFPE)
-          return present(*divisionByZero);
-
-        if (divisionByZero->match(log, sourceFile))
-          return present(*divisionByZero);
-      }
-
-      const auto rules = make_runtime_rules();
-
-      for (const auto &rule : rules)
-      {
-        if (rule && rule->match(log, sourceFile))
-          return present(*rule);
-      }
-
-      return false;
-    }
-
-    std::string trim_copy(std::string text)
-    {
-      while (!text.empty() &&
-             std::isspace(static_cast<unsigned char>(text.front())) != 0)
-      {
-        text.erase(text.begin());
-      }
-
-      while (!text.empty() &&
-             std::isspace(static_cast<unsigned char>(text.back())) != 0)
-      {
-        text.pop_back();
-      }
-
-      return text;
-    }
-
-    std::string strip_runtime_log_prefix(std::string line)
-    {
-      line = trim_copy(line);
-
-      const std::size_t errorTag = line.find("[error]");
-      if (errorTag != std::string::npos)
-      {
-        line = line.substr(errorTag + std::string("[error]").size());
-        return trim_copy(line);
-      }
-
-      const std::size_t errorColon = line.find("error:");
-      if (errorColon != std::string::npos)
-      {
-        line = line.substr(errorColon + std::string("error:").size());
-        return trim_copy(line);
-      }
-
-      return line;
-    }
-
-    std::optional<std::string> extract_best_runtime_error_line(
-        const std::string &runtimeLog)
-    {
-      const auto lines = split_lines(runtimeLog);
-
-      for (const auto &rawLine : lines)
-      {
-        if (icontains(rawLine, "[error]"))
-        {
-          const std::string line = strip_runtime_log_prefix(rawLine);
-
-          if (!line.empty())
-            return line;
-        }
-      }
-
-      for (const auto &rawLine : lines)
-      {
-        if (icontains(rawLine, "error:") ||
-            icontains(rawLine, "failed") ||
-            icontains(rawLine, "not found") ||
-            icontains(rawLine, "cannot open") ||
-            icontains(rawLine, "could not open"))
-        {
-          const std::string line = strip_runtime_log_prefix(rawLine);
-
-          if (!line.empty())
-            return line;
-        }
-      }
-
-      return std::nullopt;
-    }
-
-    std::string simplify_runtime_error_title(std::string text)
-    {
-      text = trim_copy(text);
-
-      if (text.empty())
-        return "program reported an error";
-
-      if (icontains(text, "asset file not found"))
-        return "asset file not found";
-
-      if (icontains(text, "file not found"))
-        return "file not found";
-
-      if (icontains(text, "no such file or directory"))
-        return "file not found";
-
-      if (icontains(text, "permission denied"))
-        return "permission denied";
-
-      if (icontains(text, "failed to load scene"))
-        return "failed to load scene";
-
-      if (icontains(text, "load failed"))
-        return text;
-
-      if (icontains(text, "failed"))
-        return text;
-
-      return text;
-    }
-
-    std::string choose_generic_runtime_hint(
-        const std::string &runtimeLog,
-        const std::string &title)
-    {
-      if (icontains(title, "asset") ||
-          icontains(title, "file not found") ||
-          icontains(runtimeLog, "asset file not found") ||
-          icontains(runtimeLog, "no such file or directory"))
-      {
-        return "check the file path, working directory, or required runtime assets";
-      }
-
-      if (icontains(title, "permission denied") ||
-          icontains(runtimeLog, "permission denied"))
-      {
-        return "check file permissions and whether the process can access the resource";
-      }
-
-      if (icontains(title, "failed to load") ||
-          icontains(title, "load failed"))
-      {
-        return "check the resource path, configuration, and initialization order";
-      }
-
-      if (log_looks_sanitized(runtimeLog) ||
-          icontains(runtimeLog, "SIGSEGV") ||
-          icontains(runtimeLog, "SIGABRT") ||
-          icontains(runtimeLog, "Segmentation fault") ||
-          icontains(runtimeLog, "Aborted") ||
-          icontains(runtimeLog, "terminate called"))
-      {
-        return "inspect the runtime log or rerun with --san when possible";
-      }
-
-      return "inspect the error lines in the runtime log";
-    }
-
-    bool handleGenericRuntimeFallback(const std::string &rawLog,
-        const std::filesystem::path &sourceFile)
-    {
-      (void)sourceFile;
-      const std::string runtimeLog = rawLog.substr(0, 1024 * 1024);
-      const auto extracted = extract_best_runtime_error_line(runtimeLog);
-      diagnostics::Diagnostic finding;
-      finding.identity = "runtime.unrecognized";
-      finding.origin = "runtime fallback";
-      finding.basis = diagnostics::ClaimBasis::interpreted;
-      finding.title = simplify_runtime_error_title(extracted.value_or("program reported an error"));
-      finding.helps = {choose_generic_runtime_hint(runtimeLog, finding.title)};
-      if (rawLog.size() > runtimeLog.size()) finding.notes.push_back("Runtime interpretation incomplete: input limit reached.");
-      if (runtime_technical_details_enabled()) finding.notes.push_back("runtime log:\n" + runtimeLog.substr(0, 2048));
-      diagnostics::present_diagnostic(finding, diagnostics::Category::runtime, std::cerr);
-      return true;
-    }
-
-    bool handle_runtime_anything(
-        const std::string &log,
-        const std::filesystem::path &sourceFile,
-        const RuntimeCrashEvidence &evidence)
-    {
-      if (handle_runtime_rules(log, sourceFile, evidence))
-        return true;
-
-      return handleGenericRuntimeFallback(log, sourceFile);
-    }
-
   } // namespace
 
   bool RawLogDetectors::hasAuthoritativeRuntimeEvidence(
@@ -726,19 +308,17 @@ namespace vix::cli::errors
       const RuntimeCrashEvidence &evidence)
   {
     (void)runtimeLog;
-    return evidence.terminatedBySignal || evidence.corroboratedReport;
+    return evidence.terminatedBySignal;
   }
 
   bool RawLogDetectors::handleKnownRunFailure(
       const std::string &log,
       const std::filesystem::path &ctx)
   {
-    const RuntimeCrashEvidence evidence{};
-
-    if (!hasAuthoritativeRuntimeEvidence(log, evidence))
-      return false;
-
-    return handle_runtime_anything(log, ctx, evidence);
+    (void)log;
+    (void)ctx;
+    // A nonzero return and arbitrary text do not establish a specific fault.
+    return false;
   }
 
   bool RawLogDetectors::handleRuntimeCrash(
@@ -749,8 +329,6 @@ namespace vix::cli::errors
   {
     if (!hasAuthoritativeRuntimeEvidence(runtimeLog, evidence))
       return false;
-    if (evidence.corroboratedReport)
-      return handle_runtime_anything(runtimeLog, sourceFile, evidence);
     (void)runtimeLog;
     (void)sourceFile;
     vix::diagnostics::RuntimeEvidence processEvidence;
@@ -776,26 +354,6 @@ namespace vix::cli::errors
 
     if (handleLinkerErrors(buildLog, sourceFile))
       return true;
-
-    const bool looksRuntime =
-        icontains(buildLog, "AddressSanitizer") ||
-        icontains(buildLog, "UndefinedBehaviorSanitizer") ||
-        icontains(buildLog, "LeakSanitizer") ||
-        icontains(buildLog, "ThreadSanitizer") ||
-        icontains(buildLog, "MemorySanitizer") ||
-        icontains(buildLog, "runtime error:") ||
-        icontains(buildLog, "Segmentation fault") ||
-        icontains(buildLog, "SIGSEGV") ||
-        icontains(buildLog, "SIGABRT") ||
-        icontains(buildLog, "Aborted") ||
-        icontains(buildLog, "terminate called after") ||
-        icontains(buildLog, "what():");
-
-    if (looksRuntime &&
-        hasAuthoritativeRuntimeEvidence(buildLog, {}))
-    {
-      return handle_runtime_anything(buildLog, sourceFile, {});
-    }
 
     return false;
   }

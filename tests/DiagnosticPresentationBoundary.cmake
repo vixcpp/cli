@@ -2,14 +2,12 @@
 # They must not regain independent terminal formatting.
 file(GLOB rule_sources
   "${CLI_SOURCE_DIR}/src/errors/rules/*.cpp"
-  "${CLI_SOURCE_DIR}/src/errors/template/*.cpp"
-  "${CLI_SOURCE_DIR}/src/errors/runtime/*Rule.cpp")
+  "${CLI_SOURCE_DIR}/src/errors/template/*.cpp")
 list(APPEND rule_sources
   "${ENGINE_SOURCE_DIR}/src/diagnostics/SanitizerDiagnostic.cpp"
   "${ENGINE_SOURCE_DIR}/src/diagnostics/CompilerAnalysis.cpp"
   "${ENGINE_SOURCE_DIR}/src/diagnostics/LinkerAnalysis.cpp"
-  "${ENGINE_SOURCE_DIR}/src/diagnostics/RuntimeAnalysis.cpp"
-  "${CLI_SOURCE_DIR}/src/errors/runtime/RuntimeRuleUtils.cpp")
+  "${ENGINE_SOURCE_DIR}/src/diagnostics/RuntimeAnalysis.cpp")
 foreach(source IN LISTS rule_sources)
   file(READ "${source}" contents)
   # Classifiers contain literal source patterns such as "sprintf(". Those

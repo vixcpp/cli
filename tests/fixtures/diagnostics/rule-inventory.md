@@ -61,45 +61,6 @@ The 39 CMake classifiers remain in the explicit CMake-config compatibility and e
 | `SubstitutionFailureRule` | [template/SubstitutionFailureRule.cpp](../../../src/errors/template/SubstitutionFailureRule.cpp) | Compatibility-only interpretation; ordinary CLI uses catalog evidence and help |
 | `TemplateArgumentMismatchRule` | [template/TemplateArgumentMismatchRule.cpp](../../../src/errors/template/TemplateArgumentMismatchRule.cpp) | Compatibility-only interpretation; ordinary CLI uses catalog evidence and help |
 | `TupleVariantAccessRule` | [template/TupleVariantAccessRule.cpp](../../../src/errors/template/TupleVariantAccessRule.cpp) | Compatibility-only interpretation; ordinary CLI uses catalog evidence and help |
-| `AbortRule` | [runtime/AbortRule.cpp](../../../src/errors/runtime/AbortRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `AddressAlreadyInUseRule` | [runtime/AddressAlreadyInUseRule.cpp](../../../src/errors/runtime/AddressAlreadyInUseRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `BadVariantAccessRule` | [runtime/BadVariantAccessRule.cpp](../../../src/errors/runtime/BadVariantAccessRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `BrokenPipeRule` | [runtime/BrokenPipeRule.cpp](../../../src/errors/runtime/BrokenPipeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `BufferOverflowRule` | [runtime/BufferOverflowRule.cpp](../../../src/errors/runtime/BufferOverflowRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `ConditionVariableMisuseRule` | [runtime/ConditionVariableMisuseRule.cpp](../../../src/errors/runtime/ConditionVariableMisuseRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `ConfigParseRuntimeRule` | [runtime/ConfigParseRuntimeRule.cpp](../../../src/errors/runtime/ConfigParseRuntimeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `DataRaceRule` | [runtime/DataRaceRule.cpp](../../../src/errors/runtime/DataRaceRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `DeadlockRule` | [runtime/DeadlockRule.cpp](../../../src/errors/runtime/DeadlockRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `DetachedThreadLifetimeRule` | [runtime/DetachedThreadLifetimeRule.cpp](../../../src/errors/runtime/DetachedThreadLifetimeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `DivisionByZeroRule` | [runtime/DivisionByZeroRule.cpp](../../../src/errors/runtime/DivisionByZeroRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `DoubleFreeRule` | [runtime/DoubleFreeRule.cpp](../../../src/errors/runtime/DoubleFreeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `EmptyContainerFrontBackRule` | [runtime/EmptyContainerFrontBackRule.cpp](../../../src/errors/runtime/EmptyContainerFrontBackRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `FilesystemRuntimeRule` | [runtime/FilesystemRuntimeRule.cpp](../../../src/errors/runtime/FilesystemRuntimeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `FuturePromiseRule` | [runtime/FuturePromiseRule.cpp](../../../src/errors/runtime/FuturePromiseRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `IntegerOverflowRule` | [runtime/IntegerOverflowRule.cpp](../../../src/errors/runtime/IntegerOverflowRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `InvalidCastRule` | [runtime/InvalidCastRule.cpp](../../../src/errors/runtime/InvalidCastRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `InvalidFreeRule` | [runtime/InvalidFreeRule.cpp](../../../src/errors/runtime/InvalidFreeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `InvalidIteratorDereferenceRule` | [runtime/InvalidIteratorDereferenceRule.cpp](../../../src/errors/runtime/InvalidIteratorDereferenceRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `IteratorInvalidationRule` | [runtime/IteratorInvalidationRule.cpp](../../../src/errors/runtime/IteratorInvalidationRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `JsonParseRuntimeRule` | [runtime/JsonParseRuntimeRule.cpp](../../../src/errors/runtime/JsonParseRuntimeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `MemoryLeakRule` | [runtime/MemoryLeakRule.cpp](../../../src/errors/runtime/MemoryLeakRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `MisalignedAccessRule` | [runtime/MisalignedAccessRule.cpp](../../../src/errors/runtime/MisalignedAccessRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `MutexMisuseRule` | [runtime/MutexMisuseRule.cpp](../../../src/errors/runtime/MutexMisuseRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `NullPointerRule` | [runtime/NullPointerRule.cpp](../../../src/errors/runtime/NullPointerRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `OutOfRangeAccessRule` | [runtime/OutOfRangeAccessRule.cpp](../../../src/errors/runtime/OutOfRangeAccessRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `PermissionDeniedRule` | [runtime/PermissionDeniedRule.cpp](../../../src/errors/runtime/PermissionDeniedRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `PureVirtualCallRule` | [runtime/PureVirtualCallRule.cpp](../../../src/errors/runtime/PureVirtualCallRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `ResourceNotFoundRule` | [runtime/ResourceNotFoundRule.cpp](../../../src/errors/runtime/ResourceNotFoundRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `SegfaultRule` | [runtime/SegfaultRule.cpp](../../../src/errors/runtime/SegfaultRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `SpanLifetimeRule` | [runtime/SpanLifetimeRule.cpp](../../../src/errors/runtime/SpanLifetimeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `StackOverflowRule` | [runtime/StackOverflowRule.cpp](../../../src/errors/runtime/StackOverflowRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `StringViewDanglingRuntimeRule` | [runtime/StringViewDanglingRuntimeRule.cpp](../../../src/errors/runtime/StringViewDanglingRuntimeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `ThreadCreationFailureRule` | [runtime/ThreadCreationFailureRule.cpp](../../../src/errors/runtime/ThreadCreationFailureRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `ThreadJoinableRule` | [runtime/ThreadJoinableRule.cpp](../../../src/errors/runtime/ThreadJoinableRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `TimeoutRuntimeRule` | [runtime/TimeoutRuntimeRule.cpp](../../../src/errors/runtime/TimeoutRuntimeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `UncaughtExceptionRuntimeRule` | [runtime/UncaughtExceptionRuntimeRule.cpp](../../../src/errors/runtime/UncaughtExceptionRuntimeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `UninitializedMemoryRule` | [runtime/UninitializedMemoryRule.cpp](../../../src/errors/runtime/UninitializedMemoryRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
-| `UseAfterFreeRule` | [runtime/UseAfterFreeRule.cpp](../../../src/errors/runtime/UseAfterFreeRule.cpp) | R0000 interpreted data; corroborated sanitizer adapter separate |
 | `handle_unknown_ninja_target` | [CMakeBuildErrors.cpp](../../../src/errors/build/CMakeBuildErrors.cpp) | B0000 |
 | `handleCacheMismatch` | [CMakeBuildErrors.cpp](../../../src/errors/build/CMakeBuildErrors.cpp) | B0000 |
 | `handleCorruptedCache` | [CMakeBuildErrors.cpp](../../../src/errors/build/CMakeBuildErrors.cpp) | B0000 |
@@ -139,3 +100,8 @@ The 39 CMake classifiers remain in the explicit CMake-config compatibility and e
 | `handleToolchainNotFound` | [CMakeBuildErrors.cpp](../../../src/errors/build/CMakeBuildErrors.cpp) | B0000 |
 | `handleMissingVixDepsCMake` | [CMakeBuildErrors.cpp](../../../src/errors/build/CMakeBuildErrors.cpp) | B0000 |
 | `handleGenericCMakeError` | [CMakeBuildErrors.cpp](../../../src/errors/build/CMakeBuildErrors.cpp) | B0000 |
+
+Runtime text heuristics were retired: they had no production corroboration provider.
+Their trigger texts and individual reasons are preserved in `runtime-untrusted-output.json`.
+Production tests reject these texts as proof, including when accompanied by an observed signal.
+Sanitizer findings use the shared Diagnostics analyzers and invocation-owned reports.

@@ -1,0 +1,197 @@
+[
+  {
+    "rule": "ThreadJoinableRule",
+    "message": "terminate called without an active exception std::thread",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "DataRaceRule",
+    "message": "WARNING: ThreadSanitizer: data race",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "DeadlockRule",
+    "message": "WARNING: ThreadSanitizer: lock-order-inversion",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "ConditionVariableMisuseRule",
+    "message": "condition_variable wait failed",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "MutexMisuseRule",
+    "message": "unlock of an unlocked mutex",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "FuturePromiseRule",
+    "message": "std::future_error: Broken promise",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "ThreadCreationFailureRule",
+    "message": "Resource temporarily unavailable std::thread",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "DetachedThreadLifetimeRule",
+    "message": "stack-use-after-scope detached thread",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "EmptyContainerFrontBackRule",
+    "message": "front() called on empty vector",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "OutOfRangeAccessRule",
+    "message": "std::out_of_range what(): index",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "InvalidIteratorDereferenceRule",
+    "message": "attempt to dereference a past-the-end iterator",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "IteratorInvalidationRule",
+    "message": "invalidated iterator",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "StringViewDanglingRuntimeRule",
+    "message": "string_view stack-use-after-scope",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "SpanLifetimeRule",
+    "message": "span stack-use-after-scope",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "DoubleFreeRule",
+    "message": "double free",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "InvalidFreeRule",
+    "message": "free(): invalid pointer",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "UseAfterFreeRule",
+    "message": "heap-use-after-free",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "MemoryLeakRule",
+    "message": "LeakSanitizer: detected memory leaks",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "BufferOverflowRule",
+    "message": "heap-buffer-overflow",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "StackOverflowRule",
+    "message": "AddressSanitizer: stack-overflow",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "NullPointerRule",
+    "message": "member access within null pointer",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "DivisionByZeroRule",
+    "message": "division by zero",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "IntegerOverflowRule",
+    "message": "signed integer overflow",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "UninitializedMemoryRule",
+    "message": "use-of-uninitialized-value",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "MisalignedAccessRule",
+    "message": "misaligned address",
+    "retirement_reason": "requires a corroborated sanitizer report"
+  },
+  {
+    "rule": "InvalidCastRule",
+    "message": "std::bad_cast",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "PureVirtualCallRule",
+    "message": "pure virtual method called",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "FilesystemRuntimeRule",
+    "message": "filesystem error",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "PermissionDeniedRule",
+    "message": "Permission denied",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "ResourceNotFoundRule",
+    "message": "No such file or directory",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "AddressAlreadyInUseRule",
+    "message": "Address already in use",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "BrokenPipeRule",
+    "message": "Broken pipe",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "TimeoutRuntimeRule",
+    "message": "Connection timed out",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "JsonParseRuntimeRule",
+    "message": "json.exception.parse_error",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "ConfigParseRuntimeRule",
+    "message": "configuration parse error",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "UncaughtExceptionRuntimeRule",
+    "message": "terminate called after throwing an instance of 'std::runtime_error'",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  },
+  {
+    "rule": "SegfaultRule",
+    "message": "Segmentation fault",
+    "retirement_reason": "observed termination is handled by Diagnostics without inferring its cause"
+  },
+  {
+    "rule": "AbortRule",
+    "message": "Aborted",
+    "retirement_reason": "observed termination is handled by Diagnostics without inferring its cause"
+  },
+  {
+    "rule": "BadVariantAccessRule",
+    "message": "std::bad_variant_access",
+    "retirement_reason": "no authenticated producer; text and source searches cannot establish the cause"
+  }
+]

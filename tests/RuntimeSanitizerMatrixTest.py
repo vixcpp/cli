@@ -1,6 +1,7 @@
 """Exercise owner and process evidence for the 28 runtime audit cases."""
 
 import os
+import json
 import pathlib
 import re
 import resource
@@ -69,6 +70,9 @@ def main():
         return 77
     env = os.environ.copy()
     env.update(CXX=compiler, NO_COLOR='1', CCACHE_DISABLE='1')
+    # Symbolize local debug information without consulting a remote debuginfod
+    # service. Network latency must not determine runtime evidence collection.
+    env['DEBUGINFOD_URLS'] = ''
     for key in ('ASAN_OPTIONS', 'UBSAN_OPTIONS', 'LSAN_OPTIONS',
                 'TSAN_OPTIONS', 'LD_PRELOAD'):
         env.pop(key, None)
@@ -115,6 +119,29 @@ def main():
                     assert result.returncode == 1 and 'runtime error:' in stderr
                 if name.startswith(('26-', '27-', '28-')):
                     assert result.returncode == 0, (name, mode, stderr)
+        # Verify the real frontend never treats former heuristic triggers as
+        # tool-owned evidence, with either a nonzero exit or a native signal.
+        triggers = json.loads((pathlib.Path(__file__).parent / 'fixtures' /
+            'diagnostics' / 'runtime-untrusted-output.json').read_text())
+        spoof = root / 'untrusted-output'
+        spoof.mkdir()
+        messages = '\n'.join(entry['message'] for entry in triggers) + '\n'
+        for abort in (False, True):
+            source = '#include <cstdio>\n#include <cstdlib>\nint main(){std::fputs('
+            source += json.dumps(messages) + ',stderr);'
+            source += 'std::abort();}' if abort else 'return 1;}'
+            (spoof / 'main.cpp').write_text(source)
+            result = subprocess.run((str(cli), 'run', 'main.cpp'), cwd=spoof,
+                env=env, capture_output=True, timeout=90, preexec_fn=no_core)
+            stderr = result.stderr.decode('utf-8', 'replace')
+            codes = re.findall(r'error\[([A-Z][0-9]+)\]', stderr)
+            assert result.returncode != 0, (abort, stderr)
+            assert not any(code.startswith(('R0', 'R1', 'R2', 'R3')) for code in codes), (
+                abort, codes, stderr)
+            if abort:
+                assert 'R4001' in codes, stderr
+            else:
+                assert messages in stderr, stderr
         environment_case = root / 'runtime-environment'
         environment_case.mkdir()
         (environment_case / 'main.cpp').write_text(

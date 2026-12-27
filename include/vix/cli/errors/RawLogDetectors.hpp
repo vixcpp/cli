@@ -29,7 +29,7 @@ namespace vix::cli::errors
   {
     bool terminatedBySignal{false};
     int termSignal{0};
-    bool corroboratedReport{false};
+    // Corroborated tool reports use Diagnostics ReportInspection, never a flag.
   };
 
   class RawLogDetectors

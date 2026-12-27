@@ -60,7 +60,15 @@ extern "C" void __ubsan_on_report()
     }
     for (int i = 0; i < length - 1; ++i)
       if (record[i] == '\n' || record[i] == '\r') record[i] = ' ';
-    (void)::write(descriptor, record, static_cast<std::size_t>(length));
+    std::size_t remaining = static_cast<std::size_t>(length);
+    const char *cursor = record;
+    while (remaining)
+    {
+      const auto written = ::write(descriptor, cursor, remaining);
+      if (written <= 0) break;
+      cursor += written;
+      remaining -= static_cast<std::size_t>(written);
+    }
   }
   ::close(descriptor);
 }

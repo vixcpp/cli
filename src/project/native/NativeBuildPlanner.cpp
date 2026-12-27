@@ -267,30 +267,8 @@ namespace vix::cli::project::native
     {
       VIX_PLAN_COUNT(dependencyMatchRequests);
       VIX_PLAN_TIMER(dependencyMatchNs);
-      const auto parsed = vix::engine::read_dependency_file(path);
-      if (!parsed || !parsed->valid())
-        return false;
-      const auto absolute = [](const fs::path &value, const fs::path &base) {
-        return (value.is_absolute() ? value : base / value).lexically_normal();
-      };
-      const auto base = path.parent_path();
-      if (absolute(parsed->target, base) != object.lexically_normal())
-        return false;
-      bool foundSource = false;
-      for (const auto &dep : parsed->dependencies)
-      {
-        const fs::path resolved = absolute(dep, base);
-        if (resolved == source.lexically_normal())
-        {
-          foundSource = true;
-          continue;
-        }
-        std::error_code ec;
-        if (!fs::is_regular_file(resolved, ec) || ec)
-          return false;
-        dependencies.push_back(resolved);
-      }
-      return foundSource;
+      return vix::engine::dependency_file_matches(path, source, object,
+                                                   dependencies);
     }
 
     bool write_text(const fs::path &path, std::string_view content)

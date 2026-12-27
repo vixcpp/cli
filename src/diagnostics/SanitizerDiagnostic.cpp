@@ -1,4 +1,5 @@
 #include <vix/cli/diagnostics/SanitizerDiagnostic.hpp>
+#include <algorithm>
 #include <charconv>
 #include <regex>
 #include <string_view>
@@ -35,7 +36,8 @@ namespace vix::cli::diagnostics
     }
   }
 
-  DiagnosticBatch sanitizer_diagnostics(const ReportInspection &report, SanitizerKind kind)
+  DiagnosticBatch sanitizer_diagnostics(const ReportInspection &report, SanitizerKind kind,
+                                        const std::filesystem::path &projectRoot)
   {
     DiagnosticBatch batch;
     if (report.status != ReportStatus::corroborated) return batch;
@@ -62,7 +64,8 @@ namespace vix::cli::diagnostics
       Diagnostic diagnostic;
       diagnostic.identity = "runtime.unrecognized";
       diagnostic.basis = ClaimBasis::backend_reported;
-      diagnostic.origin = kind == SanitizerKind::address ? "AddressSanitizer" :
+      diagnostic.origin = title.find("ERROR: LeakSanitizer:") != title.npos ? "LeakSanitizer" :
+        kind == SanitizerKind::address ? "AddressSanitizer" :
         kind == SanitizerKind::thread ? "ThreadSanitizer" : "UndefinedBehaviorSanitizer";
       diagnostic.title = title;
       if (kind == SanitizerKind::address && title.find("heap-use-after-free") != title.npos)
@@ -93,11 +96,96 @@ namespace vix::cli::diagnostics
         diagnostic.identity = "runtime.heap_buffer_overflow";
         diagnostic.title = "heap buffer overflow";
       }
+      else if (kind == SanitizerKind::address &&
+               title.find("stack-buffer-overflow") != title.npos)
+      {
+        diagnostic.identity = "runtime.stack_buffer_overflow";
+        diagnostic.title = "stack buffer overflow";
+      }
+      else if (kind == SanitizerKind::address &&
+               title.find("global-buffer-overflow") != title.npos)
+      {
+        diagnostic.identity = "runtime.global_buffer_overflow";
+        diagnostic.title = "global buffer overflow";
+      }
+      else if (kind == SanitizerKind::address &&
+               title.find("attempting double-free") != title.npos)
+      {
+        diagnostic.identity = "runtime.double_free";
+        diagnostic.title = "double free";
+      }
+      else if (kind == SanitizerKind::address &&
+               title.find("attempting free on address which was not malloc()-ed") != title.npos)
+      {
+        diagnostic.identity = "runtime.invalid_free";
+        diagnostic.title = "invalid free";
+      }
+      else if (kind == SanitizerKind::address &&
+               title.find("alloc-dealloc-mismatch") != title.npos)
+      {
+        diagnostic.identity = "runtime.allocation_deallocation_mismatch";
+        diagnostic.title = "allocation and deallocation mismatch";
+      }
+      else if (kind == SanitizerKind::address &&
+               title.find("stack-use-after-scope") != title.npos)
+      {
+        diagnostic.identity = "runtime.stack_use_after_scope";
+        diagnostic.title = "use of a stack object after its scope";
+      }
+      else if (kind == SanitizerKind::address &&
+               title.find("ERROR: LeakSanitizer: detected memory leaks") != title.npos)
+      {
+        diagnostic.identity = "runtime.memory_leak";
+        diagnostic.title = "memory leak";
+      }
       else if (kind == SanitizerKind::undefined &&
                title.find(": division by zero") != title.npos)
       {
         diagnostic.identity = "runtime.division_by_zero";
         diagnostic.title = "division by zero";
+      }
+      else if (kind == SanitizerKind::undefined &&
+               title.find(": index ") != title.npos &&
+               title.find(" out of bounds for type ") != title.npos)
+      {
+        diagnostic.identity = "runtime.array_index_out_of_bounds";
+        diagnostic.title = "array index out of bounds";
+      }
+      else if (kind == SanitizerKind::undefined &&
+               title.find(": division of ") != title.npos &&
+               title.find(" cannot be represented in type ") != title.npos)
+      {
+        diagnostic.identity = "runtime.signed_division_overflow";
+        diagnostic.title = "signed division overflow";
+      }
+      else if (kind == SanitizerKind::undefined &&
+               title.find(": shift exponent ") != title.npos &&
+               title.find(" is too large for ") != title.npos)
+      {
+        diagnostic.identity = "runtime.shift_exponent_too_large";
+        diagnostic.title = "shift count exceeds operand width";
+      }
+      else if (kind == SanitizerKind::undefined &&
+               title.find(": shift exponent ") != title.npos &&
+               title.find(" is negative") != title.npos)
+      {
+        diagnostic.identity = "runtime.negative_shift_exponent";
+        diagnostic.title = "negative shift count";
+      }
+      else if (kind == SanitizerKind::undefined &&
+               title.find(" misaligned address ") != title.npos &&
+               title.find(" requires ") != title.npos &&
+               title.find(" byte alignment") != title.npos)
+      {
+        diagnostic.identity = "runtime.misaligned_access";
+        diagnostic.title = "misaligned access";
+      }
+      else if (kind == SanitizerKind::undefined &&
+               title.find(": load of value ") != title.npos &&
+               title.find("not a valid value for type 'bool'") != title.npos)
+      {
+        diagnostic.identity = "runtime.invalid_bool_representation";
+        diagnostic.title = "invalid bool representation";
       }
       else if (kind == SanitizerKind::thread && title.find("data race") != title.npos)
         {
@@ -116,6 +204,19 @@ namespace vix::cli::diagnostics
         diagnostic.identity = "runtime.lock_order_inversion";
         diagnostic.title = "lock-order inversion";
       }
+      if (diagnostic.identity != "runtime.unrecognized")
+      {
+        const auto prefix = title.find("runtime error: ");
+        if (prefix != title.npos)
+          diagnostic.notes.emplace_back(title.substr(prefix + sizeof("runtime error: ") - 1));
+        else if (title.find("alloc-dealloc-mismatch (") != title.npos)
+        {
+          const auto from = title.find("alloc-dealloc-mismatch (");
+          const auto to = title.find(')', from);
+          if (to != title.npos)
+            diagnostic.notes.emplace_back(title.substr(from, to - from + 1));
+        }
+      }
       std::string role = "access";
       std::size_t lockOrderSection = 0;
       bool roleHasLocation = false;
@@ -125,6 +226,15 @@ namespace vix::cli::diagnostics
           source.file.find("compiler-rt/") != std::string::npos ||
           source.file.find("/usr/include/") != std::string::npos;
       };
+      const auto projectFrame = [&](const SourceLocation &source) {
+        if (projectRoot.empty() || source.file.empty()) return false;
+        std::error_code ec;
+        const auto root = std::filesystem::absolute(projectRoot, ec).lexically_normal();
+        if (ec) return false;
+        std::filesystem::path file{source.file};
+        file = (file.is_absolute() ? file : root / file).lexically_normal();
+        return std::mismatch(root.begin(), root.end(), file.begin(), file.end()).first == root.end();
+      };
       for (std::size_t cursor = begin; cursor < end;)
       {
         auto newline = evidence.find('\n', cursor);
@@ -132,6 +242,14 @@ namespace vix::cli::diagnostics
         const auto line = evidence.substr(cursor, newline - cursor);
         cursor = newline + 1;
         if (line.size() > 4096) { batch.complete = false; continue; }
+        if (diagnostic.identity != "runtime.unrecognized" &&
+            diagnostic.notes.size() < DiagnosticLimits{}.notes &&
+            (line.find("READ of size ") != line.npos ||
+             line.find("WRITE of size ") != line.npos ||
+             line.find("Direct leak of ") != line.npos ||
+             line.find("Indirect leak of ") != line.npos ||
+             line.find(" is located ") != line.npos))
+          diagnostic.notes.emplace_back(line);
         std::string nextRole = role;
         if (line.find("freed by thread") != line.npos) nextRole = "deallocation";
         else if (line.find("previously allocated") != line.npos) nextRole = "allocation";
@@ -148,13 +266,28 @@ namespace vix::cli::diagnostics
         if (nextRole != role) { role = std::move(nextRole); roleHasLocation = false; selected = nullptr; }
         // Preserve the first reported source position in each semantic section;
         // deep library stacks cannot consume the budget before the free/access.
-        if (roleHasLocation && selected && !runtimeFrame(*selected)) continue;
+        if (roleHasLocation && selected && !runtimeFrame(*selected) &&
+            (projectRoot.empty() || projectFrame(*selected))) continue;
         auto source = location(line);
         if (!source) continue;
         source->role = role;
         if (roleHasLocation && selected)
         {
-          if (!runtimeFrame(*source)) *selected = std::move(*source);
+          const bool projectPromotion = projectFrame(*source) && !projectFrame(*selected);
+          if (projectPromotion || (runtimeFrame(*selected) && !runtimeFrame(*source)))
+          {
+            if (projectPromotion && diagnostic.primary && selected == &*diagnostic.primary)
+            {
+              if (diagnostic.related.size() < DiagnosticLimits{}.related)
+              {
+                auto detection = *selected;
+                detection.role = "actual detection site";
+                diagnostic.related.push_back({std::move(detection), "actual detection site"});
+              }
+              else batch.complete = false;
+            }
+            *selected = std::move(*source);
+          }
           continue;
         }
         roleHasLocation = true;

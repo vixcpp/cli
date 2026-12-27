@@ -21,6 +21,7 @@
 #include <vix/env/GetOr.hpp>
 #include <vix/env/Has.hpp>
 #include <vix/cli/diagnostics/SanitizerEvidence.hpp>
+#include <vix/cli/build/ElfDynamicInfo.hpp>
 #include <memory>
 #include <vix/cli/diagnostics/SanitizerDiagnostic.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
@@ -1377,6 +1378,7 @@ namespace vix::commands::RunCommand::detail
 
       std::unique_ptr<vix::cli::diagnostics::SanitizerReportDestination> reports;
       std::string reportPrefix;
+      bool ubsanHookEnabled = false;
       if (useSan)
       {
         std::error_code ec;
@@ -1445,6 +1447,42 @@ namespace vix::commands::RunCommand::detail
             if (base != command.environment.end()) base->second = std::move(value);
             else command.environment.emplace_back(name, std::move(value));
           }
+#if defined(__linux__)
+        // GCC's combined runtime does not put UBSan findings in log_path.
+        // Its own report callback supplies invocation-owned evidence instead.
+        if (!reportPrefix.empty() &&
+            directLaunch->diagnosticMode == DiagnosticMode::AddressUndefined &&
+            !vix::env::has("LD_PRELOAD"))
+        {
+          std::string elfError;
+          fs::path executable{directLaunch->arguments.front()};
+          if (executable.is_relative()) executable = fs::path{directLaunch->cwd} / executable;
+          const auto dynamic = vix::cli::build::inspect_elf_dynamic(executable, elfError);
+          std::string asanLibrary;
+          bool hasUbsan = false;
+          if (dynamic)
+            for (const auto &needed : dynamic->needed)
+            {
+              if (needed.starts_with("libasan.so")) asanLibrary = needed;
+              if (needed.starts_with("libubsan.so")) hasUbsan = true;
+            }
+          std::error_code hookError;
+          const auto cliBinary = fs::read_symlink("/proc/self/exe", hookError);
+          const auto hookPath = cliBinary.parent_path() / "vix-ubsan-report-hook.so";
+          fs::file_status hookStatus;
+          if (!hookError) hookStatus = fs::symlink_status(hookPath, hookError);
+          if (!hookError && fs::is_regular_file(hookStatus) &&
+              !asanLibrary.empty() && hasUbsan &&
+              hookPath.string().find(':') == std::string::npos)
+          {
+            command.environment.emplace_back("LD_PRELOAD",
+                asanLibrary + ":" + hookPath.string());
+            command.environment.emplace_back("VIX_UBSAN_REPORT_PREFIX",
+                (reports->log_prefix().parent_path() / "ubsan").string());
+            ubsanHookEnabled = true;
+          }
+        }
+#endif
       }
 
       struct ObservationContext
@@ -1542,18 +1580,41 @@ namespace vix::commands::RunCommand::detail
         namespace d = vix::cli::diagnostics;
         std::string rawEvidence;
         bool interpreted = false, collectionFailed = false, needsRawFallback = false;
+        std::error_code projectError;
+        const fs::path projectRoot = directLaunch->cwd.empty() ?
+          fs::current_path(projectError) : fs::path{directLaunch->cwd};
         for (const auto kind : {d::SanitizerKind::address, d::SanitizerKind::undefined,
                                 d::SanitizerKind::thread})
         {
-          const auto report = reports->inspect(result.directChildPid, kind);
-          if (rawEvidence.empty()) rawEvidence = report.evidence;
+          auto report = reports->inspect(result.directChildPid, kind);
+          bool fromCallback = false;
+          if (ubsanHookEnabled && kind == d::SanitizerKind::undefined &&
+              (report.status == d::ReportStatus::missing ||
+               report.status == d::ReportStatus::malformed))
+          {
+            report = reports->inspect(result.directChildPid, kind,
+                16 * 1024 * 1024, 64, "ubsan");
+            fromCallback = true;
+          }
+          if (fromCallback && !report.evidence.empty() && !rawEvidence.empty())
+          {
+            if (report.evidence.size() <= 16 * 1024 * 1024 - rawEvidence.size())
+              rawEvidence += report.evidence;
+            else
+            {
+              needsRawFallback = true;
+              result.evidenceComplete = false;
+            }
+          }
+          else if (rawEvidence.empty()) rawEvidence = report.evidence;
           if (report.status != d::ReportStatus::corroborated)
           {
             collectionFailed = collectionFailed ||
                 (report.status != d::ReportStatus::missing && report.status != d::ReportStatus::malformed);
             continue;
           }
-          const auto batch = d::sanitizer_diagnostics(report, kind);
+          const auto batch = d::sanitizer_diagnostics(report, kind,
+            projectError ? fs::path{} : projectRoot);
           for (const auto &finding : batch.findings)
           {
             if (finding.identity == "runtime.unrecognized")

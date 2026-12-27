@@ -81,6 +81,20 @@
   [1;94m= related (allocation)[0m
   [1;94m-->[0m example.cpp:3
 
+[1;91merror[R1003][0m: Stack buffer overflow
+
+[1;91merror[R1005][0m: Global buffer overflow
+
+[1;91merror[R1006][0m: Double free
+
+[1;91merror[R1007][0m: Invalid free
+
+[1;91merror[R1008][0m: Allocation and deallocation mismatch
+
+[1;91merror[R1009][0m: Stack use after scope
+
+[1;91merror[R1010][0m: Memory leak
+
 [1;91merror[R2001][0m: Signed integer overflow
   [1;94m-->[0m example.cpp:2:59
 
@@ -114,6 +128,18 @@
 [1;91merror[R4002][0m: Segmentation fault
 
 [1;91merror[R2002][0m: Division by zero
+
+[1;91merror[R2003][0m: Array index out of bounds
+
+[1;91merror[R2004][0m: Signed division overflow
+
+[1;91merror[R2005][0m: Shift count exceeds operand width
+
+[1;91merror[R2006][0m: Negative shift count
+
+[1;91merror[R2007][0m: Misaligned access
+
+[1;91merror[R2008][0m: Invalid bool representation
 
 [1;96mnote[C0000][0m: candidate declared here
   [1;94m-->[0m candidate.hpp:4

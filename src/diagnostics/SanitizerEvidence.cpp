@@ -71,11 +71,12 @@ namespace vix::cli::diagnostics
   }
 
   ReportInspection SanitizerReportDestination::inspect(unsigned long long childPid,
-      SanitizerKind kind, std::size_t maxBytes, std::size_t maxFindings) const
+      SanitizerKind kind, std::size_t maxBytes, std::size_t maxFindings,
+      std::string_view artifactPrefix) const
   {
     ReportInspection result;
 #ifdef _WIN32
-    (void)childPid; (void)kind; (void)maxBytes; (void)maxFindings;
+    (void)childPid; (void)kind; (void)maxBytes; (void)maxFindings; (void)artifactPrefix;
     result.status = ReportStatus::unsupported;
     return result;
 #else
@@ -92,7 +93,10 @@ namespace vix::cli::diagnostics
       result.status = ReportStatus::unsafe_artifact;
       return result;
     }
-    const std::string expected = "report." + std::to_string(childPid);
+    if (artifactPrefix != "report" && artifactPrefix != "ubsan")
+    { ::close(directoryFd); result.status = ReportStatus::unsafe_artifact; return result; }
+    const std::string prefix = std::string(artifactPrefix) + ".";
+    const std::string expected = prefix + std::to_string(childPid);
     const int scanFd = ::dup(directoryFd);
     DIR *listing = scanFd >= 0 ? ::fdopendir(scanFd) : nullptr;
     if (!listing)
@@ -109,7 +113,7 @@ namespace vix::cli::diagnostics
     {
       const std::string_view name(entry->d_name);
       if (name == expected) seen = true;
-      else if (name.rfind("report.", 0) == 0) mismatch = true;
+      else if (name.rfind(prefix, 0) == 0) mismatch = true;
     }
     const int scanError = errno;
     ::closedir(listing);
@@ -192,16 +196,22 @@ namespace vix::cli::diagnostics
     const std::string_view marker = kind == SanitizerKind::address ?
       "ERROR: AddressSanitizer:" : kind == SanitizerKind::thread ?
       "WARNING: ThreadSanitizer:" : "runtime error:";
+    constexpr std::string_view leakMarker = "ERROR: LeakSanitizer:";
     maxFindings = std::min(maxFindings, static_cast<std::size_t>(64));
     std::size_t position = 0;
-    while ((position = result.evidence.find(marker, position)) != std::string::npos)
+    while (position < result.evidence.size())
     {
+      const auto primary = result.evidence.find(marker, position);
+      const auto leak = kind == SanitizerKind::address ?
+        result.evidence.find(leakMarker, position) : std::string::npos;
+      position = std::min(primary, leak);
+      if (position == std::string::npos) break;
       if (result.findings.size() >= maxFindings)
       { result.complete = false; break; }
       const auto end = result.evidence.find('\n', position);
       result.findings.push_back({position, end == std::string::npos ?
         result.evidence.size() - position : end - position});
-      position += marker.size();
+      position += position == leak ? leakMarker.size() : marker.size();
     }
     result.status = result.findings.empty() ? ReportStatus::malformed : ReportStatus::corroborated;
     return result;

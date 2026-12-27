@@ -81,6 +81,20 @@ error[R1004]: Use of freed heap memory
   = related (allocation)
   --> example.cpp:3
 
+error[R1003]: Stack buffer overflow
+
+error[R1005]: Global buffer overflow
+
+error[R1006]: Double free
+
+error[R1007]: Invalid free
+
+error[R1008]: Allocation and deallocation mismatch
+
+error[R1009]: Stack use after scope
+
+error[R1010]: Memory leak
+
 error[R2001]: Signed integer overflow
   --> example.cpp:2:59
 
@@ -114,6 +128,18 @@ error[R4001]: Program aborted
 error[R4002]: Segmentation fault
 
 error[R2002]: Division by zero
+
+error[R2003]: Array index out of bounds
+
+error[R2004]: Signed division overflow
+
+error[R2005]: Shift count exceeds operand width
+
+error[R2006]: Negative shift count
+
+error[R2007]: Misaligned access
+
+error[R2008]: Invalid bool representation
 
 note[C0000]: candidate declared here
   --> candidate.hpp:4

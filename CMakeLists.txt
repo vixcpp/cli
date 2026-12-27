@@ -69,9 +69,18 @@ list(APPEND CLI_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/src/commands/run/RunDetail.cpp"
 )
 list(REMOVE_DUPLICATES CLI_SOURCES)
+list(FILTER CLI_SOURCES EXCLUDE REGEX "/UbsanReportHook\\.cpp$")
 
 add_executable(vix_cli ${CLI_SOURCES})
 add_executable(vix::cli ALIAS vix_cli)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(vix_ubsan_report_hook SHARED src/diagnostics/UbsanReportHook.cpp)
+  set_target_properties(vix_ubsan_report_hook PROPERTIES
+    PREFIX "" OUTPUT_NAME "vix-ubsan-report-hook"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+  )
+  add_dependencies(vix_cli vix_ubsan_report_hook)
+endif()
 if(WIN32)
   target_link_libraries(vix_cli PRIVATE advapi32)
 endif()
@@ -507,6 +516,10 @@ if (CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   install(TARGETS vix_cli
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   )
+  if(TARGET vix_ubsan_report_hook)
+    install(TARGETS vix_ubsan_report_hook
+      LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR})
+  endif()
   install(FILES
     share/completions/bash/vix
     DESTINATION share/completions/bash

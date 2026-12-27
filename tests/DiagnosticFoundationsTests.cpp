@@ -93,6 +93,86 @@ int main()
       divided.findings[0].identity == "runtime.division_by_zero" &&
       divided.findings[0].primary->line == 4,
       "corroborated UBSan division evidence lost its identity or location");
+    struct SanitizerCase
+    {
+      const char *evidence;
+      d::SanitizerKind kind;
+      const char *identity;
+      const char *detail;
+    };
+    const SanitizerCase newCases[] = {
+      {"ERROR: AddressSanitizer: stack-buffer-overflow\nREAD of size 4 at 0x1\n"
+       " #0 main main.cpp:8\n", d::SanitizerKind::address,
+       "runtime.stack_buffer_overflow", "READ of size 4"},
+      {"ERROR: AddressSanitizer: global-buffer-overflow\nWRITE of size 1 at 0x1\n"
+       " #0 main main.cpp:8\n", d::SanitizerKind::address,
+       "runtime.global_buffer_overflow", "WRITE of size 1"},
+      {"ERROR: AddressSanitizer: attempting double-free on 0x1\n"
+       " #0 main main.cpp:8\nfreed by thread T0 here:\n #0 main main.cpp:7\n",
+       d::SanitizerKind::address, "runtime.double_free", "double free"},
+      {"ERROR: AddressSanitizer: attempting free on address which was not malloc()-ed: 0x1\n"
+       " #0 main main.cpp:8\n", d::SanitizerKind::address,
+       "runtime.invalid_free", "invalid free"},
+      {"ERROR: AddressSanitizer: alloc-dealloc-mismatch (operator new vs free) on 0x1\n"
+       " #0 main main.cpp:8\n", d::SanitizerKind::address,
+       "runtime.allocation_deallocation_mismatch", "operator new vs free"},
+      {"ERROR: AddressSanitizer: stack-use-after-scope\n #0 main main.cpp:8\n",
+       d::SanitizerKind::address, "runtime.stack_use_after_scope", "stack object"},
+      {"ERROR: LeakSanitizer: detected memory leaks\n"
+       "Direct leak of 16 byte(s) in 1 object(s) allocated from:\n #0 main main.cpp:8\n",
+       d::SanitizerKind::address, "runtime.memory_leak", "16 byte(s)"},
+      {"main.cpp:8:4: runtime error: index 2 out of bounds for type 'int [2]'\n",
+       d::SanitizerKind::undefined, "runtime.array_index_out_of_bounds", "index 2"},
+      {"main.cpp:8:4: runtime error: division of -2147483648 by -1 cannot be represented in type 'int'\n",
+       d::SanitizerKind::undefined, "runtime.signed_division_overflow", "-2147483648"},
+      {"main.cpp:8:4: runtime error: shift exponent 32 is too large for 32-bit type 'int'\n",
+       d::SanitizerKind::undefined, "runtime.shift_exponent_too_large", "32-bit"},
+      {"main.cpp:8:4: runtime error: shift exponent -1 is negative\n",
+       d::SanitizerKind::undefined, "runtime.negative_shift_exponent", "-1"},
+      {"main.cpp:8:4: runtime error: load of misaligned address 0x1 for type 'int', which requires 4 byte alignment\n",
+       d::SanitizerKind::undefined, "runtime.misaligned_access", "4 byte alignment"},
+      {"main.cpp:8:4: runtime error: load of value 2, which is not a valid value for type 'bool'\n",
+       d::SanitizerKind::undefined, "runtime.invalid_bool_representation", "value 2"},
+    };
+    for (const auto &item : newCases)
+    {
+      d::ReportInspection sample;
+      sample.status = d::ReportStatus::corroborated;
+      sample.evidence = item.evidence;
+      const auto end = sample.evidence.find('\n');
+      const auto marker = item.kind == d::SanitizerKind::undefined ?
+        sample.evidence.find("runtime error:") : sample.evidence.find("ERROR:");
+      sample.findings.push_back({marker, end - marker});
+      const auto classified = d::sanitizer_diagnostics(sample, item.kind);
+      require(classified.complete && classified.findings.size() == 1 &&
+        classified.findings[0].identity == item.identity,
+        "corroborated sanitizer category was not classified");
+      if (std::string_view{item.detail}.find(' ') != std::string_view::npos &&
+          classified.findings[0].title.find(item.detail) == std::string::npos)
+      {
+        bool retained = false;
+        for (const auto &note : classified.findings[0].notes)
+          retained = retained || note.find(item.detail) != std::string::npos;
+        require(retained, "sanitizer report detail was discarded");
+      }
+      sample.status = d::ReportStatus::missing;
+      require(d::sanitizer_diagnostics(sample, item.kind).findings.empty(),
+        "uncorroborated sanitizer text acquired a specific identity");
+    }
+    d::ReportInspection sdkReport;
+    sdkReport.status = d::ReportStatus::corroborated;
+    sdkReport.evidence = "ERROR: AddressSanitizer: stack-buffer-overflow\n"
+      " #0 print /sdk/include/vix/Print.hpp:180:3\n"
+      " #1 main /project/main.cpp:12:5\n";
+    sdkReport.findings.push_back({0, sdkReport.evidence.find('\n')});
+    const auto selected = d::sanitizer_diagnostics(sdkReport,
+      d::SanitizerKind::address, "/project");
+    require(selected.findings.size() == 1 && selected.findings[0].primary &&
+      selected.findings[0].primary->file == "/project/main.cpp" &&
+      selected.findings[0].related.size() == 1 &&
+      selected.findings[0].related[0].location.file == "/sdk/include/vix/Print.hpp" &&
+      selected.findings[0].related[0].location.role == "actual detection site",
+      "user call site selection discarded the sanitizer detection site");
     d::ReportInspection tsan;
     tsan.status = d::ReportStatus::corroborated;
     tsan.evidence = "WARNING: ThreadSanitizer: data race\n"

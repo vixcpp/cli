@@ -59,6 +59,13 @@ int main(int argc, char **argv)
       const auto good=destination.inspect(123,d::SanitizerKind::undefined);
       require(good.status==d::ReportStatus::corroborated && good.findings.size()==2 &&
               good.complete, "recovering report findings");
+      report_file(firstDirectory / "ubsan.123",
+                  "one.cpp:3:4: runtime error: division by zero\n");
+      const auto callback=destination.inspect(123,d::SanitizerKind::undefined,
+          1024,64,"ubsan");
+      require(callback.status==d::ReportStatus::corroborated &&
+              callback.findings.size()==1,
+              "runtime callback report was not validated independently");
       const auto capped=destination.inspect(123,d::SanitizerKind::undefined,1024,1);
       require(capped.status==d::ReportStatus::corroborated && capped.findings.size()==1 &&
               !capped.complete, "finding cap completeness");
@@ -74,6 +81,10 @@ int main(int argc, char **argv)
       report_file(file,"fake report text\n");
       require(destination.inspect(123,d::SanitizerKind::undefined).status==d::ReportStatus::malformed,
               "malformed artifact accepted");
+      report_file(file,"ERROR: LeakSanitizer: detected memory leaks\n");
+      require(destination.inspect(123,d::SanitizerKind::address).status==
+              d::ReportStatus::corroborated,
+              "owned LeakSanitizer report was not recognized");
       fs::last_write_time(file,fs::file_time_type::clock::now()-std::chrono::hours(1));
       require(destination.inspect(123,d::SanitizerKind::undefined).status==d::ReportStatus::stale,
               "stale artifact accepted");

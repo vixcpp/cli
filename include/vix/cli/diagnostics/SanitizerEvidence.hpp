@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vix::cli::diagnostics
@@ -41,7 +42,8 @@ namespace vix::cli::diagnostics
     [[nodiscard]] std::filesystem::path log_prefix() const { return directory_ / "report"; }
     [[nodiscard]] ReportInspection inspect(unsigned long long childPid,
       SanitizerKind kind, std::size_t maxBytes = 16 * 1024 * 1024,
-      std::size_t maxFindings = 64) const;
+      std::size_t maxFindings = 64,
+      std::string_view artifactPrefix = "report") const;
 
   private:
     std::filesystem::path directory_;

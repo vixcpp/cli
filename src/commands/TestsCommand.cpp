@@ -18,6 +18,7 @@
 #include <vix/cli/commands/BuildCommand.hpp>
 #include <vix/cli/commands/TestsCommand.hpp>
 #include <vix/cli/commands/tests/TestsDetail.hpp>
+#include "../project/cmake/ExternalConfigurePreset.hpp"
 
 #include <vix/cli/build/BuildContext.hpp>
 #include <vix/cli/project/NativeProjectCommandDispatch.hpp>
@@ -132,11 +133,6 @@ namespace
            ext == ".ipp" || ext == ".inl" || ext == ".cpp" || ext == ".cc" || ext == ".cxx" ||
            ext == ".hpp" || ext == ".hh" || ext == ".hxx" || ext == ".h" || ext == ".cmake" ||
            p.filename() == "CMakeLists.txt" || p.filename() == "CMakePresets.json";
-  }
-
-  static std::string resolve_preset_name()
-  {
-    return "dev-ninja";
   }
 
   static bool has_ctest_parallel_arg(const std::vector<std::string> &args)
@@ -277,13 +273,26 @@ namespace
         location.location->system != vix::cli::project::ProjectSystem::cmake)
       return -1;
 
-    const std::string presetName = resolve_preset_name();
+    const std::string &presetName = opt.preset;
+    const auto projectPreset = vix::cli::project::cmake::resolve_external_configure_preset(
+        location.location->root, presetName, "Ninja",
+        presetName == "release" ? "Release" : "Debug");
+    if (!projectPreset.error.empty())
+    {
+      error(projectPreset.error);
+      return 2;
+    }
+    const std::string configuration = presetName == "release" ? "Release" :
+        projectPreset.preset ? projectPreset.preset->buildType : "Debug";
     std::vector<std::string> buildArgs{
         "--dir", location.location->root.string(),
         "--preset", presetName,
         "--require-project-metadata",
-        "--quiet",
-        "--cmake=-DBUILD_TESTING=ON"};
+        "--quiet"};
+    // A project preset owns whether tests are configured. Keep legacy Vix
+    // behavior for projects without a matching configure preset.
+    if (!projectPreset.preset)
+      buildArgs.push_back("--cmake=-DBUILD_TESTING=ON");
     std::filesystem::path backendDirectory;
     const int buildCode = vix::commands::BuildCommand::run_internal(
         buildArgs, &backendDirectory, &g_stop);
@@ -299,12 +308,12 @@ namespace
     if (opt.ctestMode)
     {
       const auto argv = vix::cli::project::cmake::ctest_execution_argv(
-          backendDirectory, std::nullopt, std::nullopt, opt.ctestArgs);
+          backendDirectory, configuration, std::nullopt, opt.ctestArgs);
       return execute_ctest_observed(argv);
     }
 
     const vix::cli::project::cmake::SnapshotRequest request{
-        backendDirectory, std::nullopt};
+        backendDirectory, configuration};
     const auto snapshot = vix::cli::project::cmake::load_cmake_project_snapshot(
         *location.location, request);
     if (!snapshot.success())
@@ -423,7 +432,7 @@ namespace
     }
     const auto nativeTests = vix::cli::project::dispatch_native_tests(
       discovered, opt.exactTestName, opt.list, opt.ctestArgs, opt.testPattern,
-      resolve_preset_name(),
+      opt.preset,
       [diagnosticMode = opt.diagnosticMode, quiet = opt.quiet, failFast = opt.failFast, verbose = opt.verbose](const vix::cli::project::ProjectLocation &location,
          const std::optional<std::string> &testName, bool listOnly,
          const std::vector<std::string> &ctestArguments, std::string_view testPattern,
@@ -667,6 +676,8 @@ namespace vix::commands::TestsCommand
     out << "  [filter]                  Literal, case-sensitive test-name substring\n\n";
     out << "Options:\n";
     out << "  -d, --dir <path>          Project root\n";
+    out << "  -r, --release             Use the Release configuration\n";
+    out << "  --preset <name>           Select a Vix profile or project CMake configure preset\n";
     out << "  --list                    List tests without running them\n";
     out << "  -w, --watch               Run tests again when project files change\n";
     out << "  --fail-fast               Stop after the first failure\n";

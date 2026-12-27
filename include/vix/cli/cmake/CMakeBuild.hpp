@@ -15,6 +15,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -35,7 +36,9 @@ namespace vix::cli::build
 
   std::vector<std::string> cmake_configure_argv(
       const process::Plan &plan,
-      const process::Options &opt);
+      const process::Options &opt,
+      const std::optional<std::string> &projectPreset = std::nullopt,
+      bool projectGeneratorSpecified = false);
 
   std::vector<std::string> cmake_build_argv(
       const process::Plan &plan,

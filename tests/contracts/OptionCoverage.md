@@ -9,6 +9,7 @@ listed as supported syntax.
 | ------- | -------------- |
 | run | `--dir` |
 | run | `--release` |
+| run | `--preset` |
 | run | `--cwd` |
 | run | `--env` |
 | run | `--cmake` |
@@ -28,6 +29,7 @@ listed as supported syntax.
 | build | `--platform` |
 | build | `--out` |
 | build | `--release` |
+| build | `--preset` |
 | build | `--verbose` |
 | build | `--quiet` |
 | build | `--cmake` |
@@ -52,6 +54,8 @@ listed as supported syntax.
 | dev | `--tsan` |
 | dev | `--diagnostics=off` |
 | test | `--dir` |
+| test | `--release` |
+| test | `--preset` |
 | test | `--list` |
 | test | `--watch` |
 | test | `--fail-fast` |

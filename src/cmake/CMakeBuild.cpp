@@ -203,7 +203,9 @@ namespace vix::cli::build
 
   std::vector<std::string> cmake_configure_argv(
       const process::Plan &plan,
-      const process::Options &opt)
+      const process::Options &opt,
+      const std::optional<std::string> &projectPreset,
+      bool projectGeneratorSpecified)
   {
     std::vector<std::string> argv;
     argv.reserve(32);
@@ -216,12 +218,21 @@ namespace vix::cli::build
     argv.push_back("cmake");
     argv.push_back(opt.cmakeVerbose ? "--log-level=VERBOSE" : "--log-level=WARNING");
 
+    if (projectPreset)
+    {
+      argv.push_back("--preset");
+      argv.push_back(*projectPreset);
+    }
+
     argv.push_back("-S");
     argv.push_back(cmakeSourceDir.string());
     argv.push_back("-B");
     argv.push_back(plan.buildDir.string());
-    argv.push_back("-G");
-    argv.push_back(plan.preset.generator);
+    if (!projectGeneratorSpecified)
+    {
+      argv.push_back("-G");
+      argv.push_back(plan.preset.generator);
+    }
 
     for (const auto &kv : plan.cmakeVars)
       argv.push_back("-D" + kv.first + "=" + kv.second);
@@ -242,6 +253,8 @@ namespace vix::cli::build
     argv.push_back("cmake");
     argv.push_back("--build");
     argv.push_back(plan.buildDir.string());
+    argv.push_back("--config");
+    argv.push_back(plan.preset.buildType);
 
     int jobs = opt.jobs;
     if (jobs <= 0)

@@ -129,16 +129,16 @@ if [[ -n "$CLI" ]]; then
   if grep -Eq -- '--force|--dir|template|application|CMakeLists' <<<"$new_help"; then
     echo 'New help exposes retired project-creation concepts' >&2; exit 1
   fi
-  for option in '--dir' '--jobs' '--clean' '--platform' '--out' '--release' '--verbose' '--quiet' '--san' '--asan' '--ubsan' '--tsan' '--cmake' '--compiler' '--linker'; do
+  for option in '--dir' '--jobs' '--clean' '--platform' '--out' '--release' '--preset' '--verbose' '--quiet' '--san' '--asan' '--ubsan' '--tsan' '--cmake' '--compiler' '--linker'; do
     grep -Fq -- "$option" <<<"$build_help" || { echo "Build help omits $option" >&2; exit 1; }
   done
-  for option in '--dir' '--release' '--cwd' '--env' '--verbose' '--quiet' '--' '--san' '--asan' '--ubsan' '--tsan' '--diagnostics=off' '--cmake' '--compiler' '--linker'; do
+  for option in '--dir' '--release' '--preset' '--cwd' '--env' '--verbose' '--quiet' '--' '--san' '--asan' '--ubsan' '--tsan' '--diagnostics=off' '--cmake' '--compiler' '--linker'; do
     grep -Fq -- "$option" <<<"$run_help" || { echo "Run help omits $option" >&2; exit 1; }
   done
   for option in '--dir' '--release' '--cwd' '--env' '--verbose' '--quiet' '--' '--cmake' '--san' '--asan' '--ubsan' '--tsan' '--diagnostics=off'; do
     grep -Fq -- "$option" <<<"$dev_help" || { echo "Dev help omits $option" >&2; exit 1; }
   done
-  for option in '--dir' '--list' '--watch' '--fail-fast' '--verbose' '--quiet' '--san' '--asan' '--ubsan' '--tsan' '--ctest'; do
+  for option in '--dir' '--release' '--preset' '--list' '--watch' '--fail-fast' '--verbose' '--quiet' '--san' '--asan' '--ubsan' '--tsan' '--ctest'; do
     grep -Fq -- "$option" <<<"$test_help" || { echo "Test help omits $option" >&2; exit 1; }
   done
   grep -Fq -- '--diagnostics=off' <<<"$test_help" || { echo 'Test help omits the automatic-diagnostics opt-out' >&2; exit 1; }
@@ -153,7 +153,7 @@ if [[ -n "$CLI" ]]; then
   for term in docker container ssh:// http:// openapi force-server force-script compiler-fingerprint with-sqlite with-mysql; do
     if grep -Eiq -- "$term" <<<"$run_help"; then echo "Run help exposes internal term: $term" >&2; exit 1; fi
   done
-  for option in --exact-test --test -R --raw --preset --build-target; do
+  for option in --exact-test --test -R --raw --build-target; do
     if grep -Eiq -- "(^|[[:space:]])${option}([[:space:]]|$|=)" <<<"$test_help"; then
       echo "Test help exposes retired option: $option" >&2; exit 1
     fi
@@ -163,11 +163,8 @@ if [[ -n "$CLI" ]]; then
   grep -Fq 'Unknown build option: --graph-executor' <<<"$output" || { echo 'Build did not reject the removed option at the public parser' >&2; exit 1; }
   if output="$("$CLI" run --watch 2>&1)"; then echo 'run --watch was accepted' >&2; exit 1; fi
   grep -Fq 'Unknown run option: --watch' <<<"$output" || { echo 'Run did not reject --watch at the public parser' >&2; exit 1; }
-  if output="$("$CLI" test --preset release 2>&1)"; then echo 'Removed test option was accepted' >&2; exit 1; fi
-  grep -Fq 'Unknown test option: --preset' <<<"$output" || { echo 'Test did not reject the removed option at the public parser' >&2; exit 1; }
   for args in \
     'build --build-target app' \
-    'build --preset release' \
     'build --with-sqlite' \
     'build --with-mysql' \
     'build --report' \

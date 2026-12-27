@@ -10,7 +10,7 @@ project(no_managed_sdk_cli LANGUAGES CXX)
 add_executable(app main.cpp)
 CMAKE
 printf 'int main() { return 0; }\n' >"$ROOT/project/main.cpp"
-for args in 'build --managed-sdk' 'build --preset release' 'build --managed-sdk --preset web' 'upgrade --sdk web'; do
+for args in 'build --managed-sdk' 'build --managed-sdk --preset web' 'upgrade --sdk web'; do
   # Deliberate expansion to test each removed public syntax.
   # shellcheck disable=SC2086
   if "$VIX_BIN" $args --dir "$ROOT/project" >/dev/null 2>&1; then
@@ -18,6 +18,7 @@ for args in 'build --managed-sdk' 'build --preset release' 'build --managed-sdk 
   fi
 done
 "$VIX_BIN" build app --dir "$ROOT/project" >/dev/null
+"$VIX_BIN" build app --preset release --dir "$ROOT/project" >/dev/null
 if find "$ROOT/project" -maxdepth 3 -name '*sdk*' -print -quit | grep -q .; then
   echo 'ordinary project build created managed SDK profile state' >&2; exit 1
 fi

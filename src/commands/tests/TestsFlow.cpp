@@ -28,6 +28,7 @@ namespace vix::commands::TestsCommand::detail
     bool filterSelected = false;
     bool verboseSelected = false;
     bool quietSelected = false;
+    std::optional<std::string> selectedPreset;
     std::optional<::vix::cli::commands::DiagnosticRequest> diagnosticRequest;
     for (std::size_t i = 0; i < args.size(); ++i)
     {
@@ -59,6 +60,41 @@ namespace vix::commands::TestsCommand::detail
         continue;
       }
       if (arg == "--watch" || arg == "-w") opt.watch = true;
+      else if (arg == "-r" || arg == "--release")
+      {
+        if (selectedPreset && *selectedPreset != "release")
+        {
+          opt.parseFailed = true;
+          opt.parseError = "Conflicting test preset selections.";
+          return opt;
+        }
+        selectedPreset = "release";
+        opt.preset = "release";
+      }
+      else if (arg == "--preset" || arg.rfind("--preset=", 0) == 0)
+      {
+        std::string value;
+        if (arg == "--preset")
+        {
+          if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].front() == '-')
+          {
+            opt.parseFailed = true;
+            opt.parseError = "Missing value for --preset.";
+            return opt;
+          }
+          value = args[++i];
+        }
+        else value = arg.substr(9);
+        if (value.empty() || (selectedPreset && *selectedPreset != value))
+        {
+          opt.parseFailed = true;
+          opt.parseError = value.empty() ? "Missing value for --preset." :
+            "Conflicting test preset selections.";
+          return opt;
+        }
+        selectedPreset = value;
+        opt.preset = std::move(value);
+      }
       else if (arg == "--list") opt.list = true;
       else if (arg == "--fail-fast") opt.failFast = true;
       else if (arg == "--verbose") { opt.verbose = true; verboseSelected = true; }

@@ -40,6 +40,7 @@ namespace vix::commands::TestsCommand::detail
     // Literal, case-sensitive substring filter over registered test names.
     std::optional<std::string> exactTestName;
     std::string testPattern;
+    std::string preset{"dev-ninja"};
 
     fs::path projectDir;
     std::vector<std::string> ctestArgs;

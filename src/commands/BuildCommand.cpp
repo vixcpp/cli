@@ -31,6 +31,8 @@
 #include <vix/cli/build/BuildTaskProcessExecutor.hpp>
 #include <vix/cli/build/BuildStyle.hpp>
 #include <vix/cli/build/BuildContext.hpp>
+#include <vix/cli/build/ToolIdentity.hpp>
+#include "../project/cmake/ExternalConfigurePreset.hpp"
 
 #include <algorithm>
 #include <array>
@@ -152,6 +154,10 @@ namespace vix::commands::BuildCommand
       process::Plan plan;
       std::string toolchainContent;
       std::string buildStateError;
+      std::optional<std::string> projectPreset;
+      bool projectGeneratorSpecified{false};
+      std::set<std::string> projectCacheVariables;
+      bool requiresFreshConfigure{false};
     };
 
     enum class WatchDisplayAction
@@ -2256,7 +2262,8 @@ namespace vix::commands::BuildCommand
         const process::Options &opt,
         const fs::path &toolchainFile,
         const std::optional<std::string> &launcher,
-        const std::optional<std::string> &fastLinkerFlag)
+        const std::optional<std::string> &fastLinkerFlag,
+        const std::set<std::string> &projectCacheVariables = {})
     {
       vix::engine::CMakeConfigurationOptions engineOptions;
       engineOptions.buildType = p.buildType;
@@ -2269,6 +2276,21 @@ namespace vix::commands::BuildCommand
 
       auto variables =
           vix::engine::make_cmake_variables(engineOptions);
+
+      // External CMake owns its archiver and project-declared cache values.
+      // Explicit Vix options are added below or in the final CLI argument list.
+      std::erase_if(variables, [&](const auto &variable)
+      {
+        if (variable.first == "CMAKE_AR" || variable.first == "CMAKE_RANLIB") return true;
+        if (variable.first == "CMAKE_BUILD_TYPE" ||
+            variable.first == "CMAKE_EXPORT_COMPILE_COMMANDS")
+          return projectCacheVariables.contains(variable.first);
+        if ((variable.first == "CMAKE_C_COMPILER_LAUNCHER" ||
+             variable.first == "CMAKE_CXX_COMPILER_LAUNCHER") &&
+            opt.launcher == process::LauncherMode::Auto)
+          return projectCacheVariables.contains(variable.first);
+        return false;
+      });
 
       if (vix::engine::sanitizer_enabled(opt.sanitizerMode))
       {
@@ -2431,7 +2453,8 @@ namespace vix::commands::BuildCommand
 
     static std::optional<ResolvedBuildPlan> make_plan(
         const process::Options &opt,
-        const fs::path &cwd)
+        const fs::path &cwd,
+        std::string &resolutionError)
     {
       fs::path base = cwd;
 
@@ -2458,16 +2481,44 @@ namespace vix::commands::BuildCommand
       const fs::path cmakeSourceDir = userProjectDir;
       const std::string defaultTargetName = userProjectDir.filename().string();
 
-      const auto presetOpt = build::resolve_builtin_preset(opt.preset);
-
-      if (!presetOpt)
+      const auto generatorEnvironment =
+          vix::cli::project::cmake::external_environment_value("CMAKE_GENERATOR");
+      const std::string defaultGenerator = generatorEnvironment && !generatorEnvironment->empty()
+          ? *generatorEnvironment : "Ninja";
+      const auto builtinPreset = build::resolve_builtin_preset(opt.preset);
+      const auto projectPreset = vix::cli::project::cmake::resolve_external_configure_preset(
+          userProjectDir, opt.preset, defaultGenerator,
+          builtinPreset ? builtinPreset->buildType : "Debug");
+      if (!projectPreset.error.empty())
+      {
+        resolutionError = projectPreset.error;
         return std::nullopt;
+      }
+      if (!builtinPreset && !projectPreset.preset)
+      {
+        resolutionError = "Unknown Vix or project CMake configure preset: " + opt.preset;
+        return std::nullopt;
+      }
+      process::Preset selectedPreset = projectPreset.preset ? process::Preset{
+          projectPreset.preset->name, projectPreset.preset->generator,
+          projectPreset.preset->buildType, "external-preset"} : *builtinPreset;
+      if (!projectPreset.preset && generatorEnvironment && !generatorEnvironment->empty())
+        selectedPreset.generator = *generatorEnvironment;
+      std::set<std::string> projectCacheVariables = projectPreset.preset
+          ? projectPreset.preset->cacheVariables : std::set<std::string>{};
+      // An explicit Release selection takes precedence over the preset's
+      // default build type, including an inherited cache variable.
+      if (projectPreset.preset && opt.preset == "release")
+      {
+        selectedPreset.buildType = "Release";
+        projectCacheVariables.erase("CMAKE_BUILD_TYPE");
+      }
 
       vix::engine::ExecutionPlanLayoutOptions layoutOptions;
       layoutOptions.userProjectDir = userProjectDir;
       layoutOptions.cmakeSourceDir = cmakeSourceDir;
       layoutOptions.defaultTargetName = defaultTargetName;
-      layoutOptions.preset = *presetOpt;
+      layoutOptions.preset = selectedPreset;
       layoutOptions.targetTriple = opt.targetTriple;
       layoutOptions.sanitizerMode = opt.sanitizerMode;
 
@@ -2486,6 +2537,8 @@ namespace vix::commands::BuildCommand
           ? std::nullopt : detect_fast_linker_flag(opt);
       plan.projectFingerprint =
           util::compute_cmake_config_fingerprint(plan.cmakeSourceDir);
+      if (projectPreset.preset)
+        plan.projectFingerprint += ":" + projectPreset.preset->inputIdentity;
 
       std::string toolchainContent;
 
@@ -2495,17 +2548,31 @@ namespace vix::commands::BuildCommand
             build::toolchain_contents_for_triple(opt.targetTriple, opt.sysroot);
       }
       toolchainContent += external_cmake_toolchain_file_content(userProjectDir, opt.cmakeArgs);
+      if (projectPreset.preset && projectPreset.preset->toolchainFile)
+        toolchainContent += external_cmake_toolchain_file_content(userProjectDir,
+          {"-DCMAKE_TOOLCHAIN_FILE=" + projectPreset.preset->toolchainFile->string()});
+      if (projectPreset.preset && projectPreset.preset->alternateToolchainFile)
+        toolchainContent += external_cmake_toolchain_file_content(userProjectDir,
+          {"-DCMAKE_TOOLCHAIN_FILE=" + projectPreset.preset->alternateToolchainFile->string()});
+      const auto environmentToolchain = vix::cli::project::cmake::external_environment_value("CMAKE_TOOLCHAIN_FILE");
+      if (environmentToolchain && !environmentToolchain->empty())
+        toolchainContent += external_cmake_toolchain_file_content(userProjectDir,
+          {"-DCMAKE_TOOLCHAIN_FILE=" + *environmentToolchain});
+      toolchainContent += vix::cli::project::cmake::external_cmake_environment_identity(
+          toolchainContent, !projectPreset.preset || !projectPreset.preset->generatorSpecified);
 
       std::ostringstream compilerIdentity;
       compilerIdentity << detect_compiler_identity();
-      const char *cc = vix::env::legacy::getenv("CC");
-      const std::string ccValue = cc == nullptr ? std::string{} : std::string{cc};
-      const char *cxx = vix::env::legacy::getenv("CXX");
-      const std::string cxxValue = cxx == nullptr ? std::string{} : std::string{cxx};
-      if (!ccValue.empty())
-        compilerIdentity << ";CC=" << ccValue;
-      if (!cxxValue.empty())
-        compilerIdentity << ";CXX=" << cxxValue;
+      const auto cc = vix::cli::project::cmake::external_environment_value("CC");
+      const auto cxx = vix::cli::project::cmake::external_environment_value("CXX");
+      if (cc) compilerIdentity << ";CC=" << *cc;
+      if (cxx) compilerIdentity << ";CXX=" << *cxx;
+      if (projectPreset.preset && projectPreset.preset->cxxCompiler)
+        compilerIdentity << ";preset-CXX=" << *projectPreset.preset->cxxCompiler << ':' <<
+          build::executable_file_identity(*projectPreset.preset->cxxCompiler);
+      if (projectPreset.preset && projectPreset.preset->alternateCxxCompiler)
+        compilerIdentity << ";preset-alternate-CXX=" << *projectPreset.preset->alternateCxxCompiler << ':' <<
+          build::executable_file_identity(*projectPreset.preset->alternateCxxCompiler);
       const std::string platform =
           opt.targetTriple.empty() ? detect_native_target_triple() : opt.targetTriple;
       auto context = vix::cli::project::cmake::make_external_cmake_build_state_context(
@@ -2518,7 +2585,8 @@ namespace vix::commands::BuildCommand
           opt,
           plan.toolchainFile,
           plan.launcher,
-          plan.fastLinkerFlag);
+          plan.fastLinkerFlag,
+          projectCacheVariables);
 
       context = vix::cli::project::cmake::make_external_cmake_build_state_context(
           userProjectDir, plan, platform, compilerIdentity.str(), opt.sysroot,
@@ -2529,7 +2597,8 @@ namespace vix::commands::BuildCommand
           opt,
           plan.toolchainFile,
           plan.launcher,
-          plan.fastLinkerFlag);
+          plan.fastLinkerFlag,
+          projectCacheVariables);
       plan.signature = build_configuration_signature(plan, opt, toolchainContent);
 
       std::string buildStateError;
@@ -2543,15 +2612,20 @@ namespace vix::commands::BuildCommand
       return ResolvedBuildPlan{
           std::move(plan),
           std::move(toolchainContent),
-          std::move(buildStateError)};
+          std::move(buildStateError),
+          projectPreset.preset ? std::optional<std::string>{projectPreset.preset->name} : std::nullopt,
+          projectPreset.preset && projectPreset.preset->generatorSpecified,
+          std::move(projectCacheVariables),
+          projectPreset.preset && projectPreset.preset->requiresFreshConfigure};
     }
     static vix::engine::ConfigureDecision
     evaluate_configure_decision(
         const process::Options &opt,
-        const process::Plan &plan)
+        const process::Plan &plan,
+        bool requiresFreshConfigure)
     {
       vix::engine::ConfigureDecisionOptions options;
-      options.useCache = opt.useCache;
+      options.useCache = opt.useCache && !requiresFreshConfigure;
       options.clean = opt.clean;
       options.buildDir = plan.buildDir;
       options.signatureFile = plan.sigFile;
@@ -4066,20 +4140,26 @@ namespace vix::commands::BuildCommand
         if (opt_.showLog && !opt_.logPath.empty())
           return print_requested_build_log(fs::path{opt_.logPath});
 
+        std::string resolutionError;
         const auto resolvedPlanOpt =
             measurePhase(
                 "resolve project",
                 [&]()
                 {
-                  return make_plan(opt_, cwd);
+                  return make_plan(opt_, cwd, resolutionError);
                 });
         if (!resolvedPlanOpt)
         {
-          error("Unable to determine the project directory (missing CMakeLists.txt?)", vix::cli::diagnostics::Category::runtime, std::cerr, {"Run from your project root, or pass: vix build --dir <path>"});
+          if (!resolutionError.empty()) error(resolutionError, vix::cli::diagnostics::Category::runtime);
+          else error("Unable to determine the project directory (missing CMakeLists.txt?)", vix::cli::diagnostics::Category::runtime, std::cerr, {"Run from your project root, or pass: vix build --dir <path>"});
           return 1;
         }
 
         plan_ = resolvedPlanOpt->plan;
+        projectPreset_ = resolvedPlanOpt->projectPreset;
+        projectGeneratorSpecified_ = resolvedPlanOpt->projectGeneratorSpecified;
+        projectCacheVariables_ = resolvedPlanOpt->projectCacheVariables;
+        requiresFreshConfigure_ = resolvedPlanOpt->requiresFreshConfigure;
         if (resolvedBackendDirectory_)
           *resolvedBackendDirectory_ = plan_.buildDir;
         std::string tc = resolvedPlanOpt->toolchainContent;
@@ -4155,6 +4235,11 @@ namespace vix::commands::BuildCommand
                 effectiveLauncher,
                 plan_.fastLinkerFlag,
                 opt_.jobs <= 0 ? build::default_jobs() : opt_.jobs);
+            std::cout << "  * CMake preset: "
+                      << (projectPreset_ ? *projectPreset_ : "Vix defaults")
+                      << " | generator: " << plan_.preset.generator
+                      << " | configuration: " << plan_.preset.buildType << '\n'
+                      << "  * backend: " << plan_.buildDir.string() << '\n';
           }
           else
           {
@@ -4249,7 +4334,8 @@ namespace vix::commands::BuildCommand
             opt_,
             plan_.toolchainFile,
             plan_.launcher,
-            plan_.fastLinkerFlag);
+            plan_.fastLinkerFlag,
+            projectCacheVariables_);
 
         plan_.signature = build_configuration_signature(plan_, opt_, tc);
 #endif
@@ -4481,7 +4567,7 @@ namespace vix::commands::BuildCommand
             explicitCmakeTarget || opt_.requireProjectMetadata;
         std::optional<vix::cli::project::ProjectLocation> targetProject;
         vix::cli::project::cmake::SnapshotRequest targetSnapshotRequest{
-            plan_.buildDir, std::nullopt};
+            plan_.buildDir, plan_.preset.buildType};
         bool metadataRefreshRequired = false;
 
         if (needsCmakeProjectMetadata)
@@ -4515,7 +4601,7 @@ namespace vix::commands::BuildCommand
                 "configuration check",
                 [&]()
                 {
-                  return evaluate_configure_decision(opt_, plan_);
+                  return evaluate_configure_decision(opt_, plan_, requiresFreshConfigure_);
                 });
 
         if (configureDecision.needs_configure() || metadataRefreshRequired)
@@ -4544,7 +4630,8 @@ namespace vix::commands::BuildCommand
           }
 
           const auto t0 = std::chrono::steady_clock::now();
-          const auto argv = build::cmake_configure_argv(plan_, opt_);
+          const auto argv = build::cmake_configure_argv(
+              plan_, opt_, projectPreset_, projectGeneratorSpecified_);
 
           const process::ExecResult r =
               build::run_process_live_to_log(
@@ -5350,6 +5437,10 @@ namespace vix::commands::BuildCommand
     private:
       process::Options opt_;
       process::Plan plan_{};
+      std::optional<std::string> projectPreset_;
+      bool projectGeneratorSpecified_{false};
+      std::set<std::string> projectCacheVariables_;
+      bool requiresFreshConfigure_{false};
       bool forceBuildGraph_ = false;
       fs::path *resolvedBackendDirectory_{nullptr};
       const std::atomic<bool> *stopRequested_{nullptr};
@@ -5367,6 +5458,7 @@ namespace vix::commands::BuildCommand
       bool targetSelected = false;
       bool verboseSelected = false;
       bool quietSelected = false;
+      std::optional<std::string> selectedPreset;
       std::optional<vix::cli::commands::DiagnosticMode> diagnosticMode;
       for (std::size_t i = 0; i < args.size(); ++i)
       {
@@ -5459,7 +5551,32 @@ namespace vix::commands::BuildCommand
         if (take_option_value("-o", "--out") || take_option_value("--out")) continue;
         if (arg == "-o" || arg.rfind("-o=", 0) == 0 ||
             arg == "--out" || arg.rfind("--out=", 0) == 0) return false;
-        if (arg == "--release" || arg == "-r") { normalized.push_back("--preset"); normalized.push_back("release"); continue; }
+        if (arg == "--release" || arg == "-r" || arg == "--preset" ||
+            arg.rfind("--preset=", 0) == 0)
+        {
+          std::string value;
+          if (arg == "--release" || arg == "-r") value = "release";
+          else if (arg == "--preset")
+          {
+            if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].front() == '-')
+            {
+              error("Missing value for --preset", vix::cli::diagnostics::Category::arguments);
+              return false;
+            }
+            value = args[++i];
+          }
+          else value = arg.substr(9);
+          if (value.empty() || (selectedPreset && *selectedPreset != value))
+          {
+            error(value.empty() ? "Missing value for --preset" :
+              "Conflicting build preset selections", vix::cli::diagnostics::Category::arguments);
+            return false;
+          }
+          selectedPreset = value;
+          normalized.push_back("--preset");
+          normalized.push_back(std::move(value));
+          continue;
+        }
         if (!arg.empty() && arg.front() == '-')
         {
           vix::cli::diagnostics::Diagnostic finding;
@@ -5679,7 +5796,7 @@ namespace vix::commands::BuildCommand
       return 0;
     }
 
-    if (!build::resolve_builtin_preset(opt.preset))
+    if (!externalCmakeProject && !build::resolve_builtin_preset(opt.preset))
     {
       error("Unknown preset: " + opt.preset, vix::cli::diagnostics::Category::runtime, std::cerr, {"Available presets: dev, dev-ninja, release"});
       return 2;
@@ -6671,6 +6788,7 @@ namespace vix::commands::BuildCommand
     out << "  -p, --platform <triple>   Build for a target platform\n";
     out << "  -o, --out <path>          Output path for one source file\n";
     out << "  -r, --release             Build with release settings\n";
+    out << "  --preset <name>           Select a Vix profile or project CMake configure preset\n";
     out << "  --verbose                 Show additional build details\n";
     out << "  -q, --quiet               Reduce command output\n";
     out << "  -h, --help                Show this help\n";

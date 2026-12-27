@@ -16,6 +16,7 @@
 #include "AdvancedArgumentGroups.hpp"
 #include <vix/cli/commands/DiagnosticMode.hpp>
 #include <vix/cli/commands/BuildCommand.hpp>
+#include "../project/cmake/ExternalConfigurePreset.hpp"
 #include <vix/cli/commands/run/RunDetail.hpp>
 #include <vix/cli/errors/RawLogDetectors.hpp>
 #include <vix/cli/commands/run/detail/RunnableExecutableResolver.hpp>
@@ -147,8 +148,21 @@ namespace
       return 1;
     }
 
+    const auto projectPreset = vix::cli::project::cmake::resolve_external_configure_preset(
+        location.location->root, opt.preset, "Ninja",
+        opt.preset == "release" ? "Release" : "Debug");
+    if (!projectPreset.error.empty())
+    {
+      error(projectPreset.error);
+      return 2;
+    }
+    const std::string configuration = opt.preset == "release" ? "Release" :
+        projectPreset.preset ? projectPreset.preset->buildType : "Debug";
+    const vix::cli::project::cmake::SnapshotRequest snapshotRequest{
+        backendDirectory, configuration};
+
     const auto snapshot = vix::cli::project::cmake::load_cmake_target_snapshot(
-        *location.location, {backendDirectory, std::nullopt});
+        *location.location, snapshotRequest);
     if (!snapshot.success())
     {
       error("Unable to resolve configured run targets (" +
@@ -168,7 +182,7 @@ namespace
     }
 
     const auto artifact = vix::cli::project::cmake::resolve_runnable_artifact(
-        *location.location, {backendDirectory, std::nullopt}, selected.target->id);
+        *location.location, snapshotRequest, selected.target->id);
     if (!artifact.success())
     {
       error("Unable to resolve configured runnable artifact (" +
@@ -684,6 +698,7 @@ namespace vix::commands::RunCommand
       bool targetSelected = false;
       bool verboseSelected = false;
       bool quietSelected = false;
+      std::optional<std::string> selectedPreset;
       std::optional<vix::cli::commands::DiagnosticRequest> diagnosticRequest;
       for (std::size_t i = 0; i < args.size(); ++i)
       {
@@ -718,10 +733,30 @@ namespace vix::commands::RunCommand
           normalized.push_back(arg);
           continue;
         }
-        if (arg == "--release" || arg == "-r")
+        if (arg == "--release" || arg == "-r" || arg == "--preset" ||
+            arg.rfind("--preset=", 0) == 0)
         {
+          std::string preset;
+          if (arg == "--release" || arg == "-r") preset = "release";
+          else if (arg == "--preset")
+          {
+            if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].front() == '-')
+            {
+              error("Missing value for --preset", vix::cli::diagnostics::Category::arguments);
+              return false;
+            }
+            preset = args[++i];
+          }
+          else preset = arg.substr(9);
+          if (preset.empty() || (selectedPreset && *selectedPreset != preset))
+          {
+            error(preset.empty() ? "Missing value for --preset" :
+                  "Conflicting run preset selections", vix::cli::diagnostics::Category::arguments);
+            return false;
+          }
+          selectedPreset = preset;
           normalized.push_back("--preset");
-          normalized.push_back("release");
+          normalized.push_back(std::move(preset));
           continue;
         }
         if (arg == "-d" || arg == "--dir" || arg == "--cwd" || arg == "--env")
@@ -1137,6 +1172,7 @@ namespace vix::commands::RunCommand
     out << "Options:\n";
     out << "  -d, --dir <path>          Project directory\n";
     out << "  -r, --release             Build with release settings\n";
+    out << "  --preset <name>           Select a Vix profile or project CMake configure preset\n";
     out << "  --cwd <path>              Runtime working directory\n";
     out << "  --env <K=V>               Override a runtime variable (shell variables are inherited)\n";
     out << "  --verbose                 Show additional output\n";

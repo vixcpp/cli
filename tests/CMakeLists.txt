@@ -899,6 +899,10 @@ add_test(NAME vix_cli_advanced_argument_groups_tests
   COMMAND vix_cli_advanced_argument_groups_tests)
 add_test(NAME vix_cli_external_cmake_build_state
   COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/ExternalCMakeBuildStateCliTest.sh ${CMAKE_BINARY_DIR}/vix)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME vix_cli_external_cmake_presets
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ExternalCMakePresetsCliTest.py ${CMAKE_BINARY_DIR}/vix)
+set_tests_properties(vix_cli_external_cmake_presets PROPERTIES TIMEOUT 600)
 if(UNIX)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
   add_test(NAME vix_cli_tests_watch_lifecycle

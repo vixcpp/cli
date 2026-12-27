@@ -81,8 +81,18 @@ def main():
             directory.mkdir()
             (directory / 'main.cpp').write_text(source + '\n')
             for mode in ('ubsan', 'san'):
+                case_env = env
+                if 'clang' in pathlib.Path(compiler).name and name == '23-sigsegv':
+                    # The explicit signal checks termination and provenance,
+                    # not source symbolization. Some LLVM symbolizers wait
+                    # indefinitely on this deliberately fatal signal.
+                    case_env = dict(env, UBSAN_OPTIONS=(
+                        'halt_on_error=1:print_stacktrace=1:symbolize=0:color=never'))
+                    if mode == 'san':
+                        case_env['ASAN_OPTIONS'] = (
+                            'abort_on_error=1:halt_on_error=1:symbolize=0:color=never')
                 result = subprocess.run((str(cli), 'run', 'main.cpp', '--' + mode),
-                    cwd=directory, env=env, stdout=subprocess.PIPE,
+                    cwd=directory, env=case_env, stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE, timeout=90, preexec_fn=no_core,
                     check=False)
                 stderr = result.stderr.decode('utf-8', 'replace')

@@ -1608,7 +1608,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME vix_cli_runtime_sanitizer_matrix_clang
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/RuntimeSanitizerMatrixTest.py
         ${CMAKE_BINARY_DIR}/vix ${VIX_CLI_CLANG_SANITIZER_COMPILER})
-    set_tests_properties(vix_cli_runtime_sanitizer_matrix_clang PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+    set_tests_properties(vix_cli_runtime_sanitizer_matrix_clang PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   endif()
   add_test(NAME vix_cli_script_configure_output
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ScriptConfigureOutputCliTest.py ${CMAKE_BINARY_DIR}/vix)

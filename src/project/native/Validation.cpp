@@ -1,3 +1,4 @@
+#include <vix/engine/NativeValidation.hpp>
 #include <vix/cli/project/native/Validation.hpp>
 #include <vix/cli/project/native/SdkComponentContract.hpp>
 
@@ -210,42 +211,6 @@ namespace vix::cli::project::native
 
     bool valid_commit(std::string_view value) noexcept;
 
-    bool is_compiled(TargetKind kind) noexcept { return kind != TargetKind::interface_library; }
-
-    bool valid_target_kind(TargetKind kind) noexcept
-    {
-      return kind == TargetKind::executable || kind == TargetKind::static_library ||
-        kind == TargetKind::shared_library || kind == TargetKind::interface_library;
-    }
-
-    bool valid_visibility(UsageVisibility visibility) noexcept
-    {
-      return visibility == UsageVisibility::private_ || visibility == UsageVisibility::public_ || visibility == UsageVisibility::interface_;
-    }
-
-    bool valid_standard(CxxStandard standard) noexcept
-    {
-      return standard == CxxStandard::cxx20 || standard == CxxStandard::cxx23;
-    }
-
-    bool visibility_allowed(TargetKind kind, UsageVisibility visibility) noexcept
-    {
-      if (kind == TargetKind::executable) return visibility == UsageVisibility::private_;
-      if (kind == TargetKind::interface_library) return visibility == UsageVisibility::interface_;
-      return true;
-    }
-
-    std::string visibility_name(UsageVisibility visibility)
-    {
-      switch (visibility)
-      {
-      case UsageVisibility::private_: return "private";
-      case UsageVisibility::public_: return "public";
-      case UsageVisibility::interface_: return "interface";
-      }
-      return "unknown";
-    }
-
     void validate_version_requirement(const VersionRequirement &requirement,
                                       ValidationResult &result,
                                       const std::string &subject)
@@ -354,51 +319,34 @@ namespace vix::cli::project::native
       return path_is_inside(a, b) || path_is_inside(b, a);
     }
 
-    void visit_target(const std::string &name,
-                      const std::unordered_map<std::string, const NativeTarget *> &targets,
-                      std::unordered_map<std::string, int> &state,
-                      std::vector<std::string> &stack,
-                      ValidationResult &result)
+    ValidationResult adapt_native_validation(const vix::engine::native::ProjectValidationResult &native)
     {
-      state[name] = 1;
-      stack.push_back(name);
-      for (const auto &use : targets.at(name)->uses)
+      ValidationResult result;
+      for (const auto &issue : native.issues)
       {
-        if (!targets.contains(use.target)) continue;
-        if (state[use.target] == 0) visit_target(use.target, targets, state, stack, result);
-        else if (state[use.target] == 1)
+        ValidationCode code = ValidationCode::invalid_project_name;
+        switch (issue.code)
         {
-          auto begin = std::find(stack.begin(), stack.end(), use.target);
-          std::string cycle;
-          for (auto it = begin; it != stack.end(); ++it)
-          {
-            if (!cycle.empty()) cycle += " -> ";
-            cycle += *it;
-          }
-          cycle += " -> " + use.target;
-          add(result, ValidationCode::target_cycle, name, "target dependency cycle: " + cycle);
+        case vix::engine::native::ProjectValidationCode::unsupported_format: code = ValidationCode::unsupported_format; break;
+        case vix::engine::native::ProjectValidationCode::invalid_project_name: code = ValidationCode::invalid_project_name; break;
+        case vix::engine::native::ProjectValidationCode::invalid_target_name: code = ValidationCode::invalid_target_name; break;
+        case vix::engine::native::ProjectValidationCode::invalid_target_kind_semantics: code = ValidationCode::invalid_target_kind_semantics; break;
+        case vix::engine::native::ProjectValidationCode::duplicate_target: code = ValidationCode::duplicate_target; break;
+        case vix::engine::native::ProjectValidationCode::invalid_target_sources: code = ValidationCode::invalid_target_sources; break;
+        case vix::engine::native::ProjectValidationCode::duplicate_source: code = ValidationCode::duplicate_source; break;
+        case vix::engine::native::ProjectValidationCode::invalid_path: code = ValidationCode::invalid_path; break;
+        case vix::engine::native::ProjectValidationCode::invalid_cxx_standard: code = ValidationCode::invalid_cxx_standard; break;
+        case vix::engine::native::ProjectValidationCode::invalid_visibility: code = ValidationCode::invalid_visibility; break;
+        case vix::engine::native::ProjectValidationCode::invalid_compile_definition: code = ValidationCode::invalid_compile_definition; break;
+        case vix::engine::native::ProjectValidationCode::unknown_target: code = ValidationCode::unknown_target; break;
+        case vix::engine::native::ProjectValidationCode::self_dependency: code = ValidationCode::self_dependency; break;
+        case vix::engine::native::ProjectValidationCode::target_cycle: code = ValidationCode::target_cycle; break;
+        case vix::engine::native::ProjectValidationCode::invalid_test: code = ValidationCode::invalid_test; break;
+        case vix::engine::native::ProjectValidationCode::invalid_requirement: code = ValidationCode::invalid_requirement; break;
         }
+        add(result, code, issue.subject, issue.message);
       }
-      stack.pop_back();
-      state[name] = 2;
-    }
-
-    void validate_project_paths(const NativeProject &project, ValidationResult &result)
-    {
-      for (const auto &target : project.targets)
-      {
-        std::unordered_set<std::string> sources;
-        for (const auto &source : target.sources)
-        {
-          const auto normalized = normalize_project_relative_path(source);
-          if (normalized.empty()) add(result, ValidationCode::invalid_path, target.name, "source must be a normalized project-relative path that stays within the project root");
-          else if (!sources.insert(normalized).second) add(result, ValidationCode::duplicate_source, target.name, "duplicate normalized source path: " + normalized);
-        }
-        for (const auto &includes : target.includes)
-          for (const auto &path : includes.paths)
-            if (normalize_project_relative_path(path).empty())
-              add(result, ValidationCode::invalid_path, target.name, "include path must be project-relative and remain inside project root: " + path);
-      }
+      return result;
     }
   } // namespace
 
@@ -457,35 +405,7 @@ namespace vix::cli::project::native
   }
 
   std::string normalize_project_relative_path(std::string_view input)
-  {
-    if (input.empty() || input.front() == '/' || input.find('\\') != std::string_view::npos || input.find(':') != std::string_view::npos)
-      return {};
-    std::vector<std::string_view> parts;
-    std::size_t begin = 0;
-    while (begin <= input.size())
-    {
-      const auto end = input.find('/', begin);
-      const auto part = input.substr(begin, end == std::string_view::npos ? input.size() - begin : end - begin);
-      if (part.empty()) return {};
-      if (part == ".") {}
-      else if (part == "..")
-      {
-        if (parts.empty()) return {};
-        parts.pop_back();
-      }
-      else parts.push_back(part);
-      if (end == std::string_view::npos) break;
-      begin = end + 1;
-    }
-    if (parts.empty()) return {};
-    std::string result;
-    for (const auto part : parts)
-    {
-      if (!result.empty()) result.push_back('/');
-      result.append(part);
-    }
-    return result;
-  }
+  { return vix::engine::native::normalize_project_relative_path(input); }
 
   bool valid_git_repository_identity(std::string_view repository) noexcept
   {
@@ -519,92 +439,15 @@ namespace vix::cli::project::native
 
   ValidationResult validate_native_project(const NativeProject &project)
   {
-    ValidationResult result;
-    if (project.format != 1) add(result, ValidationCode::unsupported_format, "format", "native project format must be 1");
-    if (project.name.empty()) add(result, ValidationCode::invalid_project_name, "project.name", "project name must be nonempty");
-    if (project.cxxStandard && !valid_standard(*project.cxxStandard))
-      add(result, ValidationCode::invalid_cxx_standard, "project.cxx-standard", "project C++ standard must be c++20 or c++23");
-    std::unordered_map<std::string, const NativeTarget *> targets;
+    auto result = adapt_native_validation(vix::engine::native::validate_native_project(project));
     for (const auto &target : project.targets)
-    {
-      if (!valid_target_kind(target.kind)) add(result, ValidationCode::invalid_target_kind_semantics, target.name, "unsupported native target kind");
-      if (target.cxxStandard && !valid_standard(*target.cxxStandard))
-        add(result, ValidationCode::invalid_cxx_standard, target.name, "target C++ standard must be c++20 or c++23");
-      if (target.name.empty()) add(result, ValidationCode::invalid_target_name, "target", "target name must be nonempty");
-      if (!targets.emplace(target.name, &target).second)
-        add(result, ValidationCode::duplicate_target, target.name, "target names must be unique");
-      if (is_compiled(target.kind) && target.sources.empty())
-        add(result, ValidationCode::invalid_target_sources, target.name, "compiled targets require at least one source");
-      if (target.kind == TargetKind::interface_library && !target.sources.empty())
-        add(result, ValidationCode::invalid_target_sources, target.name, "interface targets cannot declare compiled sources");
-      for (const auto &group : target.includes)
-      {
-        if (!valid_visibility(group.visibility)) add(result, ValidationCode::invalid_visibility, target.name, "unknown include visibility");
-        if (!visibility_allowed(target.kind, group.visibility))
-          add(result, ValidationCode::invalid_visibility, target.name, "include visibility '" + visibility_name(group.visibility) + "' is invalid for this target kind");
-      }
-      for (const auto &group : target.definitions)
-      {
-        if (!valid_visibility(group.visibility)) add(result, ValidationCode::invalid_visibility, target.name, "unknown definition visibility");
-        if (!visibility_allowed(target.kind, group.visibility))
-          add(result, ValidationCode::invalid_visibility, target.name, "definition visibility '" + visibility_name(group.visibility) + "' is invalid for this target kind");
-        for (const auto &definition : group.values)
-        {
-          const auto equal = definition.find('=');
-          const std::string_view macro(definition.data(), equal == std::string::npos ? definition.size() : equal);
-          const bool identifier = !macro.empty() &&
-            ((macro.front() >= 'A' && macro.front() <= 'Z') || (macro.front() >= 'a' && macro.front() <= 'z') || macro.front() == '_') &&
-            std::all_of(macro.begin() + 1, macro.end(), [](char c) { return alnum(c) || c == '_'; });
-          if (!identifier || definition.starts_with("-D") || definition.starts_with("/D"))
-            add(result, ValidationCode::invalid_compile_definition, target.name, "compile definition must be a logical NAME or NAME=value, not a compiler option");
-        }
-      }
-      for (const auto &use : target.uses)
-      {
-        if (!valid_visibility(use.visibility)) add(result, ValidationCode::invalid_visibility, target.name, "unknown target-use visibility");
-        if (!visibility_allowed(target.kind, use.visibility))
-          add(result, ValidationCode::invalid_visibility, target.name, "target-use visibility '" + visibility_name(use.visibility) + "' is invalid for this target kind");
-        if (use.target == target.name) add(result, ValidationCode::self_dependency, target.name, "target cannot use itself");
-      }
-      for (const auto &use : target.packageUses)
-      {
-        if (!valid_visibility(use.visibility)) add(result, ValidationCode::invalid_visibility, target.name, "unknown package-use visibility");
-        if (!visibility_allowed(target.kind, use.visibility))
-          add(result, ValidationCode::invalid_visibility, target.name, "package-use visibility '" + visibility_name(use.visibility) + "' is invalid for this target kind");
-      }
-      std::unordered_set<std::string> sdkComponents;
       for (const auto &requirement : target.sdkRequirements)
-      {
-        const bool permitted = target.kind == TargetKind::interface_library
-          ? requirement.visibility == UsageVisibility::public_
-          : visibility_allowed(target.kind, requirement.visibility);
-        if (!permitted)
-          add(result, ValidationCode::invalid_visibility, target.name,
-              "SDK requirement visibility is invalid for this target kind");
-        if (requirement.component.empty() ||
-            !std::all_of(requirement.component.begin(), requirement.component.end(),
-              [](unsigned char c) { return std::isalnum(c) || c == '_'; }))
-          add(result, ValidationCode::invalid_requirement, target.name,
-              "SDK component name must be a nonempty identifier");
-        else if (!find_sdk_component(requirement.component))
+        if (!requirement.component.empty() &&
+            std::all_of(requirement.component.begin(), requirement.component.end(),
+                [](unsigned char c) { return std::isalnum(c) || c == '_'; }) &&
+            !find_sdk_component(requirement.component))
           add(result, ValidationCode::invalid_requirement, target.name,
               "unknown SDK component: " + requirement.component);
-        if (!sdkComponents.insert(requirement.component).second)
-          add(result, ValidationCode::invalid_requirement, target.name,
-              "SDK component is declared more than once with conflicting or duplicate visibility");
-      }
-    }
-
-    for (const auto &target : project.targets)
-      for (const auto &use : target.uses)
-        if (!targets.contains(use.target)) add(result, ValidationCode::unknown_target, target.name, "unknown target reference: " + use.target);
-
-    std::unordered_map<std::string, int> state;
-    std::vector<std::string> stack;
-    for (const auto &[name, _] : targets) state[name] = 0;
-    for (const auto &[name, _] : targets)
-      if (state[name] == 0) visit_target(name, targets, state, stack, result);
-
     std::unordered_set<std::string> packageAliases;
     for (const auto &package : project.packages)
     {
@@ -626,15 +469,6 @@ namespace vix::cli::project::native
           add(result, ValidationCode::duplicate_package_use, target.name, "package export may be used only once per target; conflicting visibilities are not merged");
       }
     }
-    for (const auto &test : project.tests)
-    {
-      const auto found = targets.find(test.target);
-      if (test.name.empty() || test.target.empty() || found == targets.end())
-        add(result, ValidationCode::invalid_test, test.name, "test requires a name and a declared executable target");
-      else if (found->second->kind != TargetKind::executable)
-        add(result, ValidationCode::invalid_test, test.name, "test registration target must be executable");
-    }
-    validate_project_paths(project, result);
     return result;
   }
 
@@ -642,51 +476,8 @@ namespace vix::cli::project::native
                                                  const std::filesystem::path &projectRoot,
                                                  bool requireExistingSources)
   {
-    ValidationResult result;
-    std::error_code ec;
-    const auto root = std::filesystem::weakly_canonical(projectRoot, ec);
-    if (ec)
-    {
-      add(result, ValidationCode::invalid_path, projectRoot.string(), "project root cannot be canonicalized");
-      return result;
-    }
-    auto check = [&](const std::string &raw, bool file, const std::string &subject)
-    {
-      const auto normalized = normalize_project_relative_path(raw);
-      if (normalized.empty())
-      {
-        add(result, ValidationCode::invalid_path, subject, "path must be relative, normalized, and remain inside project root");
-        return;
-      }
-      const auto full = std::filesystem::weakly_canonical(root / std::filesystem::path(normalized), ec);
-      if (ec)
-      {
-        ec.clear();
-        add(result, ValidationCode::invalid_path, subject, "path cannot be canonicalized");
-        return;
-      }
-      auto rel = full.lexically_relative(root);
-      if (rel.empty() || rel.is_absolute() || *rel.begin() == "..")
-      {
-        add(result, ValidationCode::invalid_path, subject, "path resolves outside project root");
-        return;
-      }
-      if (file && requireExistingSources && !std::filesystem::is_regular_file(full, ec))
-      {
-        ec.clear();
-        add(result, ValidationCode::invalid_path, subject, "source file does not exist");
-      }
-      else if (!file && std::filesystem::exists(full, ec) && !std::filesystem::is_directory(full, ec))
-        add(result, ValidationCode::invalid_path, subject, "include path exists but is not a directory");
-      ec.clear();
-    };
-    for (const auto &target : project.targets)
-    {
-      for (const auto &source : target.sources) check(source, true, target.name);
-      for (const auto &group : target.includes)
-        for (const auto &include : group.paths) check(include, false, target.name);
-    }
-    return result;
+    return adapt_native_validation(vix::engine::native::validate_native_project_paths(
+        project, projectRoot, requireExistingSources));
   }
 
   ValidationResult validate_package_contract(const PackageContract &contract)

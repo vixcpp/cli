@@ -1,6 +1,6 @@
 #include <vix/cli/project/native/MetadataStorage.hpp>
 
-#include <toml.hpp>
+#include <vix/engine/detail/tomlplusplus/toml.hpp>
 
 #include <algorithm>
 #include <array>

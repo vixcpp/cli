@@ -15,7 +15,7 @@
 #include <vix/cli/util/Ui.hpp>
 #include <vix/cli/util/OperationProgress.hpp>
 #include <vix/engine/Process.hpp>
-#include <toml.hpp>
+#include <vix/engine/detail/tomlplusplus/toml.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>

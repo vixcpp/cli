@@ -118,12 +118,6 @@ set_target_properties(vix_release_tool PROPERTIES OUTPUT_NAME vix-release-tool)
 target_include_directories(vix_release_tool PRIVATE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )
-target_include_directories(vix_release_tool SYSTEM PRIVATE
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/tomlplusplus>
-)
-target_include_directories(vix_installer SYSTEM PRIVATE
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/tomlplusplus>
-)
 set(_vix_installer_generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated-installer")
 file(MAKE_DIRECTORY "${_vix_installer_generated_dir}")
 set(VIX_INSTALLER_TRUST_HEX "")
@@ -159,9 +153,6 @@ target_link_libraries(vix_release_tool PRIVATE ZLIB::ZLIB)
 
 target_include_directories(vix_cli PRIVATE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-)
-target_include_directories(vix_cli SYSTEM PRIVATE
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/third_party/tomlplusplus>
 )
 
 function(vix_add_flag_if_supported tgt flag)

@@ -6,7 +6,7 @@
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/project/native/Validation.hpp>
 
-#include <toml.hpp>
+#include <vix/engine/detail/tomlplusplus/toml.hpp>
 #include <vix/crypto/signature.hpp>
 #include <vix/requests/Url.hpp>
 

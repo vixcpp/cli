@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <vix/cli/project/native/Models.hpp>
+#include <vix/engine/NativeManifest.hpp>
 
 namespace vix::cli::project::native
 {
@@ -53,12 +54,8 @@ namespace vix::cli::project::native
     noncanonical_empty_lock
   };
 
-  struct ValidationLocation
-  {
-    std::string source;
-    std::optional<std::size_t> line;
-    std::optional<std::size_t> column;
-  };
+  using vix::engine::native::ManifestLocation;
+  using ValidationLocation = ManifestLocation;
 
   struct ValidationIssue
   {

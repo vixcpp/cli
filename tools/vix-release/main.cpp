@@ -1,5 +1,5 @@
 #include <vix/cli/distribution/Distribution.hpp>
-#include <toml.hpp>
+#include <vix/engine/detail/tomlplusplus/toml.hpp>
 
 #include <cstdlib>
 #include <algorithm>

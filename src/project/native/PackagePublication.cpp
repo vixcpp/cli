@@ -1,7 +1,7 @@
 #include <vix/cli/project/native/PackagePublication.hpp>
 #include <vix/env/Legacy.hpp>
 
-#include <toml.hpp>
+#include <vix/engine/detail/tomlplusplus/toml.hpp>
 #include <vix/requests/Body.hpp>
 #include <vix/requests/Client.hpp>
 #include <vix/requests/RequestOptions.hpp>

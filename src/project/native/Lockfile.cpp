@@ -1,6 +1,6 @@
 #include <vix/cli/project/native/Lockfile.hpp>
 
-#include <toml.hpp>
+#include <vix/engine/detail/tomlplusplus/toml.hpp>
 
 #include <algorithm>
 #include <sstream>

@@ -20,61 +20,20 @@ namespace vix::cli::project::native
   using vix::engine::native::TargetKind;
   enum class PackageSourceKind { registry, git };
 
-  struct Version
-  {
-    std::uint64_t major{0};
-    std::uint64_t minor{0};
-    std::uint64_t patch{0};
-    std::optional<std::string> prerelease;
-    friend bool operator==(const Version &, const Version &) = default;
-  };
-
-  struct ExactVersion { Version version; };
-  struct CompatibleVersion { Version version; };
-  using VersionRequirement = std::variant<ExactVersion, CompatibleVersion>;
-
-  struct CommitRevision { std::string value; };
-  struct TagRevision { std::string value; };
-  struct BranchRevision { std::string value; };
-  using GitRevisionRequirement = std::variant<CommitRevision, TagRevision, BranchRevision>;
-
-  struct RegistryPackageIdentity
-  {
-    std::string registry;
-    std::string publisher;
-    std::string name;
-    friend bool operator==(const RegistryPackageIdentity &, const RegistryPackageIdentity &) = default;
-  };
-
-  struct GitPackageIdentity
-  {
-    std::string normalizedRepository;
-    // Format 1 supports only the repository root. This marker is semantic,
-    // not a user-selectable path.
-    bool repositoryRoot{true};
-    friend bool operator==(const GitPackageIdentity &, const GitPackageIdentity &) = default;
-  };
-
-  using PackageIdentity = std::variant<RegistryPackageIdentity, GitPackageIdentity>;
-
-  struct RegistryRequirement
-  {
-    RegistryPackageIdentity identity;
-    VersionRequirement version;
-  };
-
-  struct GitRequirement
-  {
-    std::string normalizedRepository;
-    bool repositoryRoot{true};
-    GitRevisionRequirement revision;
-  };
-
-  struct PackageRequirement
-  {
-    std::string alias;
-    std::variant<RegistryRequirement, GitRequirement> source;
-  };
+  using vix::engine::native::Version;
+  using vix::engine::native::ExactVersion;
+  using vix::engine::native::CompatibleVersion;
+  using vix::engine::native::VersionRequirement;
+  using vix::engine::native::CommitRevision;
+  using vix::engine::native::TagRevision;
+  using vix::engine::native::BranchRevision;
+  using vix::engine::native::GitRevisionRequirement;
+  using vix::engine::native::RegistryPackageIdentity;
+  using vix::engine::native::GitPackageIdentity;
+  using vix::engine::native::PackageIdentity;
+  using vix::engine::native::RegistryRequirement;
+  using vix::engine::native::GitRequirement;
+  using vix::engine::native::PackageRequirement;
 
   using vix::engine::native::IncludeRequirement;
   using vix::engine::native::CompileDefinitions;
@@ -84,21 +43,20 @@ namespace vix::cli::project::native
   using vix::engine::native::NativeTarget;
   using vix::engine::native::TestRegistration;
 
-  // The frontend retains unresolved package declarations; Engine owns the
-  // local project and target model consumed after provider verification.
+  // Compatibility wrapper keeps frontend provider validation overloads apart
+  // from Engine structural validation. All data lives in the common model.
   struct NativeProject : vix::engine::native::NativeProject
   {
-    std::vector<PackageRequirement> packages;
-
     NativeProject() = default;
+    explicit NativeProject(vix::engine::native::NativeProject value)
+      : vix::engine::native::NativeProject(std::move(value)) {}
     NativeProject(std::int64_t version, std::string projectName,
                   std::optional<CxxStandard> standard,
                   std::vector<NativeTarget> projectTargets,
                   std::vector<TestRegistration> projectTests,
                   std::vector<PackageRequirement> requirements)
       : vix::engine::native::NativeProject{version, std::move(projectName), standard,
-            std::move(projectTargets), std::move(projectTests)},
-        packages(std::move(requirements)) {}
+            std::move(projectTargets), std::move(projectTests), std::move(requirements)} {}
   };
 
   struct RegistryPackageContractIdentity

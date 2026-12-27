@@ -1,6 +1,6 @@
 #include <vix/cli/distribution/Runtime.hpp>
 
-#include <toml.hpp>
+#include <vix/engine/detail/tomlplusplus/toml.hpp>
 #include <vix/requests/Client.hpp>
 #include <vix/requests/Url.hpp>
 

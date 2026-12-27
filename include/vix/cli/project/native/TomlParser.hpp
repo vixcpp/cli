@@ -16,25 +16,13 @@
 
 namespace vix::cli::project::native
 {
-  enum class ParseErrorCode
-  {
-    toml_syntax_error,
-    unsupported_format,
-    missing_field,
-    unknown_field,
-    wrong_type,
-    invalid_value,
-    invalid_discriminated_shape,
-    io_error
-  };
-
-  struct ParseIssue
-  {
-    ParseErrorCode code{ParseErrorCode::invalid_value};
-    std::string fieldPath;
-    std::string message;
-    std::optional<ValidationLocation> location;
-  };
+  using vix::engine::native::ParseErrorCode;
+  using vix::engine::native::ParseIssue;
+  using vix::engine::native::ParseResult;
+  [[nodiscard]] ParseResult<NativeProject> parse_native_manifest_text(
+      std::string_view text, std::string_view source = "<text>");
+  [[nodiscard]] ParseResult<NativeProject> parse_native_manifest_file(const std::filesystem::path &path);
+  using vix::engine::native::to_string;
 
   enum class NativeProjectMutationErrorCode
   {
@@ -72,18 +60,6 @@ namespace vix::cli::project::native
     [[nodiscard]] bool valid() const noexcept { return written && diagnostic.empty(); }
   };
 
-  template <typename T>
-  struct ParseResult
-  {
-    std::optional<T> value;
-    std::vector<ParseIssue> issues;
-    [[nodiscard]] bool valid() const noexcept { return value.has_value() && issues.empty(); }
-  };
-
-  [[nodiscard]] ParseResult<NativeProject> parse_native_manifest_text(
-      std::string_view text, std::string_view source = "<text>");
-  [[nodiscard]] ParseResult<NativeProject> parse_native_manifest_file(const std::filesystem::path &path);
-
   // CLI spelling follows the native requirement discriminator names:
   // "exact=1.2.3" or "compatible=1.2.3". The semver value is parsed by the
   // same strict semantic parser used by vix.toml.
@@ -112,7 +88,6 @@ namespace vix::cli::project::native
 
   // Semantic validation remains explicit and is performed by the P10A APIs:
   // validate_native_project, validate_package_contract, and validate_lockfile.
-  [[nodiscard]] std::string_view to_string(ParseErrorCode code) noexcept;
 } // namespace vix::cli::project::native
 
 #endif // VIX_CLI_PROJECT_NATIVE_TOML_PARSER_HPP

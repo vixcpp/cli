@@ -241,9 +241,6 @@ add_executable(vix_cli_native_new_project_tests
 target_include_directories(vix_cli_native_new_project_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_native_new_project_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 add_test(NAME vix_cli_native_new_project_tests COMMAND vix_cli_native_new_project_tests)
 
 add_executable(vix_cli_target_selection_tests
@@ -312,9 +309,6 @@ add_executable(vix_cli_native_toml_parser_tests
 target_include_directories(vix_cli_native_toml_parser_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_native_toml_parser_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 add_test(NAME vix_cli_native_toml_parser_tests COMMAND vix_cli_native_toml_parser_tests)
 
 add_executable(vix_cli_native_canonical_hash_tests
@@ -325,9 +319,6 @@ add_executable(vix_cli_native_canonical_hash_tests
 )
 target_include_directories(vix_cli_native_canonical_hash_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_canonical_hash_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 add_test(NAME vix_cli_native_canonical_hash_tests COMMAND vix_cli_native_canonical_hash_tests)
 
@@ -340,9 +331,6 @@ add_executable(vix_cli_native_lockfile_tests
 )
 target_include_directories(vix_cli_native_lockfile_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_lockfile_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 add_test(NAME vix_cli_native_lockfile_tests COMMAND vix_cli_native_lockfile_tests)
 
@@ -357,9 +345,6 @@ add_executable(vix_cli_native_project_lock_state_tests
 target_include_directories(vix_cli_native_project_lock_state_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_native_project_lock_state_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 add_test(NAME vix_cli_native_project_lock_state_tests COMMAND vix_cli_native_project_lock_state_tests)
 
 add_executable(vix_cli_native_resolver_tests
@@ -372,9 +357,6 @@ add_executable(vix_cli_native_resolver_tests
 )
 target_include_directories(vix_cli_native_resolver_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_resolver_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 add_test(NAME vix_cli_native_resolver_tests COMMAND vix_cli_native_resolver_tests)
 
@@ -389,9 +371,6 @@ add_executable(vix_cli_native_resolution_catalog_tests
 )
 target_include_directories(vix_cli_native_resolution_catalog_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_resolution_catalog_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 add_test(NAME vix_cli_native_resolution_catalog_tests COMMAND vix_cli_native_resolution_catalog_tests)
 
@@ -410,9 +389,6 @@ add_executable(vix_cli_native_metadata_acquisition_tests
 )
 target_include_directories(vix_cli_native_metadata_acquisition_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_metadata_acquisition_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 add_test(NAME vix_cli_native_metadata_acquisition_tests COMMAND vix_cli_native_metadata_acquisition_tests)
 
@@ -448,9 +424,6 @@ target_link_libraries(vix_cli_native_package_command_runtime_tests PRIVATE vix::
 target_include_directories(vix_cli_native_package_command_runtime_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_native_package_command_runtime_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 if (TARGET vix::crypto)
   target_link_libraries(vix_cli_native_package_command_runtime_tests PRIVATE vix::crypto)
 endif()
@@ -484,9 +457,6 @@ add_executable(vix_cli_native_registry_directory_tests
 target_include_directories(vix_cli_native_registry_directory_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_native_registry_directory_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 add_test(NAME vix_cli_native_registry_directory_tests COMMAND vix_cli_native_registry_directory_tests)
 
 add_executable(vix_cli_native_registry_authority_tests
@@ -502,9 +472,6 @@ add_executable(vix_cli_native_registry_authority_tests
 )
 target_include_directories(vix_cli_native_registry_authority_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_registry_authority_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 add_test(NAME vix_cli_native_registry_authority_tests COMMAND vix_cli_native_registry_authority_tests)
 
@@ -523,9 +490,6 @@ add_executable(vix_cli_native_registry_snapshot_state_tests
 )
 target_include_directories(vix_cli_native_registry_snapshot_state_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_registry_snapshot_state_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 add_test(NAME vix_cli_native_registry_snapshot_state_tests
   COMMAND vix_cli_native_registry_snapshot_state_tests)
@@ -547,9 +511,6 @@ add_executable(vix_cli_native_registry_offline_metadata_tests
 target_include_directories(vix_cli_native_registry_offline_metadata_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_native_registry_offline_metadata_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 target_link_libraries(vix_cli_native_registry_offline_metadata_tests PRIVATE vix::env)
 add_test(NAME vix_cli_native_registry_offline_metadata_tests
   COMMAND vix_cli_native_registry_offline_metadata_tests)
@@ -569,9 +530,6 @@ add_executable(vix_cli_native_registry_metadata_source_tests
 )
 target_include_directories(vix_cli_native_registry_metadata_source_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_registry_metadata_source_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 target_link_libraries(vix_cli_native_registry_metadata_source_tests PRIVATE vix::env)
 if (TARGET vix::crypto)
@@ -601,9 +559,6 @@ add_executable(vix_cli_native_filesystem_metadata_storage_tests
 target_include_directories(vix_cli_native_filesystem_metadata_storage_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_native_filesystem_metadata_storage_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 target_link_libraries(vix_cli_native_filesystem_metadata_storage_tests PRIVATE vix::env)
 add_test(NAME vix_cli_native_filesystem_metadata_storage_tests
   COMMAND vix_cli_native_filesystem_metadata_storage_tests)
@@ -622,9 +577,6 @@ add_executable(vix_cli_native_package_content_store_tests
 target_include_directories(vix_cli_native_package_content_store_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_native_package_content_store_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 target_link_libraries(vix_cli_native_package_content_store_tests PRIVATE vix::env)
 add_test(NAME vix_cli_native_package_content_store_tests
   COMMAND vix_cli_native_package_content_store_tests)
@@ -641,9 +593,6 @@ add_executable(vix_cli_native_package_content_digest_tests
 target_include_directories(vix_cli_native_package_content_digest_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_native_package_content_digest_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 add_test(NAME vix_cli_native_package_content_digest_tests
   COMMAND vix_cli_native_package_content_digest_tests)
 
@@ -659,9 +608,6 @@ add_executable(vix_cli_native_filesystem_package_content_store_tests
 )
 target_include_directories(vix_cli_native_filesystem_package_content_store_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_filesystem_package_content_store_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 target_link_libraries(vix_cli_native_filesystem_package_content_store_tests PRIVATE Threads::Threads)
 add_test(NAME vix_cli_native_filesystem_package_content_store_tests
@@ -680,9 +626,6 @@ add_executable(vix_cli_native_package_materialization_tests
 )
 target_include_directories(vix_cli_native_package_materialization_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_package_materialization_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 target_link_libraries(vix_cli_native_package_materialization_tests PRIVATE Threads::Threads)
 add_test(NAME vix_cli_native_package_materialization_tests
@@ -710,9 +653,6 @@ add_executable(vix_cli_native_package_install_tests
 target_include_directories(vix_cli_native_package_install_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_native_package_install_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 target_link_libraries(vix_cli_native_package_install_tests PRIVATE vix::env)
 add_test(NAME vix_cli_native_package_install_tests
   COMMAND vix_cli_native_package_install_tests)
@@ -729,9 +669,6 @@ add_executable(vix_cli_native_package_build_graph_tests
 )
 target_include_directories(vix_cli_native_package_build_graph_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_package_build_graph_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 if (TARGET vix::engine)
   target_link_libraries(vix_cli_native_package_build_graph_tests PRIVATE vix::engine)
@@ -757,9 +694,6 @@ add_executable(vix_cli_native_package_content_acquisition_tests
 )
 target_include_directories(vix_cli_native_package_content_acquisition_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_package_content_acquisition_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 if (TARGET vix::requests)
   target_link_libraries(vix_cli_native_package_content_acquisition_tests PRIVATE vix::requests)
@@ -820,9 +754,6 @@ target_link_libraries(vix_cli_native_development_runtime_tests PRIVATE vix::engi
 
 target_include_directories(vix_cli_native_development_runtime_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_development_runtime_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 if (TARGET vix::engine)
   target_link_libraries(vix_cli_native_development_runtime_tests PRIVATE vix::engine)
@@ -923,9 +854,6 @@ target_link_libraries(vix_cli_native_git_package_content_source_tests PRIVATE vi
 target_include_directories(vix_cli_native_git_package_content_source_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_native_git_package_content_source_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 find_package(Threads REQUIRED)
 target_link_libraries(vix_cli_native_git_package_content_source_tests PRIVATE Threads::Threads)
 add_test(NAME vix_cli_native_git_package_content_source_tests
@@ -948,9 +876,6 @@ target_link_libraries(vix_cli_native_git_package_metadata_source_tests PRIVATE v
 
 target_include_directories(vix_cli_native_git_package_metadata_source_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_native_git_package_metadata_source_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 target_link_libraries(vix_cli_native_git_package_metadata_source_tests PRIVATE Threads::Threads)
 add_test(NAME vix_cli_native_git_package_metadata_source_tests
@@ -1257,9 +1182,6 @@ target_include_directories(vix_cli_native_package_publication_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
 target_link_libraries(vix_cli_native_package_publication_tests PRIVATE vix::engine)
-target_include_directories(vix_cli_native_package_publication_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 if (TARGET vix::requests)
   target_link_libraries(vix_cli_native_package_publication_tests PRIVATE vix::requests)
 endif()
@@ -1330,9 +1252,6 @@ add_executable(vix_cli_distribution_foundation_tests
 target_include_directories(vix_cli_distribution_foundation_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_include_directories(vix_cli_distribution_foundation_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
-)
 if (TARGET vix::crypto)
   target_link_libraries(vix_cli_distribution_foundation_tests PRIVATE vix::crypto)
 endif()
@@ -1356,9 +1275,6 @@ add_executable(vix_cli_distribution_runtime_tests
 )
 target_include_directories(vix_cli_distribution_runtime_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
-)
-target_include_directories(vix_cli_distribution_runtime_tests SYSTEM PRIVATE
-  ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/tomlplusplus
 )
 target_link_libraries(vix_cli_distribution_runtime_tests PRIVATE ZLIB::ZLIB)
 if (TARGET vix::crypto)
@@ -1544,7 +1460,7 @@ get_property(_vix_cli_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_vix_cli_test_target IN LISTS _vix_cli_test_targets)
   if (_vix_cli_test_target MATCHES "^vix_cli_")
     get_target_property(_vix_cli_test_sources "${_vix_cli_test_target}" SOURCES)
-    if("${_vix_cli_test_sources}" MATCHES "(CanonicalHash|NativeBuildState|Validation)[.]cpp")
+    if("${_vix_cli_test_sources}" MATCHES "(CanonicalHash|NativeBuildState|Validation|TomlParser)[.]cpp")
       target_link_libraries("${_vix_cli_test_target}" PRIVATE vix::engine)
     endif()
     vix_enable_cli_warnings("${_vix_cli_test_target}")

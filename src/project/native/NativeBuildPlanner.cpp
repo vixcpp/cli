@@ -1,3 +1,4 @@
+#include <vix/engine/NativeTargetResolution.hpp>
 #include <vix/cli/project/native/NativeBuildPlanner.hpp>
 
 #include <vix/cli/build/CompilationPolicy.hpp>
@@ -418,33 +419,11 @@ namespace vix::cli::project::native
       return plan;
     }
 
-    std::set<std::string> selected;
-    std::function<void(const std::string &)> select =
-        [&](const std::string &name)
-    {
-      if (!selected.insert(name).second)
-        return;
-      const auto found = targets.find(name);
-      if (found == targets.end())
-      {
-        plan.issues.emplace_back("native target dependency is missing: " +
-                                 name);
-        return;
-      }
-      for (const auto &use : found->second->uses)
-        select(use.target);
-    };
-    if (requestedTarget)
-      select(*requestedTarget);
-    else
-      for (const auto &target : project.targets)
-        if (target.kind != TargetKind::interface_library &&
-            (defaultTargets.empty() || defaultTargets.contains(target.name)))
-          select(target.name);
-    if (selected.empty() && plan.issues.empty())
-      plan.issues.emplace_back("native project has no buildable targets");
-    if (!plan.issues.empty())
-      return plan;
+    const auto selection = vix::engine::native::resolve_targets(
+        project.targets, requestedTarget, defaultTargets);
+    plan.issues.insert(plan.issues.end(), selection.issues.begin(), selection.issues.end());
+    if (!plan.issues.empty()) return plan;
+    const auto &selected = selection.selected;
 
     std::optional<NativeSdkUsage> sdkUsage;
     std::vector<std::string> requestedSdkComponents;

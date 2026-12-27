@@ -1543,6 +1543,10 @@ add_test(NAME vix_cli_diagnostic_catalog_coverage
 get_property(_vix_cli_test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_vix_cli_test_target IN LISTS _vix_cli_test_targets)
   if (_vix_cli_test_target MATCHES "^vix_cli_")
+    get_target_property(_vix_cli_test_sources "${_vix_cli_test_target}" SOURCES)
+    if("${_vix_cli_test_sources}" MATCHES "(CanonicalHash|NativeBuildState)[.]cpp")
+      target_link_libraries("${_vix_cli_test_target}" PRIVATE vix::engine)
+    endif()
     vix_enable_cli_warnings("${_vix_cli_test_target}")
     if(MSVC)
       target_compile_options("${_vix_cli_test_target}" PRIVATE

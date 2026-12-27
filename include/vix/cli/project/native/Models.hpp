@@ -4,17 +4,20 @@
 #ifndef VIX_CLI_PROJECT_NATIVE_MODELS_HPP
 #define VIX_CLI_PROJECT_NATIVE_MODELS_HPP
 
+#include <vix/engine/NativeProject.hpp>
+
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
+#include <utility>
 #include <vector>
 
 namespace vix::cli::project::native
 {
-  enum class CxxStandard { cxx20, cxx23 };
-  enum class UsageVisibility { private_, public_, interface_ };
-  enum class TargetKind { executable, static_library, shared_library, interface_library };
+  using vix::engine::native::CxxStandard;
+  using vix::engine::native::UsageVisibility;
+  using vix::engine::native::TargetKind;
   enum class PackageSourceKind { registry, git };
 
   struct Version
@@ -73,65 +76,29 @@ namespace vix::cli::project::native
     std::variant<RegistryRequirement, GitRequirement> source;
   };
 
-  struct IncludeRequirement
-  {
-    UsageVisibility visibility{UsageVisibility::private_};
-    std::vector<std::string> paths;
-  };
+  using vix::engine::native::IncludeRequirement;
+  using vix::engine::native::CompileDefinitions;
+  using vix::engine::native::InternalTargetUse;
+  using vix::engine::native::PackageTargetUse;
+  using vix::engine::native::SdkRequirement;
+  using vix::engine::native::NativeTarget;
+  using vix::engine::native::TestRegistration;
 
-  struct CompileDefinitions
+  // The frontend retains unresolved package declarations; Engine owns the
+  // local project and target model consumed after provider verification.
+  struct NativeProject : vix::engine::native::NativeProject
   {
-    UsageVisibility visibility{UsageVisibility::private_};
-    std::vector<std::string> values;
-  };
-
-  struct InternalTargetUse
-  {
-    UsageVisibility visibility{UsageVisibility::private_};
-    std::string target;
-  };
-
-  struct PackageTargetUse
-  {
-    UsageVisibility visibility{UsageVisibility::private_};
-    std::string requirementAlias;
-    std::string exportName;
-  };
-
-  struct SdkRequirement
-  {
-    UsageVisibility visibility{UsageVisibility::private_};
-    std::string component;
-  };
-
-  struct NativeTarget
-  {
-    std::string name;
-    TargetKind kind{TargetKind::executable};
-    // Interface targets canonically have no sources.
-    std::vector<std::string> sources;
-    std::optional<CxxStandard> cxxStandard;
-    std::vector<IncludeRequirement> includes;
-    std::vector<CompileDefinitions> definitions;
-    std::vector<InternalTargetUse> uses;
-    std::vector<PackageTargetUse> packageUses;
-    std::vector<SdkRequirement> sdkRequirements;
-  };
-
-  struct TestRegistration
-  {
-    std::string name;
-    std::string target;
-  };
-
-  struct NativeProject
-  {
-    std::int64_t format{1};
-    std::string name;
-    std::optional<CxxStandard> cxxStandard;
-    std::vector<NativeTarget> targets;
-    std::vector<TestRegistration> tests;
     std::vector<PackageRequirement> packages;
+
+    NativeProject() = default;
+    NativeProject(std::int64_t version, std::string projectName,
+                  std::optional<CxxStandard> standard,
+                  std::vector<NativeTarget> projectTargets,
+                  std::vector<TestRegistration> projectTests,
+                  std::vector<PackageRequirement> requirements)
+      : vix::engine::native::NativeProject{version, std::move(projectName), standard,
+            std::move(projectTargets), std::move(projectTests)},
+        packages(std::move(requirements)) {}
   };
 
   struct RegistryPackageContractIdentity

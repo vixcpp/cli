@@ -226,6 +226,8 @@ if (NOT TARGET vix::diagnostics)
 endif()
 target_link_libraries(vix_cli PRIVATE vix::diagnostics)
 target_link_libraries(vix_installer PRIVATE vix::diagnostics)
+target_link_libraries(vix_installer PRIVATE vix::engine)
+target_link_libraries(vix_release_tool PRIVATE vix::engine)
 
 # ----------------------------------------------------
 # Link dependencies

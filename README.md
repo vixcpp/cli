@@ -61,6 +61,8 @@ Development Run, Dev and Test enable supported sanitizers automatically on Linux
 
 For Vix-owned GCC and Clang builds, Debug defaults to `-O0 -g` and Release defaults to `-O3 -DNDEBUG`. Debug ThreadSanitizer uses `-O1`; an explicit sanitizer in Release keeps Release optimization and adds debug information for symbolization. Supported explicit compiler options can override profile defaults. External CMake projects retain their own compiler flags, sanitizer settings, and linker selection. For external CMake builds, Vix uses the compiler's default linker unless `vix build --linker-mode=mold` or `--linker-mode=lld` explicitly selects one. The `--linker` argument group remains available for raw linker arguments in single-source builds.
 
+Vix-owned GCC and Clang compilations enable `-Wall -Wextra -Wno-unused-parameter -Woverloaded-virtual -Wformat-security -Wimplicit-fallthrough` by default. Vix-owned MSVC targets use `/W4` while leaving unused-parameter warning C4100 optional. Warnings remain non-fatal. For a single source file, pass compiler options after the defaults: `vix build main.cpp -c=-Wconversion` opts into stricter conversion checks, `-c=-Wno-unused-variable` suppresses a selected warning, and `-c=-Werror` explicitly treats warnings as errors. Compiler versions differ in which constructs they diagnose. External CMake projects keep their own warning policy.
+
 Publishing requires a valid `vix.package.toml`, Registry publishing configuration, and credentials supplied through the configured environment variable. A successful command reports that the Registry accepted the submission; that message does not by itself guarantee public indexing or website discoverability.
 
 ## Documentation

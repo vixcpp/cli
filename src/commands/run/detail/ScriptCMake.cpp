@@ -755,14 +755,11 @@ namespace vix::commands::RunCommand::detail
     void append_base_warning_and_platform_flags(std::string &s, const std::string &targetName)
     {
       append_line(s, "if (MSVC)");
-      append_line(s, "  target_compile_options(" + targetName + " PRIVATE /W4 /permissive- /EHsc)");
+      std::string options = "  target_compile_options(" + targetName + " PRIVATE";
+      for (const auto option : vix::cli::build::msvc_default_warning_options)
+        options += " " + std::string{option};
+      append_line(s, options + " /permissive- /EHsc)");
       append_line(s, "  target_compile_definitions(" + targetName + " PRIVATE _CRT_SECURE_NO_WARNINGS)");
-      append_line(s, "else()");
-      append_line(s, "  target_compile_options(" + targetName + " PRIVATE");
-      append_line(s, "    -Wall -Wextra -Wpedantic");
-      append_line(s, "    -Wshadow -Wconversion -Wsign-conversion");
-      append_line(s, "    -Wformat=2 -Wnull-dereference");
-      append_line(s, "  )");
       append_line(s, "endif()");
       append_line(s);
 

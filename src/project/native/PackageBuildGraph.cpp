@@ -183,6 +183,20 @@ namespace vix::cli::project::native
             (target.kind == TargetKind::interface_library ? UsageVisibility::interface_ : UsageVisibility::public_))
           << " cxx_std_" << standard_name(*standard) << ")\n";
 
+      if (target.kind != TargetKind::interface_library)
+      {
+        out << "if (MSVC)\n"
+            << "  target_compile_options(" << generatedName << " PRIVATE";
+        for (const auto option : vix::cli::build::msvc_default_warning_options)
+          out << " " << option;
+        out << ")\n"
+            << "elseif (CMAKE_CXX_COMPILER_ID MATCHES \"^(GNU|Clang|AppleClang)$\")\n"
+            << "  target_compile_options(" << generatedName << " PRIVATE";
+        for (const auto option : vix::cli::build::gnu_default_warning_options)
+          out << " " << option;
+        out << ")\nendif()\n";
+      }
+
       for (const auto &group : target.includes)
         for (const auto &path : group.paths)
           out << "target_include_directories(" << generatedName << " " << visibility_name(group.visibility)
@@ -200,7 +214,8 @@ namespace vix::cli::project::native
             << "endif()\n";
         const auto emit_options = [&](std::string_view profile)
         {
-          const auto policy = vix::cli::build::resolve_gnu_compilation_policy(profile, diagnosticMode);
+          const auto policy = vix::cli::build::resolve_gnu_compilation_policy(
+            profile, diagnosticMode, vix::cli::build::DefaultWarningMode::Omitted);
           out << "target_compile_options(" << generatedName << " " << scope;
           for (const auto &option : policy.compileOptions)
             out << " " << option;

@@ -50,6 +50,13 @@ class ScriptConfigureOutput(unittest.TestCase):
             logs = list(root.rglob("configure.log"))
             self.assertEqual(len(logs), 1)
             self.assertIn(b"fixture configure warning", logs[0].read_bytes())
+            generated = list(root.rglob("CMakeLists.txt"))
+            self.assertEqual(len(generated), 1)
+            cmake = generated[0].read_text()
+            self.assertIn("-Wall -Wextra -Wno-unused-parameter", cmake)
+            self.assertIn("-Wimplicit-fallthrough", cmake)
+            self.assertIn("/W4 /wd4100", cmake)
+            self.assertNotIn("-Wconversion", cmake)
 
 
 if __name__ == "__main__":

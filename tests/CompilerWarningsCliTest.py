@@ -35,14 +35,14 @@ def main():
                                       env=env, text=True, capture_output=True,
                                       timeout=40)
 
-            built = run("build", "main.cpp", "-c=-Wall", "-o", "app")
+            built = run("build", "main.cpp", "-o", "app")
             assert built.returncode == 0, (compiler_name, built.stdout, built.stderr)
             assert (project / "app").is_file()
             assert "warning[C0000]" in built.stderr and "warning[C5001]" in built.stderr, built.stderr
             assert "main.cpp:1:" in built.stderr and "main.cpp:3:" in built.stderr
             assert "\x1b" not in built.stdout + built.stderr
 
-            promoted = run("build", "main.cpp", "-c=-Wall", "-c=-Werror", "-o", "app-error")
+            promoted = run("build", "main.cpp", "-c=-Werror", "-o", "app-error")
             assert promoted.returncode != 0, (compiler_name, promoted.stdout, promoted.stderr)
             assert "error[C0000]" in promoted.stderr and "main.cpp:" in promoted.stderr
 
@@ -64,7 +64,7 @@ def main():
                 "}\n"
                 "int main() { calculate(21); calculate(2.5); return 0; }\n"
             )
-            template_run = run("run", "template-check.cpp", "-c=-Wall", "-c=-Wextra")
+            template_run = run("run", "template-check.cpp")
             assert template_run.returncode == 0, (compiler_name, template_run.stderr)
             assert template_run.stderr.count("warning[C5001]") == 2, template_run.stderr
             assert "int" in template_run.stderr and "double" in template_run.stderr

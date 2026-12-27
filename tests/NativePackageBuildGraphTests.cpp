@@ -150,6 +150,13 @@ namespace
            std::string::npos);
     assert(graph.cmakeLists->find("target_link_libraries(" + aTarget + " PUBLIC " + bTarget +
                                   ")") != std::string::npos);
+    assert(graph.cmakeLists->find(
+        "target_compile_options(app PRIVATE -Wall -Wextra -Wno-unused-parameter "
+        "-Woverloaded-virtual -Wformat-security -Wimplicit-fallthrough)") != std::string::npos);
+    assert(graph.cmakeLists->find("target_compile_options(" + aTarget +
+                                  " PRIVATE -Wall -Wextra") != std::string::npos);
+    assert(graph.cmakeLists->find("target_compile_options(app PRIVATE /W4 /wd4100)") !=
+           std::string::npos);
     auto sdkProject = *appManifest.value;
     sdkProject.targets.front().sdkRequirements = {
         {UsageVisibility::private_, "Files"},

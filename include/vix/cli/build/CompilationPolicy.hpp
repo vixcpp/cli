@@ -1,6 +1,7 @@
 #ifndef VIX_CLI_BUILD_COMPILATION_POLICY_HPP
 #define VIX_CLI_BUILD_COMPILATION_POLICY_HPP
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,15 +17,28 @@ namespace vix::cli::build
     std::vector<std::string> linkOptions;
   };
 
+  inline constexpr std::array<std::string_view, 6> gnu_default_warning_options{
+      "-Wall", "-Wextra", "-Wno-unused-parameter", "-Woverloaded-virtual",
+      "-Wformat-security", "-Wimplicit-fallthrough"};
+
+  inline constexpr std::array<std::string_view, 2> msvc_default_warning_options{
+      "/W4", "/wd4100"};
+
+  enum class DefaultWarningMode { Enabled, Omitted };
+
   // This policy is used only for Vix-owned GCC/Clang compilation. External
   // build systems retain their own profile and toolchain settings.
   inline CompilationPolicy resolve_gnu_compilation_policy(
-      std::string_view profile, vix::engine::SanitizerMode sanitizer)
+      std::string_view profile, vix::engine::SanitizerMode sanitizer,
+      DefaultWarningMode warnings = DefaultWarningMode::Enabled)
   {
     CompilationPolicy policy;
     const bool release = profile == "release";
     policy.compileOptions = release ? std::vector<std::string>{"-O3", "-DNDEBUG"}
                                     : std::vector<std::string>{"-O0", "-g"};
+    if (warnings == DefaultWarningMode::Enabled)
+      for (const auto option : gnu_default_warning_options)
+        policy.compileOptions.emplace_back(option);
 
     if (sanitizer == vix::engine::SanitizerMode::None)
       return policy;

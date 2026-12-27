@@ -75,7 +75,7 @@ def main():
                 'Other second; accept(second); }\n'
             )
             distinct = compile_failure(cli, multiple, compiler, *flags)
-            assert distinct.count("error[C0000]:") == 2, distinct
+            assert distinct.count("error[C2004]:") == 2, distinct
             assert distinct.count("--> main.cpp:3:") == 2, distinct
 
             # An error in this project's own header stays at its real source.

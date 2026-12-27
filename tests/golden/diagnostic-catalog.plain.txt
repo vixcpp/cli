@@ -50,6 +50,28 @@ warning[C5001]: Unused definition warning
 
 error[C1002]: Undeclared name
 
+error[C1003]: Unknown type name
+
+error[C2003]: Assignment to read-only object
+
+error[C2004]: Failed static assertion
+
+error[C2005]: Preprocessor error directive
+
+error[C2006]: Redefinition in a translation unit
+
+error[C3002]: Ambiguous overload
+
+error[C3003]: Inaccessible member
+
+error[C3004]: Use of deleted function
+
+error[C3005]: Invalid override
+
+error[C3006]: Invalid member access
+
+error[C4005]: Unsatisfied C++ constraint
+
 error[L2001]: Duplicate symbol
 
 error[R1004]: Use of freed heap memory

@@ -136,6 +136,13 @@ namespace vix::cli::errors
       return r;
     }
 
+    const std::regex &re_msvc_diag()
+    {
+      static const std::regex r(
+          R"(^(.*)\(([0-9]+)(?:,([0-9]+))?\):\s*(fatal error|error|warning)\s+([A-Z][0-9]+):\s*(.+)$)");
+      return r;
+    }
+
     const std::regex &re_diag_no_col()
     {
       static const std::regex r(
@@ -836,6 +843,28 @@ namespace vix::cli::errors
         pending.message = trim_copy(match[3].str());
         pending.raw = line;
 
+        continue;
+      }
+
+      if (std::regex_match(line, match, re_msvc_diag()))
+      {
+        const std::string file = trim_copy(match[1].str());
+        const int lineNumber = positive_int(match[2].str());
+        const int columnNumber = match[3].matched ? positive_int(match[3].str()) : 0;
+        if (lineNumber == 0 || (match[3].matched && columnNumber == 0))
+        { if (limits) result.complete = false; continue; }
+        const std::string severity = match[4].str();
+        if (!is_error_severity(severity) &&
+            !(limits && limits->includeWarnings && severity == "warning"))
+          continue;
+        discard_pending();
+        if (!is_real_file_location(file)) continue;
+        out.push_back(make_error(file, lineNumber, columnNumber, severity,
+          match[5].str() + ": " + trim_copy(match[6].str()),
+          join_recent_lines(recentLines), includeStack));
+        out.back().relatedNotes = std::move(templateContext);
+        templateContext.clear();
+        includeStack.clear();
         continue;
       }
 

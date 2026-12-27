@@ -64,6 +64,20 @@ int main()
         reanchored.errors[0].relatedNotes[0].file != "/usr/include/c++/13/vector" ||
         reanchored.errors[0].relatedNotes[0].line != 123)
       throw std::runtime_error("system header re-anchoring lost the compiler's error site");
+
+    const std::string msvcLog =
+        "C:\\project with spaces\\main.cpp(7,11): error C2065: 'missing': undeclared identifier\n"
+        "C:\\project with spaces\\main.cpp(8): error C2143: syntax error: missing ';' before '}'\n"
+        "C:\\project with spaces\\header.hpp(3): fatal error C1083: Cannot open include file: 'absent.hpp': No such file or directory\n";
+    const auto msvc = vix::cli::errors::ClangGccParser::parse_bounded(msvcLog);
+    if (!msvc.complete || msvc.errors.size() != 3 ||
+        msvc.errors[0].file != "C:\\project with spaces\\main.cpp" ||
+        msvc.errors[0].line != 7 || msvc.errors[0].column != 11 ||
+        msvc.errors[0].endColumn != 0 ||
+        msvc.errors[0].message.find("C2065:") != 0 ||
+        msvc.errors[1].column != 0 ||
+        msvc.errors[2].severity != "fatal error")
+      throw std::runtime_error("MSVC source location or diagnostic identity was lost");
   }
   catch (const std::exception &error)
   {

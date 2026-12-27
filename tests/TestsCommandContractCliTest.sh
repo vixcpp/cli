@@ -192,7 +192,7 @@ NATIVE_LIST="$("$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off --list 
 if "$VIX_BIN" test --dir "$NATIVE_FAILURE" --diagnostics=off unselected >"$ROOT/compile.stdout" 2>"$ROOT/compile.stderr"; then
   fail "broken selected target unexpectedly compiled"
 fi
-grep -Fq 'error[C0000]' "$ROOT/compile.stderr" || fail "native compilation bypassed semantic diagnostics"
+grep -Fq 'error[C2005]' "$ROOT/compile.stderr" || fail "native compilation lost the explicit preprocessor error identity"
 ! grep -Fq 'unselected_target_must_not_build' "$ROOT/compile.stdout" || fail "compiler evidence leaked to test stdout"
 cat >>"$PROJECT/CMakeLists.txt" <<'CMAKE'
 add_test(NAME late.case COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_SOURCE_DIR}/late-ran")

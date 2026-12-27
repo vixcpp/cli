@@ -50,6 +50,28 @@
 
 [1;91merror[C1002][0m: Undeclared name
 
+[1;91merror[C1003][0m: Unknown type name
+
+[1;91merror[C2003][0m: Assignment to read-only object
+
+[1;91merror[C2004][0m: Failed static assertion
+
+[1;91merror[C2005][0m: Preprocessor error directive
+
+[1;91merror[C2006][0m: Redefinition in a translation unit
+
+[1;91merror[C3002][0m: Ambiguous overload
+
+[1;91merror[C3003][0m: Inaccessible member
+
+[1;91merror[C3004][0m: Use of deleted function
+
+[1;91merror[C3005][0m: Invalid override
+
+[1;91merror[C3006][0m: Invalid member access
+
+[1;91merror[C4005][0m: Unsatisfied C++ constraint
+
 [1;91merror[L2001][0m: Duplicate symbol
 
 [1;91merror[R1004][0m: Use of freed heap memory

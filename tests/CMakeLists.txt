@@ -97,12 +97,20 @@ if(Python3_EXECUTABLE)
       --cli $<TARGET_FILE:vix_cli>)
   set_tests_properties(vix_cli_compiler_warnings_workflow PROPERTIES TIMEOUT 120)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME vix_cli_compiler_diagnostic_matrix
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerDiagnosticMatrixCliTest.py
+        --cli $<TARGET_FILE:vix_cli>)
+    set_tests_properties(vix_cli_compiler_diagnostic_matrix PROPERTIES TIMEOUT 180)
     add_test(NAME vix_cli_compiler_warning_policy
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerWarningPolicyCliTest.py
         --cli $<TARGET_FILE:vix_cli>)
     set_tests_properties(vix_cli_compiler_warning_policy PROPERTIES TIMEOUT 180)
     find_program(VIX_CLI_WARNING_CLANGXX NAMES clang++)
     if(VIX_CLI_WARNING_CLANGXX)
+      add_test(NAME vix_cli_compiler_diagnostic_matrix_clang
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerDiagnosticMatrixCliTest.py
+          --cli $<TARGET_FILE:vix_cli> --compiler ${VIX_CLI_WARNING_CLANGXX})
+      set_tests_properties(vix_cli_compiler_diagnostic_matrix_clang PROPERTIES TIMEOUT 180)
       add_test(NAME vix_cli_compiler_warning_policy_clang
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerWarningPolicyCliTest.py
           --cli $<TARGET_FILE:vix_cli> --compiler ${VIX_CLI_WARNING_CLANGXX})
@@ -110,6 +118,10 @@ if(Python3_EXECUTABLE)
     endif()
   endif()
   if(MSVC)
+    add_test(NAME vix_cli_compiler_diagnostic_matrix_msvc
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerDiagnosticMsvcCliTest.py
+        --cli $<TARGET_FILE:vix_cli>)
+    set_tests_properties(vix_cli_compiler_diagnostic_matrix_msvc PROPERTIES TIMEOUT 300)
     add_test(NAME vix_cli_compiler_warning_policy_msvc
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerWarningPolicyMsvcCliTest.py
         --cli $<TARGET_FILE:vix_cli>)

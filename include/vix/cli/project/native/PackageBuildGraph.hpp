@@ -12,6 +12,7 @@
 #include <vix/cli/project/native/Models.hpp>
 #include <vix/cli/project/native/PackageContentStore.hpp>
 #include <vix/engine/SanitizerMode.hpp>
+#include <vix/engine/NativeBuildGraph.hpp>
 
 namespace vix::cli::project::native
 {
@@ -53,17 +54,7 @@ namespace vix::cli::project::native
       std::string configName;
       std::vector<std::string> exportedTargets;
     };
-    struct ResolvedTarget
-    {
-      std::string packageNodeId; // Empty only for the root project.
-      std::string localName;
-      std::string buildName;
-      std::filesystem::path sourceRoot;
-      std::optional<CxxStandard> projectStandard;
-      NativeTarget target;
-      // Every edge names a buildName, including locked package exports.
-      std::vector<InternalTargetUse> resolvedUses;
-    };
+    using ResolvedTarget = vix::engine::native::ResolvedNativeTarget;
     std::vector<ResolvedTarget> resolvedTargets;
     std::vector<CMakePackage> cmakePackages;
     std::optional<std::string> cmakeLists;

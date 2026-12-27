@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
+import shlex
 import signal
 import subprocess
 import sys
@@ -76,6 +77,103 @@ class NativeLinkedArtifactIdentity(unittest.TestCase):
             'int extra(); int main() { std::printf("%d\\n", value + extra()); }\n')
         (self.project / "extra.cpp").write_text('int extra() { return 1; }\n')
         (self.project / "value.hpp").write_text('inline constexpr int value = 41;\n')
+
+    def test_interface_requirements_do_not_apply_to_their_owner(self):
+        (self.project / "vix.toml").write_text(
+            'format=1\n[project]\nname="interface-scope"\n'
+            '[[targets]]\nname="iface"\nkind="interface"\ndefinitions={interface=["FROM_USE=1"]}\n'
+            '[[targets]]\nname="dep"\nkind="shared"\nsources=["dep.cpp"]\n'
+            'definitions={private=["OWN_PRIVATE=1"],public=["OWN_PUBLIC=1"],interface=["CONSUMER_ONLY=1"]}\n'
+            'uses={interface=["iface"]}\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\nuses={private=["dep"]}\n')
+        (self.project / "dep.cpp").write_text(
+            '#if !defined(OWN_PRIVATE) || !defined(OWN_PUBLIC) || defined(CONSUMER_ONLY) || defined(FROM_USE)\n'
+            '#error invalid owner scope\n#endif\nint value(){return 42;}\n')
+        (self.project / "main.cpp").write_text(
+            '#include <cstdio>\n#if defined(OWN_PRIVATE) || !defined(OWN_PUBLIC) || !defined(CONSUMER_ONLY) || !defined(FROM_USE)\n'
+            '#error invalid consumer scope\n#endif\nint value(); int main(){std::printf("%d\\n",value());}\n')
+        self.build()
+        self.assertEqual(self.output(), "42")
+        self.assertIn("Up to date", self.build().stdout)
+
+    def exercise_relative_tool(self, archive=False):
+        caller = self.project / "nested"
+        caller.mkdir()
+        if archive:
+            (self.project / "vix.toml").write_text(
+                'format=1\n[project]\nname="relative-archiver"\n'
+                '[[targets]]\nname="base"\nkind="static"\nsources=["base.cpp"]\n')
+            (self.project / "base.cpp").write_text('int base(){return 41;}\n')
+            variable, fallback, target, argument = "AR", "ar", "base", "rcs"
+        else:
+            self.write_executable()
+            variable, fallback, target, argument = "CXX", "c++", "app", "-c"
+        selected = shutil.which(self.environment.get(variable, fallback))
+        self.assertIsNotNone(selected)
+        wrapper = self.root / "selected-tool"
+        marker = self.root / "selected-tool-executed"
+        wrapper.write_text('#!/bin/sh\nfor argument in "$@"; do\n'
+            f'  if [ "$argument" = {shlex.quote(argument)} ]; then\n'
+            f'    printf selected > {shlex.quote(str(marker))}\n  fi\ndone\n'
+            f'exec {shlex.quote(selected)} "$@"\n')
+        wrapper.chmod(0o700)
+        self.environment[variable] = os.path.relpath(wrapper, caller)
+        result = subprocess.run([VIX, "build", target, "-r"], cwd=caller,
+            env=self.environment, capture_output=True, text=True, timeout=90)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(marker.read_text(), "selected")
+        if archive:
+            self.assertTrue(self.artifact("libbase.a").is_file())
+        else:
+            self.assertEqual(self.output(), "42")
+        warm = subprocess.run([VIX, "build", target, "-r"], cwd=caller,
+            env=self.environment, capture_output=True, text=True, timeout=90)
+        self.assertEqual(warm.returncode, 0, warm.stdout + warm.stderr)
+        self.assertIn("Up to date", warm.stdout)
+
+    def test_relative_compiler_selection_matches_execution(self):
+        self.exercise_relative_tool()
+
+    def test_relative_archiver_selection_matches_execution(self):
+        self.exercise_relative_tool(archive=True)
+
+    def exercise_configuration_edit(self, name, content):
+        self.write_executable()
+        compiler = shutil.which(self.environment.get("CXX", "c++"))
+        self.assertIsNotNone(compiler)
+        marker = self.root / "edit-configuration"
+        wrapper = self.root / "compiler"
+        destination = self.project / name
+        wrapper.write_text(
+            '#!/bin/sh\nfor argument in "$@"; do\n'
+            '  if [ "$argument" = "-c" ]; then\n'
+            f'    if [ -f {shlex.quote(str(marker))} ]; then\n'
+            f'      printf %s {shlex.quote(content)} >> {shlex.quote(str(destination))}\n'
+            f'      rm {shlex.quote(str(marker))}\n'
+            '    fi\n    break\n  fi\ndone\n'
+            f'exec {shlex.quote(compiler)} "$@"\n')
+        wrapper.chmod(0o700)
+        self.environment["CXX"] = str(wrapper)
+        self.build()
+        self.assertEqual(self.output(), "42")
+        previous = self.digest(self.artifact("app"))
+        self.replace_preserving_time(self.project / "value.hpp", "41", "42")
+        marker.touch()
+        rejected = self.build(expected=1)
+        self.assertIn("configuration input changed during build", rejected.stdout + rejected.stderr)
+        self.assertEqual(self.digest(self.artifact("app")), previous)
+        self.assertEqual(self.output(), "42")
+        if name == "vix.lock":
+            destination.unlink()
+        self.build()
+        self.assertEqual(self.output(), "43")
+        self.assertIn("Up to date", self.build().stdout)
+
+    def test_manifest_changed_during_compilation_rejects_publication(self):
+        self.exercise_configuration_edit("vix.toml", "\n# concurrent editor change\n")
+
+    def test_lock_created_during_compilation_rejects_publication(self):
+        self.exercise_configuration_edit("vix.lock", "incomplete lockfile")
 
     def test_executable_restores_headers_sources_and_publication_evidence(self):
         self.write_executable()

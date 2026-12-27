@@ -26,6 +26,9 @@
 #include <vix/engine/Process.hpp>
 #include <vix/engine/CompileCommands.hpp>
 #include <vix/engine/Engine.hpp>
+#include <vix/engine/NativeToolchain.hpp>
+#include <vix/engine/ContentHash.hpp>
+#include <vix/engine/NativeBuildLock.hpp>
 #include <vix/engine/InterruptionScope.hpp>
 #include <vix/engine/Preset.hpp>
 #include <nlohmann/json.hpp>
@@ -58,84 +61,7 @@ namespace vix::cli::project::native
   namespace fs = std::filesystem;
   namespace
   {
-#if defined(__linux__)
-    // Keep planning, Engine execution, cache receipts and artifact publication
-    // in one transaction across Vix processes. The build-state root survives
-    // context clean operations, unlike a lock inside the selected context.
-    class NativeEngineBuildLock
-    {
-    public:
-      explicit NativeEngineBuildLock(const fs::path &projectRoot)
-      {
-        std::error_code ec;
-        const auto directory = native_build_state_root(projectRoot);
-        fs::create_directories(directory, ec);
-        if (ec) return;
-        descriptor_ = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY |
-                             O_CLOEXEC | O_NOFOLLOW);
-        if (descriptor_ < 0) return;
-        if (::flock(descriptor_, LOCK_EX | LOCK_NB) == 0) return;
-        if (errno != EWOULDBLOCK && errno != EAGAIN && errno != EINTR)
-        {
-          ::close(descriptor_);
-          descriptor_ = -1;
-          return;
-        }
-
-        vix::engine::InterruptionScope signals(true);
-        if (!signals.valid())
-        {
-          ::close(descriptor_);
-          descriptor_ = -1;
-          return;
-        }
-        for (;;)
-        {
-          if (signals.signal() != 0)
-          {
-            cancelled_ = true;
-            ::close(descriptor_);
-            descriptor_ = -1;
-            return;
-          }
-          if (::flock(descriptor_, LOCK_EX | LOCK_NB) == 0)
-          {
-            if (signals.signal() != 0)
-            {
-              cancelled_ = true;
-              (void)::flock(descriptor_, LOCK_UN);
-              ::close(descriptor_);
-              descriptor_ = -1;
-            }
-            return;
-          }
-          if (errno != EWOULDBLOCK && errno != EAGAIN && errno != EINTR)
-          {
-            ::close(descriptor_);
-            descriptor_ = -1;
-            return;
-          }
-          std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-      }
-      NativeEngineBuildLock(const NativeEngineBuildLock &) = delete;
-      NativeEngineBuildLock &operator=(const NativeEngineBuildLock &) = delete;
-      ~NativeEngineBuildLock()
-      {
-        if (descriptor_ >= 0)
-        {
-          (void)::flock(descriptor_, LOCK_UN);
-          (void)::close(descriptor_);
-        }
-      }
-      bool valid() const { return descriptor_ >= 0; }
-      bool cancelled() const { return cancelled_; }
-
-    private:
-      int descriptor_{-1};
-      bool cancelled_{false};
-    };
-#endif
+    using vix::engine::native::NativeBuildLock;
 
     struct PreparedNativeBuild
     {
@@ -157,6 +83,7 @@ namespace vix::cli::project::native
       Lockfile lock;
       std::vector<MaterializedLockedPackage> packages;
       PackageBuildGraphResult graph;
+      std::vector<vix::engine::native::NativeConfigurationInput> configurationInputs;
     };
 
     NativeDevelopmentResult failure(std::string message, int exitCode = 1,
@@ -227,191 +154,8 @@ namespace vix::cli::project::native
       return write_text(path, text);
     }
 
-    std::string native_platform_identity()
-    {
-#if defined(__x86_64__) || defined(_M_X64)
-      constexpr std::string_view arch{"x86_64"};
-#elif defined(__aarch64__) || defined(_M_ARM64)
-      constexpr std::string_view arch{"aarch64"};
-#elif defined(__i386__) || defined(_M_IX86)
-      constexpr std::string_view arch{"i686"};
-#else
-      constexpr std::string_view arch{"unknown"};
-#endif
-#if defined(_WIN32)
-#if defined(_MSC_VER)
-      return std::string{arch} + "-windows-msvc";
-#elif defined(__MINGW32__)
-      return std::string{arch} + "-windows-gnu";
-#else
-      return std::string{arch} + "-windows-unknown";
-#endif
-#elif defined(__APPLE__)
-      return std::string{arch} + "-macos";
-#elif defined(__linux__)
-#if defined(__GLIBC__)
-      return std::string{arch} + "-linux-gnu";
-#else
-      return std::string{arch} + "-linux-unknown";
-#endif
-#else
-      return std::string{arch} + "-unknown";
-#endif
-    }
-
-    std::string first_token_after(std::string_view text, std::string_view marker)
-    {
-      const auto position = text.find(marker);
-      if (position == std::string_view::npos) return {};
-      auto begin = position + marker.size();
-      while (begin < text.size() && (text[begin] == ' ' || text[begin] == '\t')) ++begin;
-      auto end = begin;
-      while (end < text.size() && text[end] != ' ' && text[end] != '\t' &&
-             text[end] != '\r' && text[end] != '\n' && text[end] != ')') ++end;
-      return std::string{text.substr(begin, end - begin)};
-    }
-
-    NativeToolchainIdentity native_toolchain_identity(const fs::path &projectRoot)
-    {
-      const std::string configured = vix::env::get_or("CXX");
-#ifdef _WIN32
-      const std::string command = configured.empty() ? "cl" : configured;
-#else
-      const std::string command = configured.empty() ? "c++" : configured;
-#endif
-      std::error_code ec;
-      NativeToolchainIdentity identity;
-      if (const auto resolved = vix::cli::util::resolve_executable_on_path(fs::path{command}))
-        identity.compilerPath = resolved->string();
-      if (identity.compilerPath.empty())
-        identity.compilerPath = "unresolved-sha256:" + sha256_hex(command);
-
-      bool scriptCompiler = false;
-      if (!identity.compilerPath.starts_with("unresolved-sha256:"))
-      {
-        const fs::path executable{identity.compilerPath};
-        std::ifstream compilerInput(executable, std::ios::binary);
-        char magic[2]{};
-        if (compilerInput.read(magic, sizeof(magic)))
-          scriptCompiler = magic[0] == '#' && magic[1] == '!';
-        ec.clear();
-        const auto size = fs::file_size(executable, ec);
-        if (!ec)
-        {
-          const auto modified = fs::last_write_time(executable, ec);
-          if (!ec)
-          {
-            identity.executableSize = size;
-            identity.executableMtimeTicks = static_cast<std::int64_t>(modified.time_since_epoch().count());
-            identity.executableStatAvailable = true;
-          }
-        }
-      }
-
-      const fs::path identityCache = native_toolchain_identity_cache_path(projectRoot);
-      // A script may select its real compiler or flags from the environment
-      // without changing its own file. Reprobe it before using SDK ABI data.
-      if (identity.executableStatAvailable && !scriptCompiler)
-      {
-        std::error_code cacheError;
-        if (fs::is_regular_file(identityCache, cacheError) && !cacheError)
-        {
-          std::ifstream input(identityCache, std::ios::binary);
-          try
-          {
-            const auto cached = nlohmann::json::parse(input, nullptr, false, true);
-            if (cached.is_object() && !cached.is_discarded() &&
-                cached.value("schema", std::string{}) == "native-toolchain-identity-v2" &&
-                cached.value("compiler_path", std::string{}) == identity.compilerPath &&
-                cached.value("executable_size", std::uintmax_t{}) == identity.executableSize &&
-                cached.value("executable_mtime_ticks", std::int64_t{}) == identity.executableMtimeTicks &&
-                cached.contains("compiler_family") && cached.at("compiler_family").is_string() &&
-                cached.contains("compiler_version") && cached.at("compiler_version").is_string() &&
-                cached.contains("compiler_target") && cached.at("compiler_target").is_string() &&
-                cached.contains("cxx_standard_library") && cached.at("cxx_standard_library").is_string() &&
-                cached.contains("libstdcxx_abi") && cached.at("libstdcxx_abi").is_string())
-            {
-              identity.compilerFamily = cached.at("compiler_family").get<std::string>();
-              identity.compilerVersion = cached.at("compiler_version").get<std::string>();
-              identity.compilerTarget = cached.at("compiler_target").get<std::string>();
-              identity.cxxStandardLibrary = cached.at("cxx_standard_library").get<std::string>();
-              identity.libstdcxxAbi = cached.at("libstdcxx_abi").get<std::string>();
-            }
-          }
-          catch (const nlohmann::json::exception &) {}
-        }
-      }
-
-#ifndef _WIN32
-      if (identity.compilerFamily.empty() &&
-          !identity.compilerPath.starts_with("unresolved-sha256:"))
-      {
-        // One verbose preprocessing probe supplies compiler and standard-library
-        // identity, including flags inserted by a fixed compiler wrapper.
-        vix::engine::process::Command probe;
-        probe.argv = {identity.compilerPath, "-v", "-dM", "-include", "string",
-                      "-E", "-x", "c++", "/dev/null"};
-        probe.environment.emplace_back("LC_ALL", "C");
-        const auto result = vix::engine::process::execute(probe);
-        if (result.success())
-        {
-          const std::string_view output{result.output};
-          if (output.find("clang version ") != std::string_view::npos)
-          {
-            identity.compilerFamily = "clang";
-            identity.compilerVersion = first_token_after(output, "clang version ");
-          }
-          else if (output.find("gcc version ") != std::string_view::npos ||
-                   output.find("g++ version ") != std::string_view::npos)
-          {
-            identity.compilerFamily = "gcc";
-            const auto marker = output.find("gcc version ") != std::string_view::npos
-                                  ? std::string_view{"gcc version "}
-                                  : std::string_view{"g++ version "};
-            identity.compilerVersion = first_token_after(output, marker);
-          }
-          const auto targetMarker = output.find("Target: ");
-          if (targetMarker != std::string_view::npos)
-            identity.compilerTarget = first_token_after(output, "Target: ");
-          if (output.find("#define __GLIBCXX__ ") != std::string_view::npos)
-          {
-            identity.cxxStandardLibrary = "libstdc++";
-            identity.libstdcxxAbi =
-                first_token_after(output, "#define _GLIBCXX_USE_CXX11_ABI ");
-          }
-          else if (output.find("#define _LIBCPP_VERSION ") != std::string_view::npos)
-            identity.cxxStandardLibrary = "libc++";
-        }
-      }
-#endif
-      if (identity.compilerFamily.empty()) identity.compilerFamily = "unknown";
-      if (identity.compilerVersion.empty()) identity.compilerVersion = "unknown";
-      if (identity.compilerTarget.empty()) identity.compilerTarget = "unknown";
-      if (identity.cxxStandardLibrary.empty()) identity.cxxStandardLibrary = "unknown";
-      if (identity.libstdcxxAbi != "0" && identity.libstdcxxAbi != "1")
-        identity.libstdcxxAbi = "unknown";
-      if (identity.executableStatAvailable)
-      {
-        try
-        {
-          nlohmann::json cached{
-            {"schema", "native-toolchain-identity-v2"},
-            {"compiler_path", identity.compilerPath},
-            {"executable_size", identity.executableSize},
-            {"executable_mtime_ticks", identity.executableMtimeTicks},
-            {"compiler_family", identity.compilerFamily},
-            {"compiler_version", identity.compilerVersion},
-            {"compiler_target", identity.compilerTarget},
-            {"cxx_standard_library", identity.cxxStandardLibrary},
-            {"libstdcxx_abi", identity.libstdcxxAbi}};
-          bool changed = false;
-          (void)write_text_if_changed(
-              native_toolchain_identity_cache_path(projectRoot), cached.dump(2) + "\n", changed);
-        }
-        catch (const nlohmann::json::exception &) {}
-      }
-      return identity;
-    }
+    using vix::engine::native::native_platform_identity;
+    using vix::engine::native::native_toolchain_identity;
 
     const char *target_kind_name(project::TargetKind kind)
     {
@@ -1193,6 +937,8 @@ namespace vix::cli::project::native
     {
       if (!native_engine_planner_enabled()) return {};
       NativeBackendDecision decision;
+      const auto manifestDigest = vix::engine::sha256_file(root / "vix.toml");
+      const auto lockDigest = vix::engine::sha256_file(root / "vix.lock");
       const auto parsed = parse_native_manifest_file(root / "vix.toml");
       if (!parsed.valid())
       {
@@ -1222,8 +968,23 @@ namespace vix::cli::project::native
                                  graph.issues.front().message, 2);
         return decision;
       }
+      if (!manifestDigest)
+      {
+        decision.error = failure("cannot observe native manifest identity", 2);
+        return decision;
+      }
+      std::vector<vix::engine::native::NativeConfigurationInput> inputs{
+        {root / "vix.toml", *manifestDigest},
+        {root / "vix.lock", lockDigest.value_or(""), !lockDigest.has_value()}};
+      NativeBuildPlan configurationObservation;
+      configurationObservation.configurationInputs = inputs;
+      if (!vix::engine::native::native_plan_configuration_matches(configurationObservation, diagnostic))
+      {
+        decision.error = failure(std::move(diagnostic), 2);
+        return decision;
+      }
       decision.verified = VerifiedNativeInputs{*parsed.value, std::move(*lock),
-                                               std::move(*packages), std::move(graph)};
+          std::move(*packages), std::move(graph), std::move(inputs)};
       for (const auto &package : decision.verified->graph.cmakePackages)
         for (const auto &exported : package.exportedTargets)
           for (const auto &target : decision.verified->graph.resolvedTargets)
@@ -1277,7 +1038,7 @@ namespace vix::cli::project::native
                          "cannot be validated", 2,
                          NativeDevelopmentErrorCode::build_failure);
 #if defined(__linux__)
-      NativeEngineBuildLock buildLock(root);
+      NativeBuildLock buildLock(root, nullptr, nullptr, true);
       if (!buildLock.valid())
       {
         if (buildLock.cancelled())
@@ -1308,8 +1069,7 @@ namespace vix::cli::project::native
           !toolchain.compilerTarget.starts_with(hostArch))
         return failure("native Engine planner currently requires a Linux compiler targeting the host architecture", 2,
                        NativeDevelopmentErrorCode::build_failure);
-      const char *configured = vix::env::legacy::getenv("CXX");
-      const std::string compiler = configured && *configured ? configured : toolchain.compilerPath;
+      const std::string compiler = toolchain.compilerPath;
       const std::string identity = toolchain.compilerPath + "\n" + toolchain.compilerFamily + "\n" +
           toolchain.compilerVersion + "\n" + toolchain.compilerTarget + "\n" +
           toolchain.cxxStandardLibrary + "\n" + toolchain.libstdcxxAbi + "\n" +
@@ -1318,7 +1078,7 @@ namespace vix::cli::project::native
       const std::string profile = preset->buildType == "Release" ? "release" : "debug";
       auto contextToolchain = toolchain;
       contextToolchain.buildEnvironmentIdentity =
-          sha256_hex(native_compiler_environment_identity(compiler));
+          sha256_hex(native_compiler_environment_identity(compiler, root));
       const auto context = make_native_build_state_context(
           root, profile, native_platform_identity(), contextToolchain, "native-engine", diagnosticMode);
       if (clean && !reset_native_build_state_context(context, diagnostic))
@@ -1328,6 +1088,7 @@ namespace vix::cli::project::native
           root, context.backendDir,
           compiler, identity, profile, diagnosticMode, target,
           sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi);
+      plan.configurationInputs = backend.verified->configurationInputs;
       if (!plan.valid())
         return failure(plan.issues.empty() ? "native Engine planning failed" : plan.issues.front(),
                        2, NativeDevelopmentErrorCode::build_failure);
@@ -1375,73 +1136,65 @@ namespace vix::cli::project::native
       }
       if (hooks && hooks->planReady) hooks->planReady(plan.tasks.size());
 
-      vix::engine::ExecutionResult executed;
-      if (plan.tasks.empty())
+      vix::engine::Options options;
+      options.projectDir = root;
+      options.buildDir = plan.buildRoot;
+      options.preset = presetName;
+      options.jobs = jobs;
+      options.forwardInterrupts = true;
+      if (hooks && hooks->engineEvent)
       {
-        executed.status = vix::engine::ExecutionStatus::Succeeded;
-        executed.exitCode = 0;
-      }
-      else
-      {
-        vix::engine::Options options;
-        options.projectDir = root;
-        options.buildDir = plan.buildRoot;
-        options.preset = presetName;
-        options.jobs = jobs;
-        options.forwardInterrupts = true;
-        options.tasks = plan.tasks;
-        if (hooks && hooks->engineEvent)
+        if (hooks->showInternalTaskIdentities)
+          options.onEvent = hooks->engineEvent;
+        else
         {
-          if (hooks->showInternalTaskIdentities)
-            options.onEvent = hooks->engineEvent;
-          else
+          std::map<std::string, std::string> displayNames;
+          for (const auto &entry : backend.verified->graph.resolvedTargets)
           {
-            std::map<std::string, std::string> displayNames;
-            for (const auto &entry : backend.verified->graph.resolvedTargets)
+            if (entry.packageNodeId.empty()) continue;
+            const auto node = std::find_if(backend.verified->lock.nodes.begin(),
+              backend.verified->lock.nodes.end(), [&](const LockNode &candidate)
+              { return std::visit([&](const auto &value)
+                  { return value.id == entry.packageNodeId; }, candidate); });
+            if (node == backend.verified->lock.nodes.end()) continue;
+            std::string package;
+            if (const auto *registry = std::get_if<RegistryLockNode>(&*node))
+              package = registry->identity.publisher + "/" + registry->identity.name + "@" +
+                std::to_string(registry->version.major) + "." +
+                std::to_string(registry->version.minor) + "." +
+                std::to_string(registry->version.patch);
+            else
             {
-              if (entry.packageNodeId.empty()) continue;
-              const auto node = std::find_if(backend.verified->lock.nodes.begin(),
-                backend.verified->lock.nodes.end(), [&](const LockNode &candidate)
-                { return std::visit([&](const auto &value)
-                    { return value.id == entry.packageNodeId; }, candidate); });
-              if (node == backend.verified->lock.nodes.end()) continue;
-              std::string package;
-              if (const auto *registry = std::get_if<RegistryLockNode>(&*node))
-                package = registry->identity.publisher + "/" + registry->identity.name + "@" +
-                  std::to_string(registry->version.major) + "." +
-                  std::to_string(registry->version.minor) + "." +
-                  std::to_string(registry->version.patch);
-              else
-              {
-                const auto &git = std::get<GitLockNode>(*node);
-                const auto slash = git.normalizedRepository.find_last_of("/:");
-                package = git.normalizedRepository.substr(slash == std::string::npos ? 0 : slash + 1) +
-                  "@" + git.commit.substr(0, 8);
-              }
-              displayNames.emplace(entry.buildName, package + "/" + entry.localName);
+              const auto &git = std::get<GitLockNode>(*node);
+              const auto slash = git.normalizedRepository.find_last_of("/:");
+              package = git.normalizedRepository.substr(slash == std::string::npos ? 0 : slash + 1) +
+                "@" + git.commit.substr(0, 8);
             }
-            options.onEvent = [callback = hooks->engineEvent,
-              names = std::move(displayNames)](const vix::engine::Event &event)
-            {
-              vix::engine::Event shown = event;
-              const bool compile = shown.taskId.starts_with("compile:");
-              const bool link = shown.taskId.starts_with("link:");
-              if (compile || link)
-              {
-                const std::size_t start = compile ? 8 : 5;
-                const auto end = shown.taskId.find(':', start);
-                const auto found = names.find(shown.taskId.substr(start, end - start));
-                if (found != names.end())
-                  shown.taskId.replace(start, end - start, found->second);
-              }
-              callback(shown);
-            };
+            displayNames.emplace(entry.buildName, package + "/" + entry.localName);
           }
+          options.onEvent = [callback = hooks->engineEvent,
+            names = std::move(displayNames)](const vix::engine::Event &event)
+          {
+            vix::engine::Event shown = event;
+            const bool compile = shown.taskId.starts_with("compile:");
+            const bool link = shown.taskId.starts_with("link:");
+            if (compile || link)
+            {
+              const std::size_t start = compile ? 8 : 5;
+              const auto end = shown.taskId.find(':', start);
+              const auto found = names.find(shown.taskId.substr(start, end - start));
+              if (found != names.end())
+                shown.taskId.replace(start, end - start, found->second);
+            }
+            callback(shown);
+          };
         }
-        executed = vix::engine::Engine{}.execute(options);
       }
-      if (!publish_native_plan_outputs(plan, executed, diagnostic))
+      auto completed = vix::engine::Engine{}.execute_native_plan(plan, options);
+      auto executed = std::move(completed.execution);
+      if (!completed.published)
       {
+        diagnostic = std::move(completed.diagnostic);
         std::string taskStdout, taskStderr;
         for (const auto &taskResult : executed.taskResults)
         {

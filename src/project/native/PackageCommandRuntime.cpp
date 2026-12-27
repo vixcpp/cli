@@ -225,7 +225,8 @@ namespace vix::cli::project::native
       {
         for (std::size_t i = 0; i < std::min<std::size_t>(result.issues.size(), 64); ++i)
           diagnostics::present_diagnostic(diagnostics::from_mutation_issue(result.issues[i]),
-              diagnostics::Category::package, std::cerr);
+              result.issues[i].manifestIssue ? diagnostics::Category::manifest :
+                diagnostics::Category::package, std::cerr);
         if (result.issues.size() > 64)
           style::error("Dependency diagnostics incomplete; finding limit reached.", diagnostics::Category::package);
       }

@@ -163,8 +163,10 @@ namespace vix::cli::project::native
           const auto subject = identity_text(identity, git.revision);
           if (response.status == GitQueryStatus::failed)
           {
-            result.issues.push_back(issue(MetadataAcquisitionErrorCode::git_source_failure, subject,
-                                          response.diagnostic.empty() ? "Git metadata source failed" : std::move(response.diagnostic)));
+            auto finding = issue(MetadataAcquisitionErrorCode::git_source_failure, subject,
+                                 response.diagnostic.empty() ? "Git metadata source failed" : std::move(response.diagnostic));
+            finding.manifestIssue = std::move(response.manifestIssue);
+            result.issues.push_back(std::move(finding));
             return result;
           }
           if (response.status == GitQueryStatus::not_found)

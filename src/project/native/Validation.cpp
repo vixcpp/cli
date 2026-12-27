@@ -827,6 +827,37 @@ namespace vix::cli::project::native
     return result;
   }
 
+  ValidationResult validate_native_export_mappings(const NativeProject &project,
+                                                   const PackageContract &contract)
+  {
+    ValidationResult result;
+    if (!std::holds_alternative<NativeVixIntegration>(contract.integration))
+    {
+      add(result, ValidationCode::invalid_package_contract, "integration",
+        "native package validation requires native-vix integration");
+      return result;
+    }
+    std::unordered_map<std::string, const NativeTarget *> targets;
+    for (const auto &target : project.targets) targets.emplace(target.name, &target);
+    for (const auto &item : contract.exports)
+    {
+      const auto *mapping = std::get_if<NativeExportMapping>(&item.mapping);
+      if (!mapping) continue;
+      const auto found = targets.find(mapping->projectTarget);
+      if (found == targets.end())
+        add(result, ValidationCode::invalid_export_mapping, item.name,
+          "export '" + item.name + "' references unknown native project target: " +
+            mapping->projectTarget);
+      else if (found->second->kind != TargetKind::static_library &&
+               found->second->kind != TargetKind::shared_library &&
+               found->second->kind != TargetKind::interface_library)
+        add(result, ValidationCode::invalid_export_mapping, item.name,
+          "export '" + item.name + "' targets '" + mapping->projectTarget +
+            "'; only static, shared, and interface targets may be exported");
+    }
+    return result;
+  }
+
   ValidationResult validate_native_package(const NativeProject &project,
                                            const PackageContract &contract,
                                            const std::filesystem::path &packageRoot)
@@ -842,6 +873,8 @@ namespace vix::cli::project::native
       add(result, ValidationCode::invalid_package_contract, "integration", "native package validation requires native-vix integration");
       return result;
     }
+    auto exportResult = validate_native_export_mappings(project, contract);
+    result.issues.insert(result.issues.end(), exportResult.issues.begin(), exportResult.issues.end());
     std::unordered_map<std::string, const NativeTarget *> targets;
     for (const auto &target : project.targets) targets.emplace(target.name, &target);
     std::unordered_set<std::string> exports;
@@ -850,10 +883,6 @@ namespace vix::cli::project::native
       const auto *mapping = std::get_if<NativeExportMapping>(&item.mapping);
       if (!mapping) continue;
       exports.insert(mapping->projectTarget);
-      const auto found = targets.find(mapping->projectTarget);
-      if (found == targets.end()) add(result, ValidationCode::invalid_export_mapping, item.name, "export references unknown native project target: " + mapping->projectTarget);
-      else if (found->second->kind != TargetKind::static_library && found->second->kind != TargetKind::shared_library && found->second->kind != TargetKind::interface_library)
-        add(result, ValidationCode::invalid_export_mapping, item.name, "only static, shared, and interface targets may be exported");
     }
     std::unordered_set<std::string> closure;
     std::vector<std::string> pending(exports.begin(), exports.end());

@@ -55,6 +55,38 @@ namespace vix::cli::diagnostics
 
   Diagnostic from_mutation_issue(const project::native::NativeDependencyMutationIssue &issue)
   {
+    if (issue.manifestIssue)
+    {
+      Diagnostic finding;
+      if (const auto *parsed = std::get_if<project::native::ParseIssue>(&*issue.manifestIssue))
+        finding = from_parse_issue(*parsed);
+      else
+      {
+        const auto &validated = std::get<project::native::ValidationIssue>(*issue.manifestIssue);
+        finding.identity = "manifest.unrecognized";
+        finding.domainCode = std::string(project::native::to_string(validated.code));
+        finding.title = validated.message;
+        finding.basis = ClaimBasis::observed;
+        if (!validated.subject.empty()) finding.notes.push_back("subject: " + validated.subject);
+        if (validated.location)
+        {
+          SourceLocation location;
+          location.file = validated.location->source;
+          location.line = validated.location->line;
+          location.column = validated.location->column;
+          location.basis = ClaimBasis::observed;
+          finding.primary = std::move(location);
+        }
+      }
+      finding.origin = "Git package manifest";
+      if (!finding.primary || !finding.primary->line)
+      {
+        const auto source = finding.primary && !finding.primary->file.empty() ?
+          finding.primary->file : "Git vix.package.toml";
+        finding.notes.insert(finding.notes.begin(), "source: " + source);
+      }
+      return finding;
+    }
     Diagnostic finding;
     finding.identity = "package.unrecognized";
     finding.domainCode = "NativeDependencyMutationCode:" + std::to_string(static_cast<int>(issue.code));

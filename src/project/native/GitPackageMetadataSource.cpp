@@ -68,10 +68,11 @@ namespace vix::cli::project::native
       return std::nullopt;
     }
 
-    std::optional<std::string> package_contract_bytes(const CanonicalPackageTree &tree)
+    std::optional<std::string> package_file_bytes(const CanonicalPackageTree &tree,
+                                                 std::string_view path)
     {
-      const auto entry = std::find_if(tree.entries.begin(), tree.entries.end(), [](const auto &value)
-        { return value.path == "vix.package.toml"; });
+      const auto entry = std::find_if(tree.entries.begin(), tree.entries.end(), [path](const auto &value)
+        { return value.path == path; });
       if (entry == tree.entries.end() || entry->kind != CanonicalPackageEntryKind::file) return std::nullopt;
       std::string bytes;
       bytes.reserve(entry->content.size());
@@ -200,14 +201,58 @@ namespace vix::cli::project::native
       return {acquired.status, std::nullopt, acquired.diagnostic};
     const auto failure = [](std::string message) -> GitQueryResult
     { return {GitQueryStatus::failed, std::nullopt, std::move(message)}; };
-    const auto contractBytes = package_contract_bytes(*acquired.tree);
+    const auto contractBytes = package_file_bytes(*acquired.tree, "vix.package.toml");
     if (!contractBytes)
       return failure("exact Git commit is missing a regular vix.package.toml at repository root");
     const auto parsedContract = parse_package_contract_text(*contractBytes, "Git vix.package.toml");
-    if (!parsedContract.valid() || !parsedContract.value || !validate_package_contract(*parsedContract.value).valid())
-      return failure("exact Git vix.package.toml is malformed or semantically invalid");
+    if (!parsedContract.valid())
+    {
+      if (parsedContract.issues.empty())
+        return failure("exact Git vix.package.toml parser returned no contract or diagnostic");
+      return {GitQueryStatus::failed, std::nullopt,
+        "exact Git vix.package.toml cannot be parsed", parsedContract.issues.front()};
+    }
+    const auto validation = validate_package_contract(*parsedContract.value);
+    if (!validation.valid())
+    {
+      auto finding = validation.issues.front();
+      finding.location = ValidationLocation{"Git vix.package.toml", {}, {}};
+      return {GitQueryStatus::failed, std::nullopt,
+        "exact Git vix.package.toml is semantically invalid", std::move(finding)};
+    }
     if (!std::holds_alternative<GitPackageContractIdentity>(parsedContract.value->identity))
       return failure("exact Git vix.package.toml declares a non-Git package identity");
+    if (std::holds_alternative<NativeVixIntegration>(parsedContract.value->integration))
+    {
+      const auto projectBytes = package_file_bytes(*acquired.tree, "vix.toml");
+      if (!projectBytes)
+        return failure("exact Git native-vix package is missing a regular vix.toml at repository root");
+      const auto parsedProject = parse_native_manifest_text(*projectBytes, "Git vix.toml");
+      if (!parsedProject.valid())
+      {
+        if (parsedProject.issues.empty())
+          return failure("exact Git vix.toml parser returned no project or diagnostic");
+        return {GitQueryStatus::failed, std::nullopt,
+          "exact Git native-vix vix.toml cannot be parsed", parsedProject.issues.front()};
+      }
+      const auto projectValidation = validate_native_project(*parsedProject.value);
+      if (!projectValidation.valid())
+      {
+        auto finding = projectValidation.issues.front();
+        finding.location = ValidationLocation{"Git vix.toml", {}, {}};
+        return {GitQueryStatus::failed, std::nullopt,
+          "exact Git native-vix vix.toml is semantically invalid", std::move(finding)};
+      }
+      const auto mappings = validate_native_export_mappings(*parsedProject.value, *parsedContract.value);
+      if (!mappings.valid())
+      {
+        auto finding = mappings.issues.front();
+        finding.subject = "exports.project-target";
+        finding.location = ValidationLocation{"Git vix.package.toml", {}, {}};
+        return {GitQueryStatus::failed, std::nullopt,
+          "exact Git native-vix package export is invalid", std::move(finding)};
+      }
+    }
     const auto canonical = canonicalize_package_content_tree(*acquired.tree);
     if (!canonical.valid() || !canonical.contentId)
       return failure("exact Git package tree cannot be represented by the P10O canonical contract");

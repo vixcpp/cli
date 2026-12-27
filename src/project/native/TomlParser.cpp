@@ -646,6 +646,26 @@ namespace vix::cli::project::native
       return project;
     }
 
+    std::string package_export_name(const Table &table, const std::string &path)
+    {
+      const auto &node = required(table, "name", path);
+      auto name = string_value(node, path + ".name");
+      if (!valid_package_alias(name))
+      {
+        std::string displayed;
+        for (std::size_t i = 0; i < std::min<std::size_t>(name.size(), 80); ++i)
+        {
+          const auto character = static_cast<unsigned char>(name[i]);
+          displayed.push_back(character >= 0x20 && character < 0x7f ? static_cast<char>(character) : '?');
+        }
+        if (name.size() > 80) displayed += "...";
+        fail(ParseErrorCode::invalid_value, path + ".name",
+          "invalid package export identifier '" + displayed +
+          "': expected lowercase ASCII letters or digits separated by single hyphens", &node);
+      }
+      return name;
+    }
+
     PackageContract package_contract(const Table &root)
     {
       strict_keys(root, {"format", "package", "packages", "integration", "exports"}, "");
@@ -691,7 +711,7 @@ namespace vix::cli::project::native
                                                       [](const Table &table, const std::string &path)
                                                       {
                                                         strict_keys(table, {"name", "project-target"}, path);
-                                                        return PackageExport{required_string(table, "name", path), NativeExportMapping{required_string(table, "project-target", path)}};
+                                                        return PackageExport{package_export_name(table, path), NativeExportMapping{required_string(table, "project-target", path)}};
                                                       });
       }
       else if (type == "cmake-config")
@@ -703,7 +723,7 @@ namespace vix::cli::project::native
                                                       [](const Table &table, const std::string &path)
                                                       {
                                                         strict_keys(table, {"name", "cmake-target"}, path);
-                                                        return PackageExport{required_string(table, "name", path), CMakeExportMapping{required_string(table, "cmake-target", path)}};
+                                                        return PackageExport{package_export_name(table, path), CMakeExportMapping{required_string(table, "cmake-target", path)}};
                                                       });
       }
       else

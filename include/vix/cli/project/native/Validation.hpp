@@ -93,6 +93,8 @@ namespace vix::cli::project::native
   [[nodiscard]] ValidationResult validate_package_contract_paths(
       const PackageContract &contract,
       const std::filesystem::path &packageRoot);
+  [[nodiscard]] ValidationResult validate_native_export_mappings(
+      const NativeProject &project, const PackageContract &contract);
   [[nodiscard]] ValidationResult validate_native_package(
       const NativeProject &project,
       const PackageContract &contract,

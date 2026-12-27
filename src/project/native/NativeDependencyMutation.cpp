@@ -585,9 +585,14 @@ namespace vix::cli::project::native
     }
     const auto metadata = acquire_resolution_catalog(candidate.packages, onlineMetadata_);
     if (!metadata.valid())
-      return mutation_failure(NativeDependencyMutationCode::metadata_failure,
+    {
+      auto failure = mutation_failure(NativeDependencyMutationCode::metadata_failure,
         metadata.issues.empty() ? "metadata" : metadata.issues.front().subject,
         metadata.issues.empty() ? "online metadata acquisition failed" : metadata.issues.front().message);
+      if (!metadata.issues.empty())
+        failure.issues.front().manifestIssue = metadata.issues.front().manifestIssue;
+      return failure;
+    }
     const auto graph = resolve_packages(candidate.packages, *metadata.catalog);
     if (!graph.valid())
     {

@@ -214,6 +214,18 @@ namespace
     const auto collision = generate_package_build_graph(collidingProject, projectRoot, lock, materialized);
     assert(collision.valid()); // Root/package local names are separate namespaces.
 
+    const auto validNativeContract = read(packageB / "vix.package.toml");
+    auto invalidTargetContract = validNativeContract;
+    invalidTargetContract.replace(invalidTargetContract.find("project-target = \"b_core\""),
+      std::string{"project-target = \"b_core\""}.size(), "project-target = \"missing\"");
+    write(packageB / "vix.package.toml", invalidTargetContract);
+    const auto invalidTarget = generate_package_build_graph(*appManifest.value,
+      projectRoot, lock, materialized);
+    assert(!invalidTarget.valid() &&
+      invalidTarget.issues.front().code == PackageBuildGraphIssueCode::invalid_native_package &&
+      invalidTarget.issues.front().message.find("unknown native project target: missing") != std::string::npos);
+    write(packageB / "vix.package.toml", validNativeContract);
+
     write(packageB / "vix.package.toml", "format = 1\n[package]\nsource = \"registry\"\nregistry = \"vix\"\npublisher = \"test\"\nname = \"b\"\nversion = \"1.0.0\"\n[integration]\ntype = \"cmake-config\"\nconfig-name = \"BConfig\"\n[[exports]]\nname = \"core\"\ncmake-target = \"B::b\"\n");
     const auto cmakeConfigGraph = generate_package_build_graph(*appManifest.value, projectRoot, lock, materialized);
     assert(cmakeConfigGraph.valid() && cmakeConfigGraph.cmakeLists);

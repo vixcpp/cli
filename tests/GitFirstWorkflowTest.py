@@ -173,6 +173,44 @@ def main():
         run("ambiguous-targets-add", "add", leaf.as_uri(), cwd=ambiguous_targets)
         assert "[[targets.package-uses]]" not in (ambiguous_targets / "vix.toml").read_text()
         run("new", "new", str(project), cwd=root)
+        export_repo = root / "repos/export-validation"
+        create(export_repo, "export_validation")
+        package_manifest = export_repo / "vix.package.toml"
+        package_project = export_repo / "vix.toml"
+        package_project.write_text(
+            package_project.read_text().replace('name="core"', 'name="gtest_main"')
+        )
+        valid_contract = package_manifest.read_text().replace(
+            'project-target="core"', 'project-target="gtest_main"'
+        )
+        validation_project = root / "export-validation-consumer"
+        run("export-validation-new", "new", str(validation_project), cwd=root)
+        original_manifest = (validation_project / "vix.toml").read_bytes()
+        for label, contract, expected in (
+            ("invalid-export-name", valid_contract.replace('name="api"', 'name="gtest_main"'),
+             (b"exports[0].name", b"gtest_main", b"lowercase ASCII")),
+            ("invalid-export-type", valid_contract.replace('name="api"', 'name=42'),
+             (b"exports[0].name", b"string")),
+            ("invalid-export-syntax", valid_contract.replace('name="api"', 'name='),
+             (b"M1001", b"Git vix.package.toml:8")),
+            ("invalid-export-target", valid_contract.replace('gtest_main"', 'missing"'),
+             (b"exports.project-target", b"missing", b"unknown native project target")),
+        ):
+            package_manifest.write_text(contract)
+            revision = commit(export_repo)
+            result = run(label, "add", export_repo.as_uri(), "--commit", revision,
+                         cwd=validation_project, ok=False)
+            assert result.returncode == 1, (label, result.returncode)
+            assert all(fragment in result.stderr for fragment in expected), result.stderr
+            assert (validation_project / "vix.toml").read_bytes() == original_manifest
+            assert not (validation_project / "vix.lock").exists()
+        package_manifest.write_text(valid_contract.replace('name="api"', 'name="gtest-main"'))
+        revision = commit(export_repo)
+        accepted = run("valid-export-name", "add", export_repo.as_uri(), "--commit", revision,
+                       cwd=validation_project)
+        assert b"gtest-main" in accepted.stdout
+        run("valid-export-install", "install", cwd=validation_project)
+        assert (validation_project / "vix.lock").is_file()
         # Generated target name is consumer; use a plain C++ consumer for package behavior.
         (project / "src/main.cpp").write_text(
             '#include <a.hpp>\n#include <b.hpp>\n#include <cstdio>\nint main(){std::printf("%d\\n",a()+b());}\n'

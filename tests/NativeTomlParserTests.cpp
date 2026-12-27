@@ -191,6 +191,21 @@ name = "core"
 project-target = "internal-core"
 )toml");
     assert(native.valid() && validate_package_contract(*native.value).valid());
+    const auto invalidExport = parse_package_contract_text(R"toml(format = 1
+[package]
+source = "git"
+[integration]
+type = "native-vix"
+include-roots = []
+[[exports]]
+name = "gtest_main"
+project-target = "gtest_main"
+)toml", "Git vix.package.toml");
+    assert(!invalidExport.valid() && invalidExport.issues.size() == 1);
+    assert(invalidExport.issues.front().code == ParseErrorCode::invalid_value &&
+      invalidExport.issues.front().fieldPath == "exports[0].name" &&
+      invalidExport.issues.front().location &&
+      invalidExport.issues.front().location->line == 8);
     assert(parse_package_contract_text("format=1\n[package]\nsource='git'\n[integration]\ntype='native-vix'\ninclude-roots=[]\n[[exports]]\nname='api'\nproject-target='api'").valid());
     assert(parse_package_contract_text("format=1\n[package]\nsource='registry'\nregistry='vix'\npublisher='example'\nname='fmt'\nversion='1.0.0'\n[integration]\ntype='cmake-config'\nconfig-name='fmt'\n[[exports]]\nname='fmt'\ncmake-target='fmt::fmt'").valid());
     assert(parse_package_contract_text("format=1\n[package]\nsource='git'\n[[packages]]\nalias='tls'\nsource='registry'\nregistry='vix'\npublisher='example'\nname='tls'\nrequirement={compatible='2.0.0'}\n[integration]\ntype='native-vix'\ninclude-roots=[]\n[[exports]]\nname='api'\nproject-target='api'").valid());

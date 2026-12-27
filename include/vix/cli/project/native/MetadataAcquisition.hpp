@@ -6,10 +6,13 @@
 
 #include <optional>
 #include <string>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include <vix/cli/project/native/ResolutionCatalog.hpp>
 #include <vix/cli/project/native/AcquisitionMode.hpp>
+#include <vix/cli/project/native/TomlParser.hpp>
 
 namespace vix::cli::project::native
 {
@@ -24,11 +27,19 @@ namespace vix::cli::project::native
 
   enum class GitQueryStatus { found, not_found, failed };
 
+  using PackageManifestIssue = std::variant<ParseIssue, ValidationIssue>;
+
   struct GitQueryResult
   {
     GitQueryStatus status{GitQueryStatus::not_found};
     std::optional<GitResolution> resolution;
     std::string diagnostic;
+    std::optional<PackageManifestIssue> manifestIssue;
+    GitQueryResult() = default;
+    GitQueryResult(GitQueryStatus queryStatus, std::optional<GitResolution> found,
+                   std::string message, std::optional<PackageManifestIssue> manifest = std::nullopt)
+      : status(queryStatus), resolution(std::move(found)), diagnostic(std::move(message)),
+        manifestIssue(std::move(manifest)) {}
   };
 
   // Semantic metadata boundary only. Implementations do not expose transport,
@@ -60,6 +71,14 @@ namespace vix::cli::project::native
     std::string subject;
     std::string message;
     std::optional<ResolutionCatalogErrorCode> catalogCode;
+    std::optional<PackageManifestIssue> manifestIssue;
+    MetadataAcquisitionIssue() = default;
+    MetadataAcquisitionIssue(MetadataAcquisitionErrorCode errorCode, std::string issueSubject,
+                             std::string issueMessage,
+                             std::optional<ResolutionCatalogErrorCode> catalog = std::nullopt,
+                             std::optional<PackageManifestIssue> manifest = std::nullopt)
+      : code(errorCode), subject(std::move(issueSubject)), message(std::move(issueMessage)),
+        catalogCode(catalog), manifestIssue(std::move(manifest)) {}
   };
 
   struct MetadataAcquisitionResult

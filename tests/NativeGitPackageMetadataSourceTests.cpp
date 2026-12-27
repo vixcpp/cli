@@ -18,6 +18,8 @@ namespace
   constexpr auto commitOid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   constexpr auto contractOid = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
   constexpr auto headerOid = "cccccccccccccccccccccccccccccccccccccccc";
+  constexpr auto projectOid = "ffffffffffffffffffffffffffffffffffffffff";
+  const std::string projectText = "format=1\n[project]\nname='api'\n[[targets]]\nname='api'\nkind='interface'\n";
   const std::string contractText = R"toml(format = 1
 [package]
 source = "git"
@@ -84,6 +86,7 @@ requirement = { compatible = "1.0.0" }
         std::string listing;
         if (includeContract)
         { listing += "100644 blob " + std::string{contractOid} + "\tvix.package.toml"; listing.push_back('\0'); }
+        { listing += "100644 blob " + std::string{projectOid} + "\tvix.toml"; listing.push_back('\0'); }
         if (includeHeader)
         { listing += headerMode + " blob " + std::string{headerOid} + "\tinclude/api.hpp"; listing.push_back('\0'); }
         if (includeSymlink)
@@ -101,7 +104,7 @@ requirement = { compatible = "1.0.0" }
           const auto end = command.standardInput.find('\n', position);
           if (end == std::string::npos) break;
           const auto oid = command.standardInput.substr(position, end - position);
-          const auto content = oid == contractOid ? contract : oid == std::string(40, 'd')
+          const auto content = oid == contractOid ? contract : oid == projectOid ? projectText : oid == std::string(40, 'd')
             ? (unsafeSymlink ? std::string{"../../outside"} : std::string{"include/api.hpp"}) : headerContent;
           response += oid + " blob " + std::to_string(content.size()) + "\n";
           response += content;
@@ -202,6 +205,8 @@ requirement = { compatible = "1.0.0" }
       {}, {}});
     const std::string header{"int package_api();\n"};
     for (const char ch : header) expectedTree.entries.back().content.push_back(static_cast<std::byte>(ch));
+    expectedTree.entries.push_back({"vix.toml", CanonicalPackageEntryKind::file, false, {}, {}});
+    for (const char ch : projectText) expectedTree.entries.back().content.push_back(static_cast<std::byte>(ch));
     const auto expected = canonicalize_package_content_tree(expectedTree);
     assert(expected.valid() && result.resolution->contentDigest == expected.contentId->digest());
 
@@ -227,7 +232,30 @@ requirement = { compatible = "1.0.0" }
     runner.includeContract = true;
     runner.contract = "not a package contract";
     const auto malformedContract = source.resolve_git(identity, CommitRevision{commitOid});
-    assert(malformedContract.status == GitQueryStatus::failed && !malformedContract.resolution);
+    assert(malformedContract.status == GitQueryStatus::failed && !malformedContract.resolution &&
+      malformedContract.manifestIssue &&
+      std::holds_alternative<ParseIssue>(*malformedContract.manifestIssue));
+    runner.contract = contractText;
+    runner.contract.replace(runner.contract.find("name = \"api\""), 12, "name = \"gtest_main\"");
+    const auto invalidExport = source.resolve_git(identity, CommitRevision{commitOid});
+    assert(invalidExport.status == GitQueryStatus::failed && invalidExport.manifestIssue);
+    const auto *invalidName = std::get_if<ParseIssue>(&*invalidExport.manifestIssue);
+    assert(invalidName && invalidName->code == ParseErrorCode::invalid_value &&
+      invalidName->fieldPath == "exports[0].name" && invalidName->location &&
+      invalidName->location->line &&
+      invalidName->message.find("gtest_main") != std::string::npos);
+    runner.contract = contractText;
+    runner.contract.replace(runner.contract.find("name = \"api\""), 12, "name = 17");
+    const auto wrongType = source.resolve_git(identity, CommitRevision{commitOid});
+    assert(wrongType.manifestIssue &&
+      std::get<ParseIssue>(*wrongType.manifestIssue).code == ParseErrorCode::wrong_type);
+    runner.contract = contractText;
+    runner.contract.replace(runner.contract.find("project-target = \"api\""), 22,
+      "project-target = \"missing\"");
+    const auto missingTarget = source.resolve_git(identity, CommitRevision{commitOid});
+    assert(missingTarget.manifestIssue &&
+      std::get<ValidationIssue>(*missingTarget.manifestIssue).code ==
+        ValidationCode::invalid_export_mapping);
     runner.contract = contractText;
     runner.headerContent += "// changed\n";
     const auto changedContent = source.resolve_git(identity, CommitRevision{commitOid});

@@ -348,11 +348,20 @@ namespace vix::cli::project::native
       if (!parsedContract.valid())
       {
         issue(result, PackageBuildGraphIssueCode::invalid_package_contract, id,
-          "materialized vix.package.toml could not be parsed");
+          "materialized vix.package.toml: " + parsedContract.issues.front().fieldPath +
+            ": " + parsedContract.issues.front().message);
         continue;
       }
       const auto &contract = *parsedContract.value;
-      if (!validate_package_contract(contract).valid() || !matches_contract_identity(*node, contract.identity) ||
+      const auto contractValidation = validate_package_contract(contract);
+      if (!contractValidation.valid())
+      {
+        issue(result, PackageBuildGraphIssueCode::invalid_package_contract, id,
+          "materialized vix.package.toml: " + contractValidation.issues.front().subject +
+            ": " + contractValidation.issues.front().message);
+        continue;
+      }
+      if (!matches_contract_identity(*node, contract.identity) ||
           !validate_declared_dependencies(contract.packages, *node, nodes))
       {
         issue(result, PackageBuildGraphIssueCode::invalid_package_contract, id,
@@ -371,12 +380,27 @@ namespace vix::cli::project::native
           continue;
         }
         const auto parsedProject = parse_native_manifest_file(nativeManifestPath);
-        if (!parsedProject.valid() ||
-            !validate_native_project_paths(*parsedProject.value, packageRoot).valid() ||
-            !validate_native_package(*parsedProject.value, contract, packageRoot).valid())
+        if (!parsedProject.valid())
         {
           issue(result, PackageBuildGraphIssueCode::invalid_native_package, id,
-            "native-vix package project or contract validation failed");
+            "materialized vix.toml: " + parsedProject.issues.front().fieldPath +
+              ": " + parsedProject.issues.front().message);
+          continue;
+        }
+        const auto pathValidation = validate_native_project_paths(*parsedProject.value, packageRoot);
+        if (!pathValidation.valid())
+        {
+          issue(result, PackageBuildGraphIssueCode::invalid_native_package, id,
+            "materialized vix.toml: " + pathValidation.issues.front().subject +
+              ": " + pathValidation.issues.front().message);
+          continue;
+        }
+        const auto packageValidation = validate_native_package(*parsedProject.value, contract, packageRoot);
+        if (!packageValidation.valid())
+        {
+          issue(result, PackageBuildGraphIssueCode::invalid_native_package, id,
+            "native-vix package: " + packageValidation.issues.front().subject +
+              ": " + packageValidation.issues.front().message);
           continue;
         }
         package.project = *parsedProject.value;

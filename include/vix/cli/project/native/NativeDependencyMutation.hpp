@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <vix/cli/project/native/MetadataAcquisition.hpp>
@@ -91,6 +92,13 @@ namespace vix::cli::project::native
     std::string subject;
     std::string message;
     std::vector<std::string> notes;
+    std::optional<PackageManifestIssue> manifestIssue;
+    NativeDependencyMutationIssue() = default;
+    NativeDependencyMutationIssue(NativeDependencyMutationCode errorCode, std::string issueSubject,
+                                  std::string issueMessage, std::vector<std::string> issueNotes = {},
+                                  std::optional<PackageManifestIssue> manifest = std::nullopt)
+      : code(errorCode), subject(std::move(issueSubject)), message(std::move(issueMessage)),
+        notes(std::move(issueNotes)), manifestIssue(std::move(manifest)) {}
   };
 
   enum class NativeDependencyMutationAction { none, added, already_added, removed, updated };

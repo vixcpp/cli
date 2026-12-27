@@ -100,6 +100,7 @@ namespace
     std::function<void()> onRegistry;
     bool failRegistry{false};
     bool failGit{false};
+    std::optional<PackageManifestIssue> gitManifestIssue;
 
     RegistryQueryResult registry_releases(const RegistryPackageIdentity &identity) override
     {
@@ -116,7 +117,8 @@ namespace
     GitQueryResult resolve_git(const GitPackageIdentity &identity, const GitRevisionRequirement &revision) override
     {
       gitCalls.push_back({identity, revision});
-      if (failGit) return {GitQueryStatus::failed, std::nullopt, "fixture Git failure"};
+      if (failGit) return {GitQueryStatus::failed, std::nullopt,
+        "fixture Git failure", gitManifestIssue};
       for (const auto &record : gitRecords)
         if (record.normalizedRepository == identity.normalizedRepository && same_revision(record.requestedRevision, revision))
           return {GitQueryStatus::found, record, {}};
@@ -268,8 +270,13 @@ namespace
     assert(!failedRegistry.valid() && failedRegistry.issues.front().code == MetadataAcquisitionErrorCode::registry_source_failure);
     MemorySource gitFailure;
     gitFailure.failGit = true;
+    gitFailure.gitManifestIssue = ParseIssue{ParseErrorCode::wrong_type,
+      "exports[0].name", "expected a string", ValidationLocation{"Git vix.package.toml", 8, 1}};
     const auto failedGit = acquire_resolution_catalog({git_req("b", "https://example.invalid/b.git", TagRevision{"v1"})}, gitFailure);
-    assert(!failedGit.valid() && failedGit.issues.front().code == MetadataAcquisitionErrorCode::git_source_failure);
+    assert(!failedGit.valid() && failedGit.issues.front().code ==
+      MetadataAcquisitionErrorCode::git_source_failure);
+    assert(failedGit.issues.front().manifestIssue &&
+      std::get<ParseIssue>(*failedGit.issues.front().manifestIssue).fieldPath == "exports[0].name");
   }
 
   void source_order_independence_test()

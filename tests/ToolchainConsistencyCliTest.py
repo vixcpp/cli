@@ -263,6 +263,9 @@ kind = "executable"
 sources = ["app.cpp"]
 [targets.uses]
 private = ["lib"]
+[[tests]]
+name = "smoke"
+target = "app"
 ''')
 (native / "lib.cpp").write_text("int answer() { return 42; }\n")
 (native / "app.cpp").write_text('''#include <iostream>
@@ -288,6 +291,10 @@ release_mtime = native_release.stat().st_mtime_ns
 native_warm = run(["build", "--release", "--verbose"], cwd=native)
 assert "NDEBUG: enabled" in native_warm and "cache: HIT" in native_warm
 assert native_release.stat().st_mtime_ns == release_mtime
+release_test = run(["test", "--release", "--verbose"], cwd=native)
+assert "profile: Release" in release_test and "sanitizer: none" in release_test
+assert "cache: HIT" in release_test, release_test
+assert native_release.stat().st_mtime_ns == release_mtime
 link_environment = dict(os.environ, LDFLAGS="-Wl,--as-needed")
 run(["build", "--release"], cwd=native, environment=link_environment)
 native_link_variant = artifact(native)
@@ -303,12 +310,21 @@ asan_archive = native_asan.with_name("liblib.a")
 symbols = subprocess.run(["nm", "-A", str(asan_archive)], text=True,
                          capture_output=True, check=True).stdout
 assert "__asan_init" in symbols
+release_san_test = run(["test", "--release", "--san", "--verbose"], cwd=native)
+assert "profile: Release" in release_san_test
+assert "sanitizer: Address + Undefined" in release_san_test
 run(["build", "--release"], cwd=native)
 assert native_release.stat().st_mtime_ns == release_mtime
 run(["build"], cwd=native)
 native_debug = artifact(native)
 assert "NDEBUG=0 OPT=0 42" in subprocess.check_output([native_debug], text=True)
 assert ".debug_info" in sections(native_debug)
+debug_without_diagnostics = run(["test", "--diagnostics=off", "--verbose"], cwd=native)
+assert "profile: Debug" in debug_without_diagnostics
+assert "sanitizer: none" in debug_without_diagnostics
+debug_auto = run(["test", "--verbose"], cwd=native)
+assert "profile: Debug" in debug_auto
+assert "sanitizer: Address + Undefined" in debug_auto
 native_tsan_build = run(["build", "--tsan", "--verbose"], cwd=native)
 assert "optimization: -O1" in native_tsan_build, native_tsan_build
 native_tsan = artifact(native)

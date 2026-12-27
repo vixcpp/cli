@@ -413,7 +413,7 @@ namespace
         : vix::cli::commands::DiagnosticProjectKind::Unknown;
     opt.diagnosticMode = vix::cli::commands::resolve_diagnostic_mode(
         vix::cli::commands::DiagnosticCommand::Test,
-        false,
+        opt.preset == "release",
         projectKind,
         opt.diagnosticRequest);
     if (discovered.success() &&

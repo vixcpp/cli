@@ -19,11 +19,12 @@
 #include <vix/cli/errors/CompilerDiagnosticPresentation.hpp>
 #include <vix/cli/errors/ErrorContext.hpp>
 #include <vix/cli/errors/RawLogDetectors.hpp>
-#include <vix/cli/errors/RulesFactory.hpp>
 #include <vix/cli/errors/build/BuildErrorDetectors.hpp>
 #include <vix/cli/diagnostics/Catalog.hpp>
 #include <vix/cli/diagnostics/Diagnostic.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
+#include <vix/diagnostics/CompilerAnalysis.hpp>
+#include <vix/diagnostics/LinkerAnalysis.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -163,178 +164,6 @@ namespace
       return log;
 
     return std::string(view.substr(start));
-  }
-
-  bool compiler_reports_missing_header(
-      const vix::cli::errors::CompilerError &err,
-      const std::optional<std::string> &sourceLine)
-  {
-    if (err.severity == "fatal error" &&
-        err.message.rfind("C1083: Cannot open include file", 0) == 0)
-      return true;
-    if (err.severity != "fatal error" || !sourceLine)
-      return false;
-    const auto first = sourceLine->find_first_not_of(" \t");
-    if (first == std::string::npos || sourceLine->compare(first, 8, "#include") != 0)
-      return false;
-    const auto afterDirective = first + 8;
-    if (afterDirective < sourceLine->size() &&
-        sourceLine->at(afterDirective) != ' ' &&
-        sourceLine->at(afterDirective) != '\t' &&
-        sourceLine->at(afterDirective) != '<' &&
-        sourceLine->at(afterDirective) != '"')
-      return false;
-    const auto &message = err.message;
-    return message.find("No such file or directory") != std::string::npos ||
-           message.find("file not found") != std::string::npos;
-  }
-
-  bool compiler_reports_error_directive(
-      const vix::cli::errors::CompilerError &err,
-      const std::optional<std::string> &sourceLine)
-  {
-    if (err.severity != "error") return false;
-    if (err.message.rfind("#error", 0) == 0) return true;
-    if (!sourceLine) return false;
-    const auto first = sourceLine->find_first_not_of(" \t");
-    if (first == std::string::npos || sourceLine->compare(first, 6, "#error") != 0)
-      return false;
-    const auto afterDirective = first + 6;
-    return afterDirective == sourceLine->size() ||
-      sourceLine->at(afterDirective) == ' ' || sourceLine->at(afterDirective) == '\t';
-  }
-
-  std::string_view compiler_identity(
-      const vix::cli::errors::CompilerError &err,
-      bool confirmedMissingHeader, bool confirmedErrorDirective)
-  {
-    const auto &message = err.message;
-    if (confirmedMissingHeader)
-      return "compiler.missing_header";
-    if (confirmedErrorDirective)
-      return "compiler.preprocessor_error";
-    if (err.severity == "warning")
-    {
-      if ((message.find("[-Wunused-") != std::string::npos ||
-           message.find("[-Wunused]") != std::string::npos) &&
-          (message.find("unused variable") != std::string::npos ||
-           message.find("unused parameter") != std::string::npos ||
-           message.find("defined but not used") != std::string::npos))
-        return "compiler.unused_warning";
-      return "compiler.unrecognized";
-    }
-    if (err.severity != "error" && err.severity != "fatal error")
-      return "compiler.unrecognized";
-    // MSVC diagnostic identifiers are stable evidence even when translated
-    // message text differs. Retain the original identifier in the title.
-    if (message.rfind("C2065:", 0) == 0) return "compiler.undeclared_name";
-    if (message.rfind("C2143:", 0) == 0) return "compiler.syntax";
-    if (message.rfind("C2338:", 0) == 0) return "compiler.static_assertion";
-    if (message.rfind("C2660:", 0) == 0) return "compiler.no_matching_overload";
-    if (message.rfind("C2668:", 0) == 0) return "compiler.ambiguous_overload";
-    if (message.rfind("C2248:", 0) == 0) return "compiler.inaccessible_member";
-    if (message.rfind("C2280:", 0) == 0) return "compiler.deleted_function";
-    if (message.rfind("C3668:", 0) == 0) return "compiler.invalid_override";
-    const auto related_reports = [&](std::string_view marker)
-    {
-      return std::any_of(err.relatedNotes.begin(), err.relatedNotes.end(),
-          [&](const auto &note) { return note.message.find(marker) != std::string::npos; });
-    };
-    const bool instantiated = related_reports("In instantiation of") ||
-        related_reports("in instantiation of") ||
-        related_reports("In substitution of") ||
-        related_reports("in substitution of");
-    if (message.find("static assertion failed") != std::string::npos)
-      return "compiler.static_assertion";
-    if (message.find("assignment of read-only variable") != std::string::npos ||
-        (message.find("cannot assign to variable") != std::string::npos &&
-         message.find("const-qualified type") != std::string::npos))
-      return "compiler.read_only_assignment";
-    if (message.find("unknown type name") != std::string::npos ||
-        message.find("does not name a type") != std::string::npos)
-      return "compiler.invalid_type_name";
-    if (message.find("redefinition of ") != std::string::npos)
-      return "compiler.redefinition";
-    if ((message.find("call of overloaded") != std::string::npos ||
-         message.find("call to ") != std::string::npos) &&
-        message.find("is ambiguous") != std::string::npos &&
-        related_reports("candidate"))
-      return "compiler.ambiguous_overload";
-    if (message.find("private within this context") != std::string::npos ||
-        message.find("protected within this context") != std::string::npos ||
-        message.find("is a private member of") != std::string::npos ||
-        message.find("is a protected member of") != std::string::npos)
-      return "compiler.inaccessible_member";
-    if (message.find("use of deleted function") != std::string::npos ||
-        message.find("call to deleted function") != std::string::npos ||
-        message.find("call to deleted constructor") != std::string::npos)
-      return "compiler.deleted_function";
-    if (message.find("marked") != std::string::npos &&
-        message.find("override") != std::string::npos &&
-        (message.find("does not override") != std::string::npos ||
-         message.find("hides virtual member function") != std::string::npos))
-      return "compiler.invalid_override";
-    if ((message.find("request for member") != std::string::npos &&
-         message.find("non-class type") != std::string::npos) ||
-        (message.find("member reference base type") != std::string::npos &&
-         message.find("not a structure or union") != std::string::npos))
-      return "compiler.invalid_member_access";
-    if ((message.find("no matching function for call") != std::string::npos ||
-         message.find("no matching function") != std::string::npos) &&
-        (related_reports("constraints not satisfied") ||
-         related_reports("does not satisfy")))
-      return "compiler.constraint_unsatisfied";
-    if (message.find("type/value mismatch at argument") != std::string::npos ||
-        message.find("template argument for non-type template parameter must be an expression") != std::string::npos ||
-        message.find("template argument for template template parameter must be a class template") != std::string::npos)
-      return "compiler.template_argument_kind";
-    if ((message.find("need ") != std::string::npos &&
-         message.find("typename") != std::string::npos &&
-         message.find("dependent scope") != std::string::npos) ||
-        message.find("missing 'typename' prior to dependent type name") != std::string::npos)
-      return "compiler.dependent_typename_missing";
-    if (instantiated &&
-        (message.find("not a class, struct, or union type") != std::string::npos ||
-         (message.find("cannot be used prior to '::'") != std::string::npos &&
-          message.find("has no members") != std::string::npos) ||
-         message.find("no type named ") != std::string::npos))
-      return "compiler.dependent_member_type_invalid";
-    if ((message.find("no matching function for call") != std::string::npos ||
-         message.find("no matching function") != std::string::npos) &&
-        (related_reports("substitution failure") ||
-         related_reports("substitution failed") ||
-         related_reports("deduction/substitution failed")))
-      return "compiler.template_substitution_rejected";
-    if (message.find("no matching function for call") != std::string::npos ||
-        message.find("no matching function") != std::string::npos ||
-        message.find("too few arguments to function") != std::string::npos ||
-        message.find("too many arguments to function") != std::string::npos)
-      return "compiler.no_matching_overload";
-    if (message.find("cannot convert") != std::string::npos ||
-        message.find("incompatible type") != std::string::npos ||
-        message.find("invalid conversion") != std::string::npos ||
-        message.find("narrowing conversion") != std::string::npos ||
-        message.find("cannot be narrowed to") != std::string::npos ||
-        (message.find("cannot initialize") != std::string::npos &&
-         message.find("of type") != std::string::npos &&
-         message.find("with") != std::string::npos))
-      return "compiler.type_mismatch";
-    if (message.find("was not declared in this scope") != std::string::npos ||
-        message.find("use of undeclared identifier") != std::string::npos ||
-        message.find("has not been declared") != std::string::npos)
-      return "compiler.undeclared_name";
-    if (message.find("expected primary-expression") != std::string::npos ||
-        message.find("expected ‘}’") != std::string::npos ||
-        message.find("expected '}'") != std::string::npos ||
-        message.find("expected ‘)’") != std::string::npos ||
-        message.find("expected ')'") != std::string::npos ||
-        message == "expected statement" ||
-        message.find("expected ';'") != std::string::npos ||
-        message.find("expected ‘;’") != std::string::npos ||
-        message.find("expected ',' or ';'") != std::string::npos ||
-        message.find("expected ‘,’ or ‘;’") != std::string::npos)
-      return "compiler.syntax";
-    return "compiler.unrecognized";
   }
 
   std::optional<std::string> reported_source_line(std::string_view log,
@@ -533,126 +362,39 @@ namespace
                                          const fs::path &projectRoot = {})
   {
     namespace d = vix::cli::diagnostics;
-    using vix::cli::errors::ClangGccParser;
-    vix::cli::errors::BoundedParseLimits limits;
-    limits.includeWarnings = true;
-    limits.includeRelatedNotes = true;
-    const std::string boundedInput(log.substr(0, limits.inputBytes));
-    auto parsed = ClangGccParser::parse_bounded(boundedInput, limits);
+    auto analysis = vix::diagnostics::analyze_compiler_output(log);
+    auto &batch = analysis.batch;
     const auto root = compiler_project_root(projectRoot);
-    if (log.size() > limits.inputBytes) parsed.complete = false;
-    d::DiagnosticBatch batch;
     bool hasError = false;
-    for (const auto &err : parsed.errors)
+    bool hasSelectedFinding = false;
+    for (std::size_t i = 0; i < batch.findings.size(); ++i)
     {
-      if (warningsOnly && err.severity != "warning") continue;
-      const auto sourceLine = reported_source_line(boundedInput, err);
-      const bool confirmedMissingHeader =
-          compiler_reports_missing_header(err, sourceLine);
-      const bool confirmedErrorDirective =
-          compiler_reports_error_directive(err, sourceLine);
-      d::Diagnostic finding;
-      finding.identity = compiler_identity(err, confirmedMissingHeader,
-                                           confirmedErrorDirective);
-      finding.domainCode = "CompilerError";
-      finding.origin = "compiler";
-      finding.basis = d::ClaimBasis::backend_reported;
-      finding.severity = err.severity == "warning" ? d::Severity::warning : d::Severity::error;
+      auto &finding = batch.findings[i];
+      const auto &err = analysis.errors[i];
+      if (warningsOnly && finding.severity != d::Severity::warning) continue;
+      hasSelectedFinding = true;
       hasError = hasError || finding.severity == d::Severity::error;
-      finding.title = err.message;
-      d::SourceLocation loc;
-      loc.file = err.file;
-      if (err.line > 0) loc.line = static_cast<std::size_t>(err.line);
-      if (err.column > 0) loc.column = static_cast<std::size_t>(err.column);
-      if (err.endColumn > err.column && err.endColumn > 0)
-        loc.endColumn = static_cast<std::size_t>(err.endColumn) + 1;
-      loc.sourceLine = sourceLine;
-      loc.byteColumnsVerified = loc.sourceLine.has_value() &&
-        std::all_of(loc.sourceLine->begin(), loc.sourceLine->end(),
-                    [](char byte) {
-                      const auto c = static_cast<unsigned char>(byte);
-                      return c >= 32 && c <= 126;
-                    });
-      finding.primary = std::move(loc);
-      for (const auto &note : err.relatedNotes)
-      {
-        d::RelatedLocation related;
-        related.location.file = note.file;
-        if (note.line > 0) related.location.line = static_cast<std::size_t>(note.line);
-        if (note.column > 0) related.location.column = static_cast<std::size_t>(note.column);
-        related.location.role = "compiler note";
-        related.message = note.message;
-        finding.related.push_back(std::move(related));
-      }
-      prefer_verified_project_call(boundedInput, err, finding, root);
-      // Legacy interpretation rules remain available to their compatibility
-      // callers, but cannot independently invent ordinary CLI help. The same
-      // evidence-scoped catalog that assigns the identity owns its guidance.
-      if (finding.identity != "compiler.unrecognized")
-        if (const auto *entry = d::find_catalog_entry(finding.identity))
-          finding.helps.emplace_back(entry->helpPolicy);
-      if (finding.identity == "compiler.unrecognized" ||
-          finding.identity == "compiler.deleted_function")
-      {
-        // The ownership-copy explanation has real GCC native, external and
-        // direct-source parity evidence. Clang needs an explicit copy clue.
-        // All other legacy suggestion matches remain compatibility-only.
-        static const auto ownershipCopy = vix::cli::errors::makeUniquePtrCopyRule();
-        if (ownershipCopy->match(err))
-          finding.helps.push_back(ownershipCopy->suggestion(err));
-      }
-      if (!batch.add(std::move(finding))) break;
+      auto presentationFinding = finding;
+      prefer_verified_project_call(log.substr(0, 1024 * 1024), err,
+                                   presentationFinding, root);
+      if (d::within_limits(presentationFinding))
+        finding = std::move(presentationFinding);
     }
-    if ((warningsOnly || hasError) && !batch.findings.empty())
+    if (hasSelectedFinding && (warningsOnly || hasError))
     {
-      const std::size_t shown = batch.findings.size();
-      if (!parsed.complete || !batch.complete)
-        batch.findings[shown - 1].notes.push_back("Compiler diagnostics are incomplete; inspect the retained build log.");
-      for (std::size_t i = 0; i < shown; ++i)
-        d::present_diagnostic(compiler_display(batch.findings[i], verbose), d::Category::compiler,
+      for (const auto &finding : batch.findings)
+      {
+        if (warningsOnly && finding.severity != d::Severity::warning) continue;
+        d::present_diagnostic(compiler_display(finding, verbose), d::Category::compiler,
                               std::cerr, {d::ColorMode::automatic, verbose});
+      }
       return true;
     }
     if (warningsOnly) return false;
-    struct LinkerMarker { std::string_view text; bool unresolved; };
-    constexpr LinkerMarker markers[] = {
-      {"undefined reference to", true},
-      {"undefined symbol:", true},
-      {"error LNK2019: unresolved external symbol", true},
-      {"error LNK2001: unresolved external symbol", true},
-      {"multiple definition of", false},
-      {"duplicate symbol", false},
-      {"error LNK2005:", false},
-    };
-    std::size_t marker = std::string::npos;
-    bool unresolved = false;
-    for (const auto &candidate : markers)
+    auto linkers = vix::diagnostics::analyze_linker_output(log);
+    if (!linkers.findings.empty())
     {
-      const auto position = boundedInput.find(candidate.text);
-      if (position != std::string::npos &&
-          (marker == std::string::npos || position < marker))
-      {
-        marker = position;
-        unresolved = candidate.unresolved;
-      }
-    }
-    if (marker != std::string::npos)
-    {
-      const auto lineStart = boundedInput.rfind('\n', marker);
-      const auto lineEnd = boundedInput.find('\n', marker);
-      auto title = boundedInput.substr(lineStart == std::string::npos ? 0 : lineStart + 1,
-        lineEnd == std::string::npos ? std::string::npos :
-        lineEnd - (lineStart == std::string::npos ? 0 : lineStart + 1));
-      d::Diagnostic finding;
-      finding.identity = unresolved ?
-        "linker.unresolved_symbol" : "linker.duplicate_symbol";
-      finding.origin = "linker";
-      finding.basis = d::ClaimBasis::backend_reported;
-      finding.title = title.size() <= 4096 ? title :
-        "linker diagnostic exceeds presentation limit";
-      if (!parsed.complete || title.size() > 4096)
-        finding.notes.push_back("Linker diagnostics are incomplete; inspect the retained build log.");
-      d::present_diagnostic(finding, d::Category::linker, std::cerr,
+      d::present_diagnostic(linkers.findings.front(), d::Category::linker, std::cerr,
                             {d::ColorMode::automatic, verbose});
       return true;
     }

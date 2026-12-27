@@ -1,7 +1,8 @@
 set(inventory_path "${CLI_SOURCE_DIR}/tests/fixtures/diagnostics/rule-inventory.md")
 file(READ "${inventory_path}" inventory)
-file(READ "${CLI_SOURCE_DIR}/include/vix/cli/diagnostics/Catalog.hpp" catalog)
-file(GLOB_RECURSE producers "${CLI_SOURCE_DIR}/src/*.cpp")
+file(READ "${ENGINE_SOURCE_DIR}/include/vix/diagnostics/Catalog.hpp" catalog)
+file(GLOB_RECURSE producers "${CLI_SOURCE_DIR}/src/*.cpp"
+  "${ENGINE_SOURCE_DIR}/src/diagnostics/*.cpp")
 foreach(producer IN LISTS producers)
   file(READ "${producer}" producer_text)
   string(REGEX MATCHALL

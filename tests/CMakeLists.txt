@@ -8,10 +8,10 @@
 #  Use of this source code is governed by a MIT license
 #  that can be found in the License file.
 
+link_libraries(vix::diagnostics)
+
 add_executable(vix_cli_cmake_build_errors_tests
   CMakeBuildErrorsTests.cpp
-  ../src/diagnostics/Diagnostic.cpp
-  ../src/diagnostics/Catalog.cpp
   ../src/diagnostics/Presentation.cpp
   ../src/errors/build/CMakeBuildErrors.cpp
   ../src/build/BuildStyle.cpp
@@ -146,7 +146,6 @@ endif()
 
 add_executable(vix_cli_clang_gcc_parser_tests
   ClangGccParserTests.cpp
-  ../src/errors/ClangGccParser.cpp
 )
 target_include_directories(vix_cli_clang_gcc_parser_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
@@ -156,11 +155,7 @@ add_test(NAME vix_cli_clang_gcc_parser_tests COMMAND vix_cli_clang_gcc_parser_te
 add_executable(vix_cli_diagnostic_foundations_tests
   DiagnosticFoundationsTests.cpp
   ../src/diagnostics/CompilerRulePresentation.cpp
-  ../src/diagnostics/SanitizerDiagnostic.cpp
-  ../src/diagnostics/Diagnostic.cpp
-  ../src/diagnostics/Catalog.cpp
   ../src/diagnostics/Presentation.cpp
-  ../src/errors/ClangGccParser.cpp
 )
 target_include_directories(vix_cli_diagnostic_foundations_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
@@ -233,8 +228,6 @@ target_include_directories(vix_cli_project_discovery_tests PRIVATE
 add_test(NAME vix_cli_project_discovery_tests COMMAND vix_cli_project_discovery_tests)
 
 add_executable(vix_cli_native_new_project_tests
-  ../src/diagnostics/Diagnostic.cpp
-  ../src/diagnostics/Catalog.cpp
   ../src/diagnostics/Presentation.cpp
   NativeNewProjectTests.cpp
   ../src/commands/NewCommand.cpp
@@ -426,8 +419,6 @@ add_test(NAME vix_cli_native_metadata_acquisition_tests COMMAND vix_cli_native_m
 add_executable(vix_cli_native_package_command_runtime_tests
   NativePackageCommandRuntimeTests.cpp
   ../src/diagnostics/IssueAdapters.cpp
-  ../src/diagnostics/Diagnostic.cpp
-  ../src/diagnostics/Catalog.cpp
   ../src/diagnostics/Presentation.cpp
   ../src/project/native/PackageCommandRuntime.cpp
   ../src/project/native/NativeDependencyMutation.cpp
@@ -779,8 +770,6 @@ add_test(NAME vix_cli_native_package_content_acquisition_tests
 add_executable(vix_cli_native_development_runtime_tests
   NativeDevelopmentRuntimeTests.cpp
   ../src/diagnostics/IssueAdapters.cpp
-  ../src/diagnostics/Diagnostic.cpp
-  ../src/diagnostics/Catalog.cpp
   ../src/diagnostics/Presentation.cpp
   ../src/project/ProjectDiscovery.cpp
   ../src/project/TargetSelection.cpp
@@ -986,8 +975,6 @@ add_test(
 )
 
 add_executable(vix_cli_dev_command_forwarding_tests
-  ../src/diagnostics/Diagnostic.cpp
-  ../src/diagnostics/Catalog.cpp
   ../src/diagnostics/Presentation.cpp
   DevCommandForwardingTests.cpp
   ../src/commands/DevCommand.cpp
@@ -1025,8 +1012,6 @@ file(GLOB VIX_COMPILER_DIAGNOSTIC_RULE_SOURCES
 add_executable(vix_cli_runtime_diagnostics_tests
   RuntimeDiagnosticsTests.cpp
   ../src/diagnostics/CompilerRulePresentation.cpp
-  ../src/diagnostics/Diagnostic.cpp
-  ../src/diagnostics/Catalog.cpp
   ../src/diagnostics/Presentation.cpp
   ../src/errors/RawLogDetectors.cpp
   ../src/errors/ErrorPipeline.cpp
@@ -1263,8 +1248,6 @@ add_test(
 )
 
 add_executable(vix_cli_native_package_publication_tests
-  ../src/diagnostics/Diagnostic.cpp
-  ../src/diagnostics/Catalog.cpp
   ../src/diagnostics/Presentation.cpp
   NativePackagePublicationTests.cpp
   ../src/project/native/PackagePublication.cpp
@@ -1503,6 +1486,7 @@ set_tests_properties(vix_cli_run_cache_contract vix_cli_build_passthrough_contra
 add_test(NAME vix_cli_diagnostic_presentation_boundary
   COMMAND ${CMAKE_COMMAND}
     -DCLI_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
+    -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../../engine
     -P ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticPresentationBoundary.cmake)
 
 if(WIN32)
@@ -1525,7 +1509,6 @@ endif()
 if(WIN32)
   add_executable(vix_cli_windows_runtime_control_tests
     WindowsRuntimeControlTests.cpp ../src/commands/run/RunProcess.cpp
-    ../src/diagnostics/Diagnostic.cpp ../src/diagnostics/Catalog.cpp
     ../src/diagnostics/Presentation.cpp)
   target_include_directories(vix_cli_windows_runtime_control_tests PRIVATE ../include)
   target_compile_features(vix_cli_windows_runtime_control_tests PRIVATE cxx_std_20)
@@ -1539,7 +1522,7 @@ endif()
 
 add_executable(vix_cli_backend_capture_tests BackendCaptureTests.cpp
   ../src/cmake/CMakeBuild.cpp ../src/process/Process_posix.cpp ../src/process/Process_win.cpp
-  ../src/diagnostics/Diagnostic.cpp ../src/diagnostics/Catalog.cpp ../src/diagnostics/Presentation.cpp)
+  ../src/diagnostics/Presentation.cpp)
 target_include_directories(vix_cli_backend_capture_tests PRIVATE ../include)
 target_compile_features(vix_cli_backend_capture_tests PRIVATE cxx_std_20)
 target_link_libraries(vix_cli_backend_capture_tests PRIVATE vix::engine vix::env)
@@ -1550,13 +1533,13 @@ add_test(NAME vix_cli_backend_capture_tests COMMAND vix_cli_backend_capture_test
 set_tests_properties(vix_cli_backend_capture_tests PROPERTIES TIMEOUT 30)
 
 add_executable(vix_cli_diagnostic_catalog_examples_tests DiagnosticCatalogExamplesTests.cpp
-  ../src/diagnostics/Diagnostic.cpp ../src/diagnostics/Catalog.cpp
   ../src/diagnostics/Presentation.cpp)
 target_include_directories(vix_cli_diagnostic_catalog_examples_tests PRIVATE ../include)
 target_compile_features(vix_cli_diagnostic_catalog_examples_tests PRIVATE cxx_std_20)
 add_test(NAME vix_cli_diagnostic_catalog_examples_tests COMMAND vix_cli_diagnostic_catalog_examples_tests)
 add_test(NAME vix_cli_diagnostic_catalog_coverage
   COMMAND ${CMAKE_COMMAND} -DCLI_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
+    -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../../engine
     -P ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticCatalogCoverage.cmake)
 
 # Assertions in test translation units must execute in Release as well as Debug.

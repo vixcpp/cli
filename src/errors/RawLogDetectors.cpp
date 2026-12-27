@@ -19,6 +19,8 @@
 #include <vix/cli/errors/CompilerError.hpp>
 #include <vix/cli/errors/runtime/IRuntimeErrorRule.hpp>
 #include <vix/cli/errors/runtime/RuntimeRuleUtils.hpp>
+#include <vix/diagnostics/LinkerAnalysis.hpp>
+#include <vix/diagnostics/RuntimeAnalysis.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -416,29 +418,11 @@ namespace vix::cli::errors
       const std::optional<std::string> symbol =
           try_extract_undefined_symbol(
               buildLog);
-
-      bool hasLinkerFailure = false;
-
-      std::istringstream input(buildLog);
-      std::string line;
-
-      while (std::getline(input, line))
-      {
-        if (line.find("ld returned") != std::string::npos ||
-            line.find("collect2: error: ld returned") != std::string::npos ||
-            line.find("clang: error: linker command failed") != std::string::npos ||
-            line.find("ld.lld: error:") != std::string::npos ||
-            line.find("mold: error:") != std::string::npos)
-        {
-          hasLinkerFailure = true;
-        }
-      }
-
-      if (!symbol && !hasLinkerFailure)
+      auto analysis = vix::diagnostics::analyze_linker_output(buildLog);
+      if (analysis.findings.empty())
         return false;
 
-      diagnostics::Diagnostic finding;
-      finding.identity = symbol ? "linker.unresolved_symbol" : "linker.unrecognized";
+      diagnostics::Diagnostic finding = std::move(analysis.findings.front());
       finding.origin = "linker interpreter";
       finding.basis = diagnostics::ClaimBasis::interpreted;
       if (symbol)
@@ -769,14 +753,12 @@ namespace vix::cli::errors
       return handle_runtime_anything(runtimeLog, sourceFile, evidence);
     (void)runtimeLog;
     (void)sourceFile;
-    diagnostics::Diagnostic finding;
-    finding.identity = evidence.termSignal == SIGABRT ? "runtime.program_aborted" :
-      evidence.termSignal == SIGSEGV ? "runtime.segmentation_fault" :
-      "runtime.unrecognized";
-    finding.origin = "process";
-    finding.basis = diagnostics::ClaimBasis::observed;
-    finding.title = "program terminated by signal " + std::to_string(evidence.termSignal);
-    diagnostics::present_diagnostic(finding, diagnostics::Category::runtime,
+    vix::diagnostics::RuntimeEvidence processEvidence;
+    if (evidence.terminatedBySignal)
+      processEvidence.terminationSignal = evidence.termSignal;
+    auto analyzed = vix::diagnostics::analyze_runtime_evidence(processEvidence);
+    if (analyzed.findings.empty()) return false;
+    diagnostics::present_diagnostic(analyzed.findings.front(), diagnostics::Category::runtime,
                                     std::cerr);
     return true;
   }

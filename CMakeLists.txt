@@ -70,6 +70,10 @@ list(APPEND CLI_SOURCES
 )
 list(REMOVE_DUPLICATES CLI_SOURCES)
 list(FILTER CLI_SOURCES EXCLUDE REGEX "/UbsanReportHook\\.cpp$")
+list(FILTER CLI_SOURCES EXCLUDE REGEX "/(Diagnostic|Catalog|SanitizerDiagnostic|ClangGccParser)\\.cpp$")
+
+list(FILTER CLI_SOURCES EXCLUDE REGEX "/src/errors/(rules|template)/")
+list(FILTER CLI_SOURCES EXCLUDE REGEX "/src/errors/ErrorPipeline")
 
 add_executable(vix_cli ${CLI_SOURCES})
 add_executable(vix::cli ALIAS vix_cli)
@@ -89,8 +93,6 @@ endif()
 # surface. It reuses the same distribution verification/runtime sources.
 add_executable(vix_installer
   tools/vix-installer/main.cpp
-  src/diagnostics/Diagnostic.cpp
-  src/diagnostics/Catalog.cpp
   src/diagnostics/Presentation.cpp
   src/distribution/Distribution.cpp
   src/distribution/Runtime.cpp
@@ -219,6 +221,11 @@ else()
     "[cli] Build graph components require the vix::engine target"
   )
 endif()
+if (NOT TARGET vix::diagnostics)
+  message(FATAL_ERROR "[cli] A Vix Engine revision with vix::diagnostics is required")
+endif()
+target_link_libraries(vix_cli PRIVATE vix::diagnostics)
+target_link_libraries(vix_installer PRIVATE vix::diagnostics)
 
 # ----------------------------------------------------
 # Link dependencies

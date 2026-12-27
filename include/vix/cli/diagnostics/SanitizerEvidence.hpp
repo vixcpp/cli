@@ -1,6 +1,8 @@
 #ifndef VIX_CLI_INTERNAL_SANITIZER_EVIDENCE_HPP
 #define VIX_CLI_INTERNAL_SANITIZER_EVIDENCE_HPP
 
+#include <vix/diagnostics/SanitizerEvidence.hpp>
+
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -9,26 +11,10 @@
 
 namespace vix::cli::diagnostics
 {
-  enum class SanitizerKind { address, undefined, thread };
-  enum class ReportStatus
-  {
-    corroborated, missing, mismatched, stale, malformed, oversized,
-    unsafe_artifact, io_failure, unsupported
-  };
-
-  struct ReportSpan
-  {
-    std::size_t offset{0};
-    std::size_t length{0};
-  };
-
-  struct ReportInspection
-  {
-    ReportStatus status{ReportStatus::missing};
-    std::string evidence; // one bounded copy, never repeated in each finding
-    std::vector<ReportSpan> findings;
-    bool complete{true};
-  };
+  using vix::diagnostics::SanitizerKind;
+  using vix::diagnostics::ReportStatus;
+  using vix::diagnostics::ReportSpan;
+  using vix::diagnostics::ReportInspection;
 
   class SanitizerReportDestination
   {

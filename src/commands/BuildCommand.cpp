@@ -48,6 +48,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -5827,8 +5828,10 @@ namespace vix::commands::BuildCommand
               hooks.engineEvent = [&](const vix::engine::Event &event) { progress.observe(event); };
             }
             else if (!quiet)
-              hooks.engineEvent = [announced = std::set<std::string>{}](const vix::engine::Event &event) mutable
+              hooks.engineEvent = [announced = std::set<std::string>{},
+                                   guard = std::make_shared<std::mutex>()](const vix::engine::Event &event) mutable
               {
+                std::lock_guard lock(*guard);
                 if (event.kind != vix::engine::EventKind::TaskStarted) return;
                 if (event.taskId.starts_with("compile:"))
                 {

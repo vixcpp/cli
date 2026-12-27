@@ -38,6 +38,8 @@
 #include <vix/cli/diagnostics/Presentation.hpp>
 
 #include <filesystem>
+#include <memory>
+#include <mutex>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -455,8 +457,10 @@ namespace
           hooks.transferBytes = [&](std::size_t count) { buildProgress.transferred(count); };
           hooks.engineEvent = [&](const vix::engine::Event &event) { buildProgress.observe(event); };
         }
-        else if (!quiet) hooks.engineEvent = [announced = std::set<std::string>{}](const vix::engine::Event &event) mutable
+        else if (!quiet) hooks.engineEvent = [announced = std::set<std::string>{},
+                                             guard = std::make_shared<std::mutex>()](const vix::engine::Event &event) mutable
         {
+          std::lock_guard lock(*guard);
           if (event.kind != vix::engine::EventKind::TaskStarted) return;
           if (event.taskId.starts_with("compile:"))
           {

@@ -40,6 +40,8 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <set>
@@ -637,8 +639,12 @@ namespace vix::commands::RunCommand
           buildHooks.engineEvent = [&](const vix::engine::Event &event) { buildProgress.observe(event); };
         }
         else if (!opt.quiet)
-          buildHooks.engineEvent = [announced = std::set<std::string>{}](const vix::engine::Event &event) mutable
-          { present_native_engine_event(event, std::cerr, announced); };
+          buildHooks.engineEvent = [announced = std::set<std::string>{},
+                                    guard = std::make_shared<std::mutex>()](const vix::engine::Event &event) mutable
+          {
+            std::lock_guard lock(*guard);
+            present_native_engine_event(event, std::cerr, announced);
+          };
         const auto built = vix::cli::project::native::build_native_runnable_project(
             projectRoot, target, opt.preset,
             vix::cli::project::native::AcquisitionMode::online, &buildHooks,
@@ -1064,8 +1070,12 @@ namespace vix::commands::RunCommand
             hooks.engineEvent = [&](const vix::engine::Event &event) { buildProgress.observe(event); };
           }
           else if (!opt.quiet)
-            hooks.engineEvent = [announced = std::set<std::string>{}](const vix::engine::Event &event) mutable
-            { present_native_engine_event(event, std::cerr, announced); };
+            hooks.engineEvent = [announced = std::set<std::string>{},
+                                 guard = std::make_shared<std::mutex>()](const vix::engine::Event &event) mutable
+            {
+              std::lock_guard lock(*guard);
+              present_native_engine_event(event, std::cerr, announced);
+            };
           return vix::cli::project::native::run_native_project(
               location.root, target, arguments, preset,
               vix::cli::project::native::AcquisitionMode::online, &hooks,

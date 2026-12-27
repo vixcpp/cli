@@ -91,6 +91,7 @@ if(UNIX AND Python3_EXECUTABLE)
   set_tests_properties(vix_cli_progress_resize_pty PROPERTIES TIMEOUT 30)
 endif()
 
+find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_EXECUTABLE)
   add_test(NAME vix_cli_compiler_warnings_workflow
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerWarningsCliTest.py

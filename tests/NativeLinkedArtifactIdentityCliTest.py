@@ -1,0 +1,374 @@
+"""Linked native artifacts must describe the bytes used by their last publication."""
+
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+
+VIX = str(Path(sys.argv.pop(1)).resolve())
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "native Engine planner is Linux-only")
+class NativeLinkedArtifactIdentity(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="vix-native-link-identity-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.project = self.root / "project"
+        self.project.mkdir()
+        home = self.root / "home"
+        home.mkdir()
+        self.environment = dict(os.environ, HOME=str(home),
+                                XDG_CACHE_HOME=str(self.root / "cache"),
+                                NO_COLOR="1", CCACHE_DISABLE="1")
+        self.environment.pop("VIX_NATIVE_ENGINE_PLANNER", None)
+
+    def build(self, target="app", profile="-r", expected=0):
+        arguments = [VIX, "build", target]
+        if profile:
+            arguments.append(profile)
+        result = subprocess.run(arguments, cwd=self.project,
+                                env=self.environment, capture_output=True,
+                                text=True, timeout=90)
+        if expected == 0:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def artifact(self, name):
+        matches = list((self.project / ".vix" / "build").glob(f"*/backend/{name}"))
+        self.assertEqual(len(matches), 1, matches)
+        return matches[0]
+
+    def output(self, name="app"):
+        result = subprocess.run([str(self.artifact(name))], cwd=self.project,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    @staticmethod
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    @staticmethod
+    def replace_preserving_time(path, before, after):
+        original = path.stat()
+        data = path.read_text()
+        assert len(before) == len(after) and before in data
+        path.write_text(data.replace(before, after))
+        os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+
+    def write_executable(self):
+        (self.project / "vix.toml").write_text(
+            'format = 1\n[project]\nname = "identity"\n'
+            '[[targets]]\nname = "app"\nkind = "executable"\n'
+            'sources = ["main.cpp", "extra.cpp"]\n')
+        (self.project / "main.cpp").write_text(
+            '#include "value.hpp"\n#include <cstdio>\n'
+            'int extra(); int main() { std::printf("%d\\n", value + extra()); }\n')
+        (self.project / "extra.cpp").write_text('int extra() { return 1; }\n')
+        (self.project / "value.hpp").write_text('inline constexpr int value = 41;\n')
+
+    def test_executable_restores_headers_sources_and_publication_evidence(self):
+        self.write_executable()
+        header = self.project / "value.hpp"
+        source = self.project / "extra.cpp"
+        self.build()
+        app = self.artifact("app")
+        self.assertEqual(self.output(), "42")
+        initial = self.digest(app)
+        warm = self.build()
+        self.assertIn("Up to date", warm.stdout)
+        self.assertNotIn("Compiling", warm.stdout)
+        self.assertNotIn("Linking", warm.stdout)
+
+        for value, expected in (("42", "43"), ("41", "42"),
+                                ("42", "43"), ("41", "42")):
+            self.replace_preserving_time(header, "41" if value == "42" else "42", value)
+            changed = self.build()
+            self.assertIn("Linking app", changed.stdout)
+            self.assertNotIn("Compiling extra.cpp", changed.stdout)
+            self.assertEqual(self.output(), expected)
+        self.assertEqual(self.digest(app), initial)
+
+        self.replace_preserving_time(source, "return 1", "return 2")
+        self.assertIn("Linking app", self.build().stdout)
+        self.assertEqual(self.output(), "43")
+        self.replace_preserving_time(source, "return 2", "return 1")
+        restored = self.build()
+        self.assertIn("Linking app", restored.stdout)
+        self.assertEqual(self.output(), "42")
+        self.assertEqual(self.digest(app), initial)
+
+        signature = Path(str(app) + ".vix-signature")
+        self.assertTrue(signature.read_text().startswith("native-link-publication-v1\n"))
+        signature.unlink()
+        self.assertIn("Linking app", self.build().stdout)
+        previous_command_signature = signature.read_text().splitlines()[1]
+        signature.write_text(previous_command_signature + "\n")
+        self.assertIn("Linking app", self.build().stdout)
+        signature.write_text("invalid\n")
+        self.assertIn("Linking app", self.build().stdout)
+        app.unlink()
+        self.assertIn("Linking app", self.build().stdout)
+        self.assertEqual(self.output(), "42")
+        before = app.stat()
+        changed_bytes = bytearray(app.read_bytes())
+        changed_bytes[-1] ^= 1
+        app.write_bytes(changed_bytes)
+        os.utime(app, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertIn("Linking app", self.build().stdout)
+        self.assertEqual(self.output(), "42")
+        self.assertIn("Up to date", self.build().stdout)
+
+        self.build(profile=None)
+        self.assertIn("Up to date", self.build().stdout)
+        self.assertIn("Up to date", self.build(profile=None).stdout)
+
+    def test_static_shared_and_transitive_consumers_follow_restored_bytes(self):
+        (self.project / "vix.toml").write_text(
+            'format = 1\n[project]\nname = "chain"\n'
+            '[[targets]]\nname = "base"\nkind = "static"\nsources = ["base.cpp"]\n'
+            '[[targets]]\nname = "middle"\nkind = "shared"\nsources = ["middle.cpp"]\n'
+            '[targets.uses]\nprivate = ["base"]\n'
+            '[[targets]]\nname = "app"\nkind = "executable"\nsources = ["main.cpp"]\n'
+            '[targets.uses]\nprivate = ["middle"]\n'
+            '[[targets]]\nname = "upper"\nkind = "static"\nsources = ["upper.cpp"]\n'
+            '[targets.uses]\nprivate = ["base"]\n'
+            '[[targets]]\nname = "static_app"\nkind = "executable"\n'
+            'sources = ["static_main.cpp"]\n[targets.uses]\nprivate = ["upper"]\n')
+        (self.project / "value.hpp").write_text('inline constexpr int value = 41;\n')
+        (self.project / "base.cpp").write_text('#include "value.hpp"\nint base() { return value; }\n')
+        (self.project / "middle.cpp").write_text('int base(); int middle() { return base()+1; }\n')
+        (self.project / "upper.cpp").write_text('int base(); int upper() { return base()+10; }\n')
+        (self.project / "main.cpp").write_text(
+            '#include <cstdio>\nint middle(); int main() { std::printf("%d\\n", middle()); }\n')
+        (self.project / "static_main.cpp").write_text(
+            '#include <cstdio>\nint upper(); int main() { std::printf("%d\\n", upper()); }\n')
+        header = self.project / "value.hpp"
+        self.build("app")
+        self.build("static_app")
+        self.assertEqual((self.output(), self.output("static_app")), ("42", "51"))
+        upper = self.artifact("libupper.a")
+        upper_digest = self.digest(upper)
+        for before, after, values in (("41", "42", ("43", "52")),
+                                      ("42", "41", ("42", "51"))):
+            self.replace_preserving_time(header, before, after)
+            result = self.build("app")
+            self.assertIn("Linking base", result.stdout)
+            self.assertIn("Linking middle", result.stdout)
+            self.assertIn("Linking app", result.stdout)
+            self.assertTrue(self.artifact("libbase.a").is_file())
+            self.assertTrue(self.artifact("libmiddle.so").is_file())
+            self.assertEqual(self.output(), values[0])
+            static_result = self.build("static_app")
+            self.assertIn("Linking static_app", static_result.stdout)
+            self.assertNotIn("Linking upper", static_result.stdout)
+            self.assertEqual(self.digest(upper), upper_digest)
+            self.assertEqual(self.output("static_app"), values[1])
+        self.assertIn("Up to date", self.build("app").stdout)
+        self.assertIn("Up to date", self.build("static_app").stdout)
+
+    def test_compile_failure_then_cached_restore_relinks(self):
+        self.write_executable()
+        header = self.project / "value.hpp"
+        self.build()
+        self.replace_preserving_time(header, "41", "42")
+        self.build()
+        self.assertEqual(self.output(), "43")
+        header.write_text("#error intentionally broken\n")
+        self.build(expected=1)
+        self.assertEqual(self.output(), "43")
+        header.write_text('inline constexpr int value = 41;\n')
+        restored = self.build()
+        self.assertIn("Linking app", restored.stdout)
+        self.assertEqual(self.output(), "42")
+
+    def write_tool_wrapper(self, variable, executable, marker, status):
+        wrapper = self.root / f"wrapped-{variable.lower()}"
+        wrapper.write_text(
+            '#!/bin/sh\n'
+            'compile=0\noutput=0\n'
+            'for argument do\n'
+            '  if [ "$argument" = -c ]; then compile=1; fi\n'
+            '  if [ "$argument" = -o ]; then output=1; fi\n'
+            'done\n'
+            f'if [ -f "{marker}" ] && '
+            + ('[ "$output" = 1 ] && [ "$compile" = 0 ]' if variable == "CXX" else 'true')
+            + f'; then exit {status}; fi\n'
+            f'exec "{executable}" "$@"\n')
+        wrapper.chmod(0o755)
+        self.environment[variable] = str(wrapper)
+        return wrapper
+
+    def test_failed_link_after_restore_requires_retry_in_new_process(self):
+        self.write_executable()
+        marker = self.root / "fail-link"
+        compiler = shutil.which(os.environ.get("CXX", "c++"))
+        self.assertIsNotNone(compiler)
+        self.write_tool_wrapper("CXX", compiler, marker, 73)
+        header = self.project / "value.hpp"
+        self.build()
+        app = self.artifact("app")
+        self.replace_preserving_time(header, "41", "42")
+        self.build()
+        self.assertEqual(self.output(), "43")
+        prior = self.digest(app)
+        self.replace_preserving_time(header, "42", "41")
+        marker.touch()
+        self.build(expected=1)
+        self.assertEqual(self.digest(app), prior)
+        marker.unlink()
+        retry = self.build()
+        self.assertIn("Linking app", retry.stdout)
+        self.assertEqual(self.output(), "42")
+        self.assertIn("Up to date", self.build().stdout)
+
+    def test_failed_archive_after_restore_requires_retry(self):
+        (self.project / "vix.toml").write_text(
+            'format = 1\n[project]\nname = "archive"\n'
+            '[[targets]]\nname = "base"\nkind = "static"\nsources = ["base.cpp"]\n')
+        header = self.project / "value.hpp"
+        header.write_text('inline constexpr int value = 41;\n')
+        (self.project / "base.cpp").write_text('#include "value.hpp"\nint base() { return value; }\n')
+        marker = self.root / "fail-archive"
+        archiver = shutil.which(os.environ.get("AR", "ar"))
+        self.assertIsNotNone(archiver)
+        self.write_tool_wrapper("AR", archiver, marker, 74)
+        self.build("base")
+        archive = self.artifact("libbase.a")
+        self.replace_preserving_time(header, "41", "42")
+        self.build("base")
+        prior = self.digest(archive)
+        self.replace_preserving_time(header, "42", "41")
+        marker.touch()
+        self.build("base", expected=1)
+        self.assertEqual(self.digest(archive), prior)
+        marker.unlink()
+        self.assertIn("Linking base", self.build("base").stdout)
+        self.assertNotEqual(self.digest(archive), prior)
+        self.assertIn("Up to date", self.build("base").stdout)
+
+    def test_interrupted_link_does_not_certify_old_artifact(self):
+        self.write_executable()
+        compiler = shutil.which(os.environ.get("CXX", "c++"))
+        self.assertIsNotNone(compiler)
+        trigger = self.root / "pause-link"
+        marker = self.root / "link-produced"
+        wrapper = self.root / "pausing-cxx"
+        wrapper.write_text(
+            '#!/bin/sh\ncompile=0\noutput=0\n'
+            'for argument do\n'
+            '  if [ "$argument" = -c ]; then compile=1; fi\n'
+            '  if [ "$argument" = -o ]; then output=1; fi\n'
+            'done\n'
+            f'if [ -f "{trigger}" ] && [ "$output" = 1 ] && '
+            '[ "$compile" = 0 ]; then\n'
+            f'  "{compiler}" "$@" || exit $?\n'
+            f'  touch "{marker}"\n'
+            '  while :; do sleep 1; done\n'
+            'fi\n'
+            f'exec "{compiler}" "$@"\n')
+        wrapper.chmod(0o755)
+        self.environment["CXX"] = str(wrapper)
+        header = self.project / "value.hpp"
+        self.build()
+        app = self.artifact("app")
+        self.replace_preserving_time(header, "41", "42")
+        self.build()
+        prior = self.digest(app)
+        self.replace_preserving_time(header, "42", "41")
+        trigger.touch()
+        process = subprocess.Popen([VIX, "build", "app", "-r"],
+                                   cwd=self.project, env=self.environment,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   start_new_session=True)
+        try:
+            deadline = time.monotonic() + 20
+            while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(marker.exists(), "link did not reach the publication boundary")
+            os.killpg(process.pid, signal.SIGINT)
+            output, error = process.communicate(timeout=15)
+            self.assertEqual(process.returncode, 130, (output, error))
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.communicate(timeout=5)
+        trigger.unlink()
+        self.assertEqual(self.digest(app), prior)
+        self.assertFalse(list((self.project / ".vix" / "build").rglob("*.vix-tmp-*")))
+        self.assertIn("Linking app", self.build().stdout)
+        self.assertEqual(self.output(), "42")
+
+    def test_link_input_changed_after_planning_is_rejected(self):
+        self.write_executable()
+        compiler = shutil.which(os.environ.get("CXX", "c++"))
+        self.assertIsNotNone(compiler)
+        trigger = self.root / "pause-link"
+        marker = self.root / "link-produced"
+        gate = self.root / "hold-link"
+        wrapper = self.root / "gated-cxx"
+        wrapper.write_text(
+            '#!/bin/sh\ncompile=0\noutput=0\n'
+            'for argument do\n'
+            '  if [ "$argument" = -c ]; then compile=1; fi\n'
+            '  if [ "$argument" = -o ]; then output=1; fi\n'
+            'done\n'
+            f'if [ -f "{trigger}" ] && [ "$output" = 1 ] && '
+            '[ "$compile" = 0 ]; then\n'
+            f'  "{compiler}" "$@" || exit $?\n'
+            f'  touch "{marker}"\n'
+            f'  while [ -f "{gate}" ]; do sleep 0.02; done\n'
+            '  exit 0\n'
+            'fi\n'
+            f'exec "{compiler}" "$@"\n')
+        wrapper.chmod(0o755)
+        self.environment["CXX"] = str(wrapper)
+        self.build()
+        app = self.artifact("app")
+        prior = self.digest(app)
+        self.replace_preserving_time(self.project / "value.hpp", "41", "42")
+        trigger.touch()
+        gate.touch()
+        process = subprocess.Popen([VIX, "build", "app", "-r"],
+                                   cwd=self.project, env=self.environment,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            deadline = time.monotonic() + 20
+            while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(marker.exists(), "link did not reach the input validation boundary")
+            objects = list((self.project / ".vix" / "build").glob(
+                "*/backend/objects/app/extra.cpp.1.o"))
+            self.assertEqual(len(objects), 1, objects)
+            observed = objects[0].stat()
+            changed = bytearray(objects[0].read_bytes())
+            changed[-1] ^= 1
+            objects[0].write_bytes(changed)
+            os.utime(objects[0], ns=(observed.st_atime_ns, observed.st_mtime_ns))
+            gate.unlink()
+            stdout, stderr = process.communicate(timeout=15)
+            self.assertNotEqual(process.returncode, 0, (stdout, stderr))
+            self.assertIn(b"native link input changed during build", stderr)
+        finally:
+            gate.unlink(missing_ok=True)
+            if process.poll() is None:
+                process.kill()
+                process.communicate(timeout=5)
+        trigger.unlink()
+        self.assertEqual(self.digest(app), prior)
+        self.assertIn("Linking app", self.build().stdout)
+        self.assertEqual(self.output(), "43")
+
+
+if __name__ == "__main__":
+    unittest.main()

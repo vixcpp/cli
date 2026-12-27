@@ -27,6 +27,12 @@ namespace vix::cli::project::native
   {
     struct Publication
     {
+      struct LinkInput
+      {
+        std::filesystem::path actualPath;
+        std::filesystem::path stablePath;
+        std::string contentIdentityAtPlan;
+      };
       struct DependencySnapshot
       {
         std::filesystem::path path;
@@ -48,6 +54,7 @@ namespace vix::cli::project::native
       std::string includeDirectoryIdentityAtPlan;
       std::string commandHash;
       std::string buildFingerprint;
+      std::vector<LinkInput> linkInputs;
       bool compileObject{false};
     };
     std::filesystem::path projectRoot;

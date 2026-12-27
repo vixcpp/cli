@@ -304,14 +304,20 @@ namespace vix::cli::project::native
           std::to_string(
               std::chrono::steady_clock::now().time_since_epoch().count()) +
           "-" + std::to_string(operationCounter.fetch_add(1));
+      bool written = false;
       {
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
         if (!out)
           return false;
         out.write(content.data(), static_cast<std::streamsize>(content.size()));
         out.flush();
-        if (!out.good())
-          return false;
+        out.close();
+        written = out.good();
+      }
+      if (!written)
+      {
+        fs::remove(temp, ec);
+        return false;
       }
       fs::rename(temp, path, ec);
       if (ec)
@@ -320,6 +326,50 @@ namespace vix::cli::project::native
         return false;
       }
       return true;
+    }
+
+    std::optional<std::string> file_content_identity(
+        const fs::path &path, const std::string &verifiedHash = {},
+        vix::engine::InputFingerprintSession *fingerprints = nullptr)
+    {
+      if (verifiedHash.empty() && fingerprints)
+        return fingerprints->file_content_identity(path);
+      std::error_code ec;
+      if (!fs::is_regular_file(path, ec) || ec)
+        return std::nullopt;
+      const auto size = fs::file_size(path, ec);
+      if (ec)
+        return std::nullopt;
+      const auto hash = verifiedHash.empty()
+                            ? vix::engine::ObjectCache::file_content_identity(path)
+                            : std::optional<std::string>{verifiedHash};
+      if (!hash)
+        return std::nullopt;
+      return std::to_string(size) + ":" + *hash;
+    }
+
+    std::string link_input_evidence(
+        std::string_view commandSignature,
+        const std::vector<NativeBuildPlan::Publication::LinkInput> &inputs,
+        const std::vector<std::string> &identities)
+    {
+      std::vector<std::string> parts{"native-link-inputs-v1",
+                                     std::string{commandSignature}};
+      for (std::size_t index = 0; index < inputs.size(); ++index)
+      {
+        parts.push_back(inputs[index].stablePath.lexically_normal().generic_string());
+        parts.push_back(identities[index]);
+      }
+      return command_hash(parts);
+    }
+
+    std::string link_publication_record(std::string_view commandSignature,
+                                        std::string_view inputEvidence,
+                                        std::string_view outputIdentity)
+    {
+      return "native-link-publication-v1\n" + std::string{commandSignature} +
+             "\n" + std::string{inputEvidence} + "\n" +
+             std::string{outputIdentity} + "\n";
     }
 
     bool publish_file(const fs::path &temporary, const fs::path &destination)
@@ -558,6 +608,7 @@ namespace vix::cli::project::native
       }
 
       std::vector<fs::path> objects;
+      std::map<fs::path, std::string> verifiedObjectHashes;
       bool ownDirty = false;
       std::set<std::string> visitedRequirements;
       std::set<std::string> visitedSdkTargets, visitedSdkComponents;
@@ -732,6 +783,7 @@ namespace vix::cli::project::native
             }
         if (!compileDirty)
         {
+          verifiedObjectHashes.emplace(object, cached.objectContentHash);
           plan.cachedObjects.push_back(source.string());
           objects.push_back(object);
           continue;
@@ -850,7 +902,8 @@ namespace vix::cli::project::native
         if (!component.library.empty())
         {
           linkLibraries.push_back(component.library.string());
-          linkInputs.push_back(component.library);
+          if (target.kind != TargetKind::static_library)
+            linkInputs.push_back(component.library);
         }
         for (const auto &required : component.requiresComponents)
           appendSdkLink(required);
@@ -858,7 +911,8 @@ namespace vix::cli::project::native
         {
           const auto &library = sdkUsage->managedLibraries.at(managed);
           linkLibraries.push_back(library.string());
-          linkInputs.push_back(library);
+          if (target.kind != TargetKind::static_library)
+            linkInputs.push_back(library);
           managedRuntimeNeeded = true;
           managedRuntimeDirectories.insert(library.parent_path().string());
         }
@@ -881,12 +935,14 @@ namespace vix::cli::project::native
         if (dependency.kind != TargetKind::interface_library)
         {
           const fs::path depArtifact = executionArtifacts.at(dependencyName);
-          linkInputs.push_back(depArtifact);
           if (target.kind != TargetKind::static_library)
+          {
+            linkInputs.push_back(depArtifact);
             linkLibraries.push_back(depArtifact.string());
-          if (dirtyTargets[dependencyName] &&
-              dependencyTasks.insert("link:" + dependencyName).second)
-            targetDeps.push_back("link:" + dependencyName);
+            if (dirtyTargets[dependencyName] &&
+                dependencyTasks.insert("link:" + dependencyName).second)
+              targetDeps.push_back("link:" + dependencyName);
+          }
         }
         for (const auto &transitive : dependency.uses)
           if (transitive.visibility != UsageVisibility::private_ ||
@@ -962,28 +1018,59 @@ namespace vix::cli::project::native
       signatureParts.push_back(buildFingerprint);
       const std::string signature = command_hash(signatureParts);
       const fs::path signaturePath = targetOutput.string() + ".vix-signature";
+      std::vector<NativeBuildPlan::Publication::LinkInput> plannedInputs;
+      std::vector<std::string> identitiesAtPlan;
+      plannedInputs.reserve(linkInputs.size());
+      identitiesAtPlan.reserve(linkInputs.size());
+      for (const auto &input : linkInputs)
+      {
+        NativeBuildPlan::Publication::LinkInput observation;
+        observation.actualPath = input;
+        observation.stablePath = input;
+        for (const auto &publication : plan.publications)
+          if (publication.temporaryPath == input)
+          {
+            observation.stablePath = publication.finalPath;
+            break;
+          }
+        if (observation.stablePath == input)
+        {
+          const auto verified = verifiedObjectHashes.find(input);
+          const auto identity = file_content_identity(
+              input, verified == verifiedObjectHashes.end()
+                         ? std::string{} : verified->second,
+              &inputFingerprints);
+          if (!identity)
+          {
+            plan.issues.emplace_back("cannot inspect native link input: " +
+                                     input.string());
+            return false;
+          }
+          observation.contentIdentityAtPlan = *identity;
+        }
+        identitiesAtPlan.push_back(observation.contentIdentityAtPlan);
+        plannedInputs.push_back(std::move(observation));
+      }
       std::ifstream signatureInput(signaturePath, std::ios::binary);
       std::string previousSignature{
           std::istreambuf_iterator<char>{signatureInput},
           std::istreambuf_iterator<char>{}};
-      bool linkDirty =
-          ownDirty || dependencyDirty || previousSignature != signature + "\n";
-      for (const auto &input : linkInputs)
+      // A command-only signature from an older build cannot certify its
+      // linked inputs. Rebuild it once with publication evidence.
+      bool linkDirty = ownDirty ||
+                       (target.kind != TargetKind::static_library &&
+                        dependencyDirty);
+      if (!linkDirty)
       {
-        // Compile outputs are validated against the compiler depfile and
-        // ObjectCache key above. Restoring a valid cache entry may refresh its
-        // mtime without changing its contents, so timestamps are not link
-        // invalidation evidence for these outputs.
-        if (std::find(objects.begin(), objects.end(), input) != objects.end())
-          continue;
-        if (older_than(targetOutput, input))
-        {
+        const auto outputIdentity = file_content_identity(
+            targetOutput, {}, &inputFingerprints);
+        if (!outputIdentity ||
+            previousSignature != link_publication_record(
+                signature, link_input_evidence(signature, plannedInputs,
+                                               identitiesAtPlan),
+                *outputIdentity))
           linkDirty = true;
-          break;
-        }
       }
-      if (!fs::is_regular_file(targetOutput, ec) || ec)
-        linkDirty = true;
 
       artifacts[name] = targetOutput;
       dirtyTargets[name] = linkDirty;
@@ -1014,6 +1101,7 @@ namespace vix::cli::project::native
         publication.temporaryPath = temporaryOutput;
         publication.finalPath = targetOutput;
         publication.commandHash = signature;
+        publication.linkInputs = std::move(plannedInputs);
         plan.publications.push_back(std::move(publication));
         executionArtifacts[name] = temporaryOutput;
       }
@@ -1211,6 +1299,33 @@ namespace vix::cli::project::native
         }
       }
     }
+    vix::engine::InputFingerprintSession publicationFingerprints;
+    std::map<std::string, std::string> linkEvidence;
+    for (const auto &publication : plan.publications)
+    {
+      if (publication.compileObject)
+        continue;
+      std::vector<std::string> identities;
+      identities.reserve(publication.linkInputs.size());
+      for (const auto &input : publication.linkInputs)
+      {
+        const auto identity = file_content_identity(
+            input.actualPath, {}, &publicationFingerprints);
+        if (!identity ||
+            (!input.contentIdentityAtPlan.empty() &&
+             *identity != input.contentIdentityAtPlan))
+        {
+          diagnostic = "native link input changed during build: " +
+                       input.stablePath.string();
+          discard_unpublished();
+          return false;
+        }
+        identities.push_back(*identity);
+      }
+      linkEvidence.emplace(publication.taskId,
+                           link_input_evidence(publication.commandHash,
+                                               publication.linkInputs, identities));
+    }
 #if defined(__linux__)
     if (plan.sdkUsage && !plan.sdkUsage->managedLibraries.empty())
     {
@@ -1279,6 +1394,21 @@ namespace vix::cli::project::native
     for (const auto &publication : plan.publications)
     {
       std::error_code ec;
+      const fs::path signature =
+          publication.finalPath.string() + ".vix-signature";
+      if (!publication.compileObject)
+      {
+        // Remove the old evidence before replacing the output. An interrupted
+        // publication must leave the next build unable to certify that output.
+        fs::remove(signature, ec);
+        if (ec)
+        {
+          diagnostic = "cannot invalidate native target signature: " +
+                       signature.string();
+          discard_unpublished();
+          return false;
+        }
+      }
       if (!publish_file(publication.temporaryPath, publication.finalPath))
       {
         diagnostic = "Engine task did not produce a publishable artifact: " +
@@ -1329,9 +1459,12 @@ namespace vix::cli::project::native
       }
       else
       {
-        const fs::path signature =
-            publication.finalPath.string() + ".vix-signature";
-        if (!write_text(signature, publication.commandHash + "\n"))
+        const auto outputIdentity = file_content_identity(publication.finalPath);
+        if (!outputIdentity ||
+            !write_text(signature,
+                        link_publication_record(publication.commandHash,
+                                                linkEvidence.at(publication.taskId),
+                                                *outputIdentity)))
         {
           diagnostic = "unable to publish native target signature";
           discard_unpublished();

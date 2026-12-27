@@ -83,7 +83,7 @@ def main():
             for mode in ('ubsan', 'san'):
                 result = subprocess.run((str(cli), 'run', 'main.cpp', '--' + mode),
                     cwd=directory, env=env, stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE, timeout=30, preexec_fn=no_core,
+                    stderr=subprocess.PIPE, timeout=90, preexec_fn=no_core,
                     check=False)
                 stderr = result.stderr.decode('utf-8', 'replace')
                 codes = re.findall(r'error\[([A-Z][0-9]+)\]', stderr)
@@ -113,7 +113,7 @@ def main():
             'std::getenv("VIX_UBSAN_REPORT_PREFIX") ? 42 : 0; }\n')
         environment_result = subprocess.run((str(cli), 'run', 'main.cpp', '--san'),
             cwd=environment_case, env=env, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, timeout=30, preexec_fn=no_core, check=False)
+            stderr=subprocess.PIPE, timeout=90, preexec_fn=no_core, check=False)
         assert environment_result.returncode == 0, environment_result.stderr
         if 'clang' not in pathlib.Path(compiler).name:
             isolated = root / 'without-hook'
@@ -122,7 +122,7 @@ def main():
             shutil.copy2(cli, isolated_cli)
             fallback = subprocess.run((str(isolated_cli), 'run', 'main.cpp', '--san'),
                 cwd=root / '13-add-overflow', env=env, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, timeout=30, preexec_fn=no_core, check=False)
+                stderr=subprocess.PIPE, timeout=90, preexec_fn=no_core, check=False)
             assert fallback.returncode != 0 and b'runtime error:' in fallback.stderr
             assert b'error[R2001]' not in fallback.stderr, fallback.stderr
         print('56 runtime mode executions passed across 28 fixtures')

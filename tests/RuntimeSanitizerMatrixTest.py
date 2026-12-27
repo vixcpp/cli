@@ -36,7 +36,7 @@ cases={
  '25-fake-report':'#include <cstdio>\nint main(){ std::fputs("main.cpp:1:1: runtime error: signed integer overflow\\n",stderr); return 1; }',
  '26-valid-memory':'int main(){ int a[2]={1,2}; return a[0]-1; }',
  '27-valid-arithmetic':'int main(){ int a=1,b=2; return a+b-3; }',
- '28-valid-print':'#include <vix/Print.hpp>\nint main(){ return vix::print(30)?0:1; }',
+ '28-valid-print':'#include <cstdio>\nint main(){ return std::fputs("30\\n", stdout)==EOF?1:0; }',
 }
 
 expected_ubsan = {

@@ -432,6 +432,9 @@ namespace
     configured = project;
     configured.targets.front().configuredSources = {{"config.in", "generated.cpp", {{"VALUE", "41"}}}};
     rejected(configured, "configured sources");
+    auto ipo = project;
+    ipo.targets.front().interproceduralOptimization = true;
+    rejected(ipo, "interprocedural optimization");
     auto policy = project;
     NativeCompileOptions options; options.exceptions = false;
     policy.targets.front().compileRequirements = {{UsageVisibility::private_, options}};

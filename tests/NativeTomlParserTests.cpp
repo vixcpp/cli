@@ -555,6 +555,17 @@ visibility="private"
   const auto &configuredSource = configuredSourceRoundTrip.value->targets.front().configuredSources.front();
   assert(configuredSource.input == "implementation.in" && configuredSource.output == "generated.cpp");
   assert(configuredSource.values.front().first == "VALUE" && configuredSource.values.front().second == "41");
+  auto ipoProject = testProject;
+  ipoProject.targets.front().interproceduralOptimization = true;
+  const auto ipoText = serialize_native_manifest(ipoProject);
+  assert(ipoText.valid());
+  const auto ipoRoundTrip = parse_native_manifest_text(*ipoText.text);
+  assert(ipoRoundTrip.valid() && ipoRoundTrip.value->targets.front().interproceduralOptimization == true);
+  ipoProject.targets.front().interproceduralOptimization = false;
+  const auto noIpoText = serialize_native_manifest(ipoProject);
+  assert(noIpoText.valid());
+  const auto noIpoRoundTrip = parse_native_manifest_text(*noIpoText.text);
+  assert(noIpoRoundTrip.valid() && noIpoRoundTrip.value->targets.front().interproceduralOptimization == false);
   manifest_tests();
   contract_tests();
   lock_tests();

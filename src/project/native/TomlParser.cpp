@@ -217,6 +217,7 @@ namespace vix::cli::project::native
           item.insert("source-groups", std::move(groups));
         }
         if (target.cxxStandard) item.insert("cxx-standard", standard_name(*target.cxxStandard));
+        if (target.interproceduralOptimization) item.insert("interprocedural-optimization", *target.interproceduralOptimization);
         if (target.cStandard) item.insert("c-standard", c_standard_name(*target.cStandard));
         if (target.language) item.insert("language", *target.language == NativeLanguage::c ? "c" : "c++");
         if (!target.configuredHeaders.empty())

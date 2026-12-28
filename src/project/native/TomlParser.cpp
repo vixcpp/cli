@@ -298,6 +298,7 @@ namespace vix::cli::project::native
         toml::table item;
         item.insert("name", target.name);
         item.insert("kind", target_kind_name(target.kind));
+        if (target.artifact) item.insert("artifact", *target.artifact);
         if (!target.defaultBuild) item.insert("default-build", false);
         if (!target.requiresFeatures.empty()) item.insert("requires-features", string_array(target.requiresFeatures));
         if (!target.featureUses.empty())
@@ -349,6 +350,12 @@ namespace vix::cli::project::native
             groups.push_back(std::move(value));
           }
           item.insert("platform-requirements", std::move(groups));
+        }
+        if (target.runtime)
+        {
+          toml::table runtime; runtime.insert("name", target.runtime->name);
+          toml::array system; for (const auto &name : target.runtime->system) system.push_back(name);
+          runtime.insert("system", std::move(system)); item.insert("runtime", std::move(runtime));
         }
         if (target.outputName) item.insert("output-name", *target.outputName);
         if (target.libraryPrefix) item.insert("library-prefix", *target.libraryPrefix);

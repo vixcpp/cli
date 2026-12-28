@@ -93,6 +93,30 @@ class NativeArtifactEmission(unittest.TestCase):
         self.env["VIX_SELECTED_SDK_PREFIX"] = str(self.fixture / "invalid-sdk")
         self.assertIn("Selected native SDK metadata is unavailable", self.invoke("build", self.source.name, "-e=object", expected=1))
 
+    def test_native_imported_shared_runtime(self):
+        self.source.write_text('int answer();int main(){return answer();}\n')
+        (self.root / "library.cpp").write_text('int answer(){return 41;}\n')
+        manifest = self.root / "vix.toml"
+        manifest.write_text('format=2\n[project]\nname="producer"\n'
+            '[[targets]]\nname="library"\nkind="shared"\nsources=["library.cpp"]\n'
+            'shared-version={version="1.2.3",abi="1"}\n')
+        library = self.outputs(self.invoke("build", "library", "-e", "artifact"))[0][1]
+        vendor = self.root / "vendor"
+        vendor.mkdir()
+        shutil.copyfile(library, vendor / "payload.data")
+        manifest.write_text('format=2\n[project]\nname="consumer"\n'
+            '[[targets]]\nname="imported"\nkind="shared"\nartifact="vendor/payload.data"\n'
+            'runtime={name="liblibrary.so.1",system=["libc.so.6","libstdc++.so.6","libm.so.6","libgcc_s.so.1"]}\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main file.cpp"]\nuses={private=["imported"]}\n')
+        program = self.outputs(self.invoke("build", "app", "-e", "artifact"))[0][1]
+        self.assertEqual(subprocess.run([str(program)], cwd=self.root).returncode, 41)
+        before = len(self.actual_commands())
+        self.invoke("build", "app", "-e", "artifact")
+        self.assertEqual(len(self.actual_commands()), before)
+        manifest.write_text(manifest.read_text().replace("liblibrary.so.1", "missing.so.1"))
+        self.assertIn("SONAME", self.invoke("build", "app", expected=2))
+        self.assertEqual(len(self.actual_commands()), before)
+
     def test_explicit_native_names_and_shared_versions(self):
         self.source.write_text('int answer();int main(){return answer();}\n')
         (self.root / "library.cpp").write_text('int answer(){return 41;}\n')

@@ -251,6 +251,10 @@ namespace vix::cli::project::native
         else if (requirement.kind == SystemRequirementKind::math)
           out << "if (UNIX)\n  target_link_libraries(" << generatedName << " " << visibility_name(requirement.visibility)
               << " m)\nendif()\n";
+        else
+          out << "if (NOT WIN32)\n  message(FATAL_ERROR \"A Windows system capability requires a Windows target\")\nendif()\n"
+              << "target_link_libraries(" << generatedName << " " << visibility_name(requirement.visibility)
+              << " " << to_string(requirement.kind) << ")\n";
 
       if (diagnosticMode != vix::engine::SanitizerMode::None)
       {
@@ -714,6 +718,7 @@ namespace vix::cli::project::native
         if (target.hostTool || !target.generatedSources.empty() || !target.generatedIncludes.empty() ||
             !target.generatorUses.empty() || (entry.generation && !entry.generation->generators.empty())) return "native generators and host tools";
         if (!target.sourceGroups.empty()) return "platform source groups";
+        if (!target.platformRequirements.empty()) return "platform usage requirements";
         if (!target.configuredHeaders.empty()) return "configured headers";
         if (!target.configuredSources.empty()) return "configured sources";
         if (target.interproceduralOptimization || !target.interproceduralOptimizationProfiles.empty()) return "interprocedural optimization";

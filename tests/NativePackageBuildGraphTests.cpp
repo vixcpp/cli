@@ -440,6 +440,12 @@ namespace
     auto conditional = project;
     conditional.targets.front().sourceGroups = {{{"extra.cpp"}, {NativeOperatingSystem::linux_}, {}}};
     rejected(conditional, "source groups");
+    conditional = project;
+    vix::engine::native::NativePlatformRequirements platformRequirements;
+    platformRequirements.operatingSystems = {NativeOperatingSystem::linux_};
+    platformRequirements.definitions = {{UsageVisibility::private_, {"LOCAL_PLATFORM=1"}}};
+    conditional.targets.front().platformRequirements = {platformRequirements};
+    rejected(conditional, "platform usage requirements");
     auto configured = project;
     configured.targets.front().configuredHeaders = {{UsageVisibility::private_, "config.in", "config.hpp", {{"VALUE", "41"}}}};
     rejected(configured, "configured headers");

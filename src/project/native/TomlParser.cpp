@@ -133,6 +133,75 @@ namespace vix::cli::project::native
       return result;
     }
 
+    template<class Requirements>
+    void append_usage_table(toml::table &item, const Requirements &target)
+    {
+      if (!target.compileRequirements.empty())
+      {
+        toml::table compile;
+        for (const auto &requirement : target.compileRequirements)
+        {
+          const auto name = visibility_name(requirement.visibility);
+          if (!compile.contains(name)) compile.insert(name, toml::table{});
+          auto &group = *compile.get(name)->as_table();
+          const auto &options = requirement.options;
+          if (options.exceptions) group.insert_or_assign("exceptions", *options.exceptions);
+          if (options.rtti) group.insert_or_assign("rtti", *options.rtti);
+          if (options.pic) group.insert_or_assign("pic", *options.pic);
+          if (options.warningsAsErrors) group.insert_or_assign("warnings-as-errors", *options.warningsAsErrors);
+          if (options.warnings) group.insert_or_assign("warnings", *options.warnings == NativeWarningMode::strict ?
+              "strict" : *options.warnings == NativeWarningMode::omit ? "omit" : "default");
+        }
+        item.insert("compile", std::move(compile));
+      }
+      if (!target.systemRequirements.empty())
+      {
+        toml::table system;
+        for (const auto visibility : {UsageVisibility::private_, UsageVisibility::public_, UsageVisibility::interface_})
+        {
+          std::vector<std::string> values;
+          for (const auto &requirement : target.systemRequirements)
+            if (requirement.visibility == visibility) values.emplace_back(to_string(requirement.kind));
+          if (!values.empty()) system.insert(visibility_name(visibility), string_array(values));
+        }
+        item.insert("system", std::move(system));
+      }
+      if (!target.includes.empty())
+      {
+        toml::table visibility;
+        for (const auto access : {UsageVisibility::private_, UsageVisibility::public_, UsageVisibility::interface_})
+        {
+          std::vector<std::string> paths;
+          bool declared = false;
+          for (const auto &include : target.includes)
+            if (include.visibility == access)
+            {
+              declared = true;
+              paths.insert(paths.end(), include.paths.begin(), include.paths.end());
+            }
+          if (declared) visibility.insert(visibility_name(access), string_array(paths));
+        }
+        item.insert("includes", std::move(visibility));
+      }
+      if (!target.definitions.empty())
+      {
+        toml::table definitions;
+        for (const auto visibility : {UsageVisibility::private_, UsageVisibility::public_, UsageVisibility::interface_})
+        {
+          std::vector<std::string> values;
+          bool declared = false;
+          for (const auto &definition : target.definitions)
+            if (definition.visibility == visibility)
+            {
+              declared = true;
+              values.insert(values.end(), definition.values.begin(), definition.values.end());
+            }
+          if (declared) definitions.insert(visibility_name(visibility), string_array(values));
+        }
+        if (!definitions.empty()) item.insert("definitions", std::move(definitions));
+      }
+    }
+
     std::string native_manifest_text(const NativeProject &project)
     {
       toml::table root;
@@ -263,6 +332,24 @@ namespace vix::cli::project::native
           }
           item.insert("source-groups", std::move(groups));
         }
+        append_usage_table(item, target);
+        if (!target.platformRequirements.empty())
+        {
+          toml::array groups;
+          for (const auto &requirements : target.platformRequirements)
+          {
+            toml::table value, when;
+            std::vector<std::string> systems, architectures;
+            for (const auto system : requirements.operatingSystems) systems.emplace_back(vix::engine::native::to_string(system));
+            for (const auto architecture : requirements.architectures) architectures.emplace_back(vix::engine::native::to_string(architecture));
+            if (!systems.empty()) when.insert("os", string_array(systems));
+            if (!architectures.empty()) when.insert("architecture", string_array(architectures));
+            value.insert("when", std::move(when));
+            append_usage_table(value, requirements);
+            groups.push_back(std::move(value));
+          }
+          item.insert("platform-requirements", std::move(groups));
+        }
         if (target.cxxStandard) item.insert("cxx-standard", standard_name(*target.cxxStandard));
         if (target.interproceduralOptimization) item.insert("interprocedural-optimization", *target.interproceduralOptimization);
         else if (!target.interproceduralOptimizationProfiles.empty())
@@ -328,36 +415,6 @@ namespace vix::cli::project::native
           }
           item.insert("configured-sources", std::move(sources));
         }
-        if (!target.compileRequirements.empty())
-        {
-          toml::table compile;
-          for (const auto &requirement : target.compileRequirements)
-          {
-            const auto name = visibility_name(requirement.visibility);
-            if (!compile.contains(name)) compile.insert(name, toml::table{});
-            auto &group = *compile.get(name)->as_table();
-            const auto &options = requirement.options;
-            if (options.exceptions) group.insert_or_assign("exceptions", *options.exceptions);
-            if (options.rtti) group.insert_or_assign("rtti", *options.rtti);
-            if (options.pic) group.insert_or_assign("pic", *options.pic);
-            if (options.warningsAsErrors) group.insert_or_assign("warnings-as-errors", *options.warningsAsErrors);
-            if (options.warnings) group.insert_or_assign("warnings", *options.warnings == NativeWarningMode::strict ?
-                "strict" : *options.warnings == NativeWarningMode::omit ? "omit" : "default");
-          }
-          item.insert("compile", std::move(compile));
-        }
-        if (!target.systemRequirements.empty())
-        {
-          toml::table system;
-          for (const auto visibility : {UsageVisibility::private_, UsageVisibility::public_, UsageVisibility::interface_})
-          {
-            std::vector<std::string> values;
-            for (const auto &requirement : target.systemRequirements)
-              if (requirement.visibility == visibility) values.emplace_back(to_string(requirement.kind));
-            if (!values.empty()) system.insert(visibility_name(visibility), string_array(values));
-          }
-          item.insert("system", std::move(system));
-        }
         if (!target.localUses.empty())
         {
           toml::array uses;
@@ -371,23 +428,6 @@ namespace vix::cli::project::native
           }
           item.insert("local-uses", std::move(uses));
         }
-        if (!target.includes.empty())
-        {
-          toml::table visibility;
-          for (const auto access : {UsageVisibility::private_, UsageVisibility::public_, UsageVisibility::interface_})
-          {
-            std::vector<std::string> paths;
-            bool declared = false;
-            for (const auto &include : target.includes)
-              if (include.visibility == access)
-              {
-                declared = true;
-                paths.insert(paths.end(), include.paths.begin(), include.paths.end());
-              }
-            if (declared) visibility.insert(visibility_name(access), string_array(paths));
-          }
-          item.insert("includes", std::move(visibility));
-        }
         if (!target.uses.empty())
         {
           toml::table uses;
@@ -398,23 +438,6 @@ namespace vix::cli::project::native
             if (!values.empty()) uses.insert(visibility_name(visibility), string_array(values));
           }
           if (!uses.empty()) item.insert("uses", std::move(uses));
-        }
-        if (!target.definitions.empty())
-        {
-          toml::table definitions;
-          for (const auto visibility : {UsageVisibility::private_, UsageVisibility::public_, UsageVisibility::interface_})
-          {
-            std::vector<std::string> values;
-            bool declared = false;
-            for (const auto &definition : target.definitions)
-              if (definition.visibility == visibility)
-              {
-                declared = true;
-                values.insert(values.end(), definition.values.begin(), definition.values.end());
-              }
-            if (declared) definitions.insert(visibility_name(visibility), string_array(values));
-          }
-          if (!definitions.empty()) item.insert("definitions", std::move(definitions));
         }
         toml::array packageUses;
         for (const auto &use : target.packageUses)

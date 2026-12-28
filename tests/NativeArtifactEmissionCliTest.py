@@ -93,6 +93,29 @@ class NativeArtifactEmission(unittest.TestCase):
         self.env["VIX_SELECTED_SDK_PREFIX"] = str(self.fixture / "invalid-sdk")
         self.assertIn("Selected native SDK metadata is unavailable", self.invoke("build", self.source.name, "-e=object", expected=1))
 
+    def test_native_platform_requirements_reach_the_selected_compiler(self):
+        self.source.write_text('#ifndef LOCAL_PLATFORM\n#error missing_platform\n#endif\n'
+            '#ifdef WINDOWS_ONLY\n#error wrong_platform\n#endif\nint main(){return LOCAL_PLATFORM;}\n')
+        manifest = self.root / "vix.toml"
+        manifest.write_text('format=2\n[project]\nname="platform"\n[[targets]]\nname="app"\n'
+            'kind="executable"\nsources=["main file.cpp"]\n'
+            '[[targets.platform-requirements]]\nwhen={os=["linux"]}\ndefinitions={private=["LOCAL_PLATFORM=41"]}\n'
+            '[[targets.platform-requirements]]\nwhen={os=["windows"]}\ndefinitions={private=["WINDOWS_ONLY=1"]}\n'
+            'system={private=["ws2_32","crypt32","advapi32"]}\n')
+        outputs = self.outputs(self.invoke("build", "app", "-e", "artifact"))
+        executable = outputs[0][1]
+        self.assertEqual(subprocess.run([str(executable)], cwd=self.root).returncode, 41)
+        before = len(self.actual_commands())
+        self.invoke("build", "app", "-e", "artifact")
+        self.assertEqual(len(self.actual_commands()), before)
+        manifest.write_text(manifest.read_text().replace("LOCAL_PLATFORM=41", "LOCAL_PLATFORM=42"))
+        self.invoke("build", "app", "-e", "artifact")
+        self.assertEqual(subprocess.run([str(executable)], cwd=self.root).returncode, 42)
+        manifest.write_text(manifest.read_text().replace("WINDOWS_ONLY=1", "-DINVALID=1"))
+        result = self.invoke("build", "app", expected=2)
+        self.assertIn("platform-requirements", result)
+        self.assertIn("logical NAME", result)
+
     def test_disassembly_uses_the_published_machine_artifact(self):
         outputs = self.outputs(self.invoke(self.source.name, "--emit=disassembly"))
         self.assertEqual([kind for kind, _ in outputs], ["disassembly"])

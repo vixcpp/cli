@@ -466,6 +466,15 @@ visibility="private"
   testProject.targets.front().configuredHeaders = {{UsageVisibility::private_, "config.in", "public/config.hpp",
       {{"VALUE", "literal;$<CONFIG> @OTHER@\r\n\"quoted\""}}}};
   testProject.targets.front().sourceGroups = {{{"platform.cpp"}, {NativeOperatingSystem::windows}, {NativeArchitecture::aarch64}}};
+  vix::engine::native::NativePlatformRequirements platformRequirements;
+  platformRequirements.operatingSystems = {NativeOperatingSystem::windows};
+  platformRequirements.architectures = {NativeArchitecture::aarch64};
+  platformRequirements.includes = {{UsageVisibility::private_, {"platform include"}}};
+  platformRequirements.definitions = {{UsageVisibility::private_, {"_WIN32_WINNT=0x0600"}}};
+  platformRequirements.systemRequirements = {{UsageVisibility::private_, SystemRequirementKind::windows_sockets},
+      {UsageVisibility::private_, SystemRequirementKind::windows_crypto}, {UsageVisibility::private_, SystemRequirementKind::windows_advapi}};
+  platformRequirements.compileRequirements = {{UsageVisibility::private_, compileOptions}};
+  testProject.targets.front().platformRequirements = {platformRequirements};
   testProject.features = {{"network", {}, {"offline"}}, {"offline", {}, {}}};
   testProject.enabledFeatures = {"network"};
   testProject.targets.front().requiresFeatures = {"network"};
@@ -496,6 +505,17 @@ visibility="private"
   assert(headerRoundTrip.visibility == UsageVisibility::private_);
   assert(headerRoundTrip.input == "config.in" && headerRoundTrip.output == "public/config.hpp");
   assert(headerRoundTrip.values == testProject.targets.front().configuredHeaders.front().values);
+  assert(testRoundTrip.value->targets.front().platformRequirements.size() == 1);
+  const auto &platformRoundTrip = testRoundTrip.value->targets.front().platformRequirements.front();
+  assert(platformRoundTrip.operatingSystems == platformRequirements.operatingSystems);
+  assert(platformRoundTrip.architectures == platformRequirements.architectures);
+  assert(platformRoundTrip.includes.front().visibility == UsageVisibility::private_);
+  assert(platformRoundTrip.includes.front().paths == platformRequirements.includes.front().paths);
+  assert(platformRoundTrip.definitions.front().values == platformRequirements.definitions.front().values);
+  assert(platformRoundTrip.compileRequirements.front().options == compileOptions);
+  assert(platformRoundTrip.systemRequirements.size() == 3);
+  assert(platformRoundTrip.systemRequirements.front().kind == SystemRequirementKind::windows_sockets);
+  assert(platformRoundTrip.systemRequirements.back().kind == SystemRequirementKind::windows_advapi);
   const auto &sourceRoundTrip = testRoundTrip.value->targets.front().sourceGroups.front();
   assert(sourceRoundTrip.sources == std::vector<std::string>{"platform.cpp"});
   assert(sourceRoundTrip.operatingSystems == std::vector<NativeOperatingSystem>{NativeOperatingSystem::windows});

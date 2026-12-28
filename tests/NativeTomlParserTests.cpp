@@ -488,7 +488,7 @@ visibility="private"
       {UsageVisibility::private_, SystemRequirementKind::math}};
   NativeCompileOptions compileOptions;
   compileOptions.exceptions = false; compileOptions.rtti = true; compileOptions.pic = false;
-  compileOptions.warnings = NativeWarningMode::strict; compileOptions.warningsAsErrors = false;
+  compileOptions.warnings = NativeWarningMode::strict; compileOptions.warningsAsErrors = false; compileOptions.assertions = true;
   testProject.targets.front().compileRequirements = {{UsageVisibility::private_, compileOptions}};
   testProject.targets.front().configuredHeaders = {{UsageVisibility::private_, "config.in", "public/config.hpp",
       {{"VALUE", "literal;$<CONFIG> @OTHER@\r\n\"quoted\""}}}};

@@ -93,6 +93,22 @@ class NativeArtifactEmission(unittest.TestCase):
         self.env["VIX_SELECTED_SDK_PREFIX"] = str(self.fixture / "invalid-sdk")
         self.assertIn("Selected native SDK metadata is unavailable", self.invoke("build", self.source.name, "-e=object", expected=1))
 
+    def test_native_release_assertions_and_compiler_constraints(self):
+        self.source.write_text('#include <cassert>\nint main(){int count=0;assert(++count==1);return count==1?41:42;}\n')
+        (self.root / "vix.toml").write_text('format=2\n[project]\nname="assertion-consumer"\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main file.cpp"]\n'
+            'compile={private={assertions=true}}\n')
+        program = self.outputs(self.invoke("build", "app", "-r", "-e", "artifact"))[0][1]
+        self.assertEqual(subprocess.run([str(program)], cwd=self.root).returncode, 41)
+        before = len(self.actual_commands())
+        self.invoke("build", "app", "-r", "-e", "artifact")
+        self.assertEqual(len(self.actual_commands()), before)
+        for macro in ("-DNDEBUG", "-DNDEBUG=0", "-DNDEBUG()=0"):
+            self.assertIn("assertions", self.invoke("build", "app", "-r", "-c", macro, expected=2))
+            self.assertEqual(len(self.actual_commands()), before)
+        self.invoke("build", "app", "-r", "-c", "-UNDEBUG", "-e", "artifact")
+        self.assertEqual(subprocess.run([str(program)], cwd=self.root).returncode, 41)
+
     def test_native_imported_shared_runtime(self):
         self.source.write_text('int answer();int main(){return answer();}\n')
         (self.root / "library.cpp").write_text('int answer(){return 41;}\n')

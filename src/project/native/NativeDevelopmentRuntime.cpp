@@ -1279,7 +1279,7 @@ namespace vix::cli::project::native
               [](const auto &entry) { return entry.projectFormat >= 2; }))
         languages = vix::engine::native::native_source_languages(
             backend.verified->project, backend.verified->graph.resolvedTargets, requestedTarget, defaultTargets,
-            controls && controls->emit && !vix::engine::native::requests_native_artifact(*controls, vix::engine::native::NativeArtifactKind::artifact));
+            controls && controls->emit && !vix::engine::native::native_emission_requires_final_artifact(*controls));
       if (!languages.valid()) return failure(languages.issues.front(), 2);
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
       const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage);

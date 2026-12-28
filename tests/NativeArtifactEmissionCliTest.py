@@ -49,7 +49,7 @@ class NativeArtifactEmission(unittest.TestCase):
         return [args for args in map(json.loads, self.log.read_text().splitlines()) if "-o" in args and "-###" not in args]
 
     def outputs(self, text):
-        categories = {"preprocessed", "assembly", "object", "artifact", "dependencies"}
+        categories = {"preprocessed", "assembly", "object", "artifact", "dependencies", "link-map"}
         return [(name, Path(path)) for line in text.splitlines() if ": " in line
             for name, path in [line.split(": ", 1)] if name in categories]
 
@@ -88,10 +88,32 @@ class NativeArtifactEmission(unittest.TestCase):
         self.assertFalse((self.root / "executed").exists())
         self.assertTrue(any("-DSELECTED=1" in args and args.index("-O2") > args.index("-O0") for args in self.actual_commands()))
         for arguments in (("-c", "-E", "-e", "object"), ("-c", "-o", "escape", "-e", "object"),
-                          ("-l", "-lm", "-e", "object"), ("-e", "disassembly"), ("-e", "link-map")):
+                          ("-l", "-lm", "-e", "object"), ("-e", "disassembly")):
             self.invoke("build", self.source.name, *arguments, expected=2)
         self.env["VIX_SELECTED_SDK_PREFIX"] = str(self.fixture / "invalid-sdk")
         self.assertIn("Selected native SDK metadata is unavailable", self.invoke("build", self.source.name, "-e=object", expected=1))
+
+    def test_link_map_is_bound_to_a_successful_link(self):
+        outputs = self.outputs(self.invoke("build", self.source.name, "-l", "-Wl,--as-needed", "-e", "link-map"))
+        self.assertEqual([kind for kind, _ in outputs], ["link-map"])
+        path = outputs[0][1]
+        self.assertIn("main", path.read_text())
+        self.assertFalse((self.root / "executed").exists())
+        before = len(self.actual_commands())
+        self.invoke("build", self.source.name, "-l", "-Wl,--as-needed", "--emit=link-map")
+        self.assertEqual(len(self.actual_commands()), before, "warm map emission repeated a compiler or linker")
+        stamp = path.stat()
+        content = path.read_bytes()
+        path.write_bytes((b"X" if content[:1] != b"X" else b"Y") + content[1:])
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.invoke("build", self.source.name, "-l", "-Wl,--as-needed", "-e=link-map")
+        new_commands = self.actual_commands()[before:]
+        self.assertEqual(len(new_commands), 1)
+        self.assertNotIn("-c", new_commands[0], "map repair recompiled a valid object")
+        output = self.root / "external map with spaces.map"
+        self.invoke("build", self.source.name, "-l", "-Wl,--as-needed", "-e", "link-map", "-o", output.name)
+        self.assertIn("main", output.read_text())
+        self.assertFalse((self.root / "executed").exists())
 
     def test_native_target_scope_and_cmake_authority(self):
         self.source.write_text('int helper();int main(){return helper()-41;}\n')
@@ -109,6 +131,7 @@ class NativeArtifactEmission(unittest.TestCase):
         executable = self.outputs(result)[0][1]
         self.assertEqual(subprocess.run([str(executable)], cwd=self.root).returncode, 0)
         self.invoke("build", "core", "-l", "-Wl,--as-needed", expected=2)
+        self.invoke("build", "core", "-e", "link-map", expected=2)
         (self.root / "vix.toml").unlink()
         (self.root / "CMakeLists.txt").write_text('cmake_minimum_required(VERSION 3.20)\nproject(external LANGUAGES CXX)\n')
         before = len(self.actual_commands())

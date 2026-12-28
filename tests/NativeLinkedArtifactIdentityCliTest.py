@@ -49,6 +49,92 @@ class NativeLinkedArtifactIdentity(unittest.TestCase):
         self.assertEqual(len(matches), 1, matches)
         return matches[0]
 
+    def test_c_sources_use_the_selected_c_driver_and_restore_linked_inputs(self):
+        compiler = shutil.which("gcc")
+        self.assertIsNotNone(compiler, "native C qualification requires a C compiler")
+        marker = self.root / "c-compilations"
+        wrapper = self.root / "selected-cc"
+        wrapper.write_text("#!/bin/sh\nfor arg do\n"
+                           f"  if [ \"$arg\" = -c ]; then printf 'compile\\n' >> {shlex.quote(str(marker))}; fi\n"
+                           f"done\nexec {shlex.quote(compiler)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        self.environment["CC"] = str(wrapper)
+        (self.project / "vix.toml").write_text('''format=2
+[project]
+name="c-rollback"
+c-standard="c11"
+[[targets]]
+name="base"
+kind="static"
+sources=["base.c"]
+[[targets]]
+name="app"
+kind="executable"
+sources=["main.cpp"]
+uses={private=["base"]}
+''')
+        header = self.project / "value.h"
+        header.write_text("#define VALUE 41\n")
+        (self.project / "base.c").write_text('#include "value.h"\n_Static_assert(__STDC_VERSION__ == 201112L, "C11 required");\nint value(void){return VALUE;}\n')
+        (self.project / "main.cpp").write_text('#include <iostream>\nextern "C" int value(void); int main(){std::cout<<value();}\n')
+        self.build()
+        self.assertEqual(self.output(), "41")
+        timestamp = header.stat().st_mtime_ns
+        for value in (42, 41, 42, 41):
+            header.write_text(f"#define VALUE {value}\n")
+            os.utime(header, ns=(timestamp, timestamp))
+            self.build()
+            self.assertEqual(self.output(), str(value))
+        compilations = marker.read_bytes()
+        self.assertEqual(compilations.count(b"compile\n"), 2)
+        artifact = self.artifact("app")
+        unchanged = artifact.stat().st_mtime_ns
+        warm = self.build()
+        self.assertNotIn("Compiling ", warm.stdout + warm.stderr)
+        self.assertNotIn("Linking ", warm.stdout + warm.stderr)
+        self.assertEqual(marker.read_bytes(), compilations)
+        self.assertEqual(artifact.stat().st_mtime_ns, unchanged)
+        self.environment["CFLAGS"] = "-DVALUE=99"
+        rejected = self.build(expected=1)
+        self.assertIn("CFLAGS is not supported", rejected.stdout + rejected.stderr)
+        self.assertEqual(self.output(), "41")
+        self.assertEqual(artifact.stat().st_mtime_ns, unchanged)
+        self.environment.pop("CFLAGS")
+
+    def test_pure_c_does_not_require_an_unused_cxx_compiler(self):
+        (self.project / "vix.toml").write_text('''format=2
+[project]
+name="pure-c"
+c-standard="c17"
+[[targets]]
+name="app"
+kind="executable"
+sources=["main.c"]
+''')
+        (self.project / "main.c").write_text('#include <stdio.h>\nint main(void){puts("c-only");return 0;}\n')
+        self.environment["CC"] = shutil.which("gcc")
+        self.environment["CXX"] = str(self.root / "missing-unused-cxx")
+        self.build()
+        self.assertEqual(self.output(), "c-only")
+        warm = self.build()
+        self.assertNotIn("Compiling ", warm.stdout + warm.stderr)
+        self.assertNotIn("Linking ", warm.stdout + warm.stderr)
+
+    def test_format_two_requires_the_native_backend(self):
+        (self.project / "vix.toml").write_text('''format=2
+[project]
+name="requires-native"
+[[targets]]
+name="app"
+kind="executable"
+sources=["main.cpp"]
+''')
+        (self.project / "main.cpp").write_text("int main(){return 0;}\n")
+        self.environment["VIX_NATIVE_ENGINE_PLANNER"] = "0"
+        rejected = self.build(expected=1)
+        self.assertIn("format 2 requires the native Engine backend", rejected.stdout + rejected.stderr)
+        self.assertFalse(list((self.project / ".vix").glob("**/app")))
+
     def output(self, name="app"):
         result = subprocess.run([str(self.artifact(name))], cwd=self.project,
                                 capture_output=True, text=True, timeout=10)

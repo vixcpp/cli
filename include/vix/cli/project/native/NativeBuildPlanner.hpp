@@ -18,10 +18,12 @@
 namespace vix::cli::project::native
 {
   using vix::engine::native::NativePlannedArtifact;
+  using vix::engine::native::NativeToolchainIdentity;
   using vix::engine::native::NativeBuildPlan;
   using vix::engine::native::publish_native_plan_outputs;
   [[nodiscard]] std::string native_compiler_environment_identity(std::string_view compiler,
-      const std::filesystem::path &workingDirectory = {});
+      const std::filesystem::path &workingDirectory = {},
+      const NativeToolchainIdentity *cToolchain = nullptr);
 
   // Plans validated package-free native manifest targets into Engine tasks.
   [[nodiscard]] NativeBuildPlan plan_native_project(
@@ -31,7 +33,8 @@ namespace vix::cli::project::native
       vix::engine::SanitizerMode diagnostics,
       const std::optional<std::string> &target = std::nullopt,
       const std::filesystem::path &sdkPrefix = {},
-      std::string compilerLibstdcxxAbi = {});
+      std::string compilerLibstdcxxAbi = {},
+      const NativeToolchainIdentity *cToolchain = nullptr);
 
   [[nodiscard]] NativeBuildPlan plan_resolved_native_graph(
       const NativeProject &rootProject, const PackageBuildGraphResult &graph,
@@ -41,7 +44,8 @@ namespace vix::cli::project::native
       vix::engine::SanitizerMode diagnostics,
       const std::optional<std::string> &target = std::nullopt,
       const std::filesystem::path &sdkPrefix = {},
-      std::string compilerLibstdcxxAbi = {});
+      std::string compilerLibstdcxxAbi = {},
+      const NativeToolchainIdentity *cToolchain = nullptr);
 
  } // namespace vix::cli::project::native
 #endif

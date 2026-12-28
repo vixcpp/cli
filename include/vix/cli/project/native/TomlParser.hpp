@@ -1,5 +1,5 @@
 /** @file TomlParser.hpp
- *  Strict TOML format-1 readers for native project/package artifacts.
+ *  Strict versioned native project and format-1 package artifact readers.
  *  This interface intentionally contains no third-party TOML types.
  */
 #ifndef VIX_CLI_PROJECT_NATIVE_TOML_PARSER_HPP

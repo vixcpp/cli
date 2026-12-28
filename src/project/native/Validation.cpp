@@ -336,6 +336,8 @@ namespace vix::cli::project::native
         case vix::engine::native::ProjectValidationCode::duplicate_source: code = ValidationCode::duplicate_source; break;
         case vix::engine::native::ProjectValidationCode::invalid_path: code = ValidationCode::invalid_path; break;
         case vix::engine::native::ProjectValidationCode::invalid_cxx_standard: code = ValidationCode::invalid_cxx_standard; break;
+        case vix::engine::native::ProjectValidationCode::invalid_c_standard: code = ValidationCode::invalid_c_standard; break;
+        case vix::engine::native::ProjectValidationCode::invalid_language: code = ValidationCode::invalid_language; break;
         case vix::engine::native::ProjectValidationCode::invalid_visibility: code = ValidationCode::invalid_visibility; break;
         case vix::engine::native::ProjectValidationCode::invalid_compile_definition: code = ValidationCode::invalid_compile_definition; break;
         case vix::engine::native::ProjectValidationCode::unknown_target: code = ValidationCode::unknown_target; break;
@@ -363,6 +365,8 @@ namespace vix::cli::project::native
     case ValidationCode::duplicate_source: return "duplicate_source";
     case ValidationCode::invalid_path: return "invalid_path";
     case ValidationCode::invalid_cxx_standard: return "invalid_cxx_standard";
+    case ValidationCode::invalid_c_standard: return "invalid_c_standard";
+    case ValidationCode::invalid_language: return "invalid_language";
     case ValidationCode::invalid_visibility: return "invalid_visibility";
     case ValidationCode::invalid_compile_definition: return "invalid_compile_definition";
     case ValidationCode::unknown_target: return "unknown_target";

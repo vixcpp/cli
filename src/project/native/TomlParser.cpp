@@ -69,6 +69,17 @@ namespace vix::cli::project::native
     const char *standard_name(CxxStandard standard)
     { return standard == CxxStandard::cxx20 ? "c++20" : "c++23"; }
 
+    const char *c_standard_name(CStandard standard)
+    {
+      switch (standard)
+      {
+      case CStandard::c99: return "c99";
+      case CStandard::c11: return "c11";
+      case CStandard::c17: return "c17";
+      }
+      return "invalid";
+    }
+
     std::string revision_name(const GitRevisionRequirement &revision)
     {
       return std::visit([](const auto &value)
@@ -129,6 +140,7 @@ namespace vix::cli::project::native
       toml::table projectTable;
       projectTable.insert("name", project.name);
       if (project.cxxStandard) projectTable.insert("cxx-standard", standard_name(*project.cxxStandard));
+      if (project.cStandard) projectTable.insert("c-standard", c_standard_name(*project.cStandard));
       root.insert("project", std::move(projectTable));
 
       toml::array packages;
@@ -143,6 +155,8 @@ namespace vix::cli::project::native
         item.insert("kind", target_kind_name(target.kind));
         if (!target.sources.empty()) item.insert("sources", string_array(target.sources));
         if (target.cxxStandard) item.insert("cxx-standard", standard_name(*target.cxxStandard));
+        if (target.cStandard) item.insert("c-standard", c_standard_name(*target.cStandard));
+        if (target.language) item.insert("language", *target.language == NativeLanguage::c ? "c" : "c++");
         if (!target.includes.empty())
         {
           toml::table visibility;

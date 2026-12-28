@@ -495,6 +495,8 @@ namespace vix::cli::project::native
         resolved.buildName = from;
         resolved.sourceRoot = packageRoot;
         resolved.projectStandard = nativeProject.cxxStandard;
+        resolved.projectFormat = nativeProject.format;
+        resolved.projectCStandard = nativeProject.cStandard;
         resolved.target = target;
         for (const auto &use : target.uses)
         {

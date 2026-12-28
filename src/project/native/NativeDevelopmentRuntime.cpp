@@ -27,6 +27,7 @@
 #include <vix/engine/CompileCommands.hpp>
 #include <vix/engine/Engine.hpp>
 #include <vix/engine/NativeToolchain.hpp>
+#include <vix/engine/NativeTargetResolution.hpp>
 #include <vix/engine/ContentHash.hpp>
 #include <vix/engine/NativeBuildLock.hpp>
 #include <vix/engine/InterruptionScope.hpp>
@@ -935,7 +936,14 @@ namespace vix::cli::project::native
     NativeBackendDecision select_native_backend(const fs::path &root,
         AcquisitionMode mode, const NativeDevelopmentHooks *hooks)
     {
-      if (!native_engine_planner_enabled()) return {};
+      if (!native_engine_planner_enabled())
+      {
+        NativeBackendDecision unsupported;
+        const auto manifest = parse_native_manifest_file(root / "vix.toml");
+        if (manifest.valid() && manifest.value->format > 1)
+          unsupported.error = failure("native manifest format 2 requires the native Engine backend", 2);
+        return unsupported;
+      }
       NativeBackendDecision decision;
       const auto manifestDigest = vix::engine::sha256_file(root / "vix.toml");
       const auto lockDigest = vix::engine::sha256_file(root / "vix.lock");
@@ -994,6 +1002,15 @@ namespace vix::cli::project::native
               decision.compatibilityReason = "external CMake-config package " +
                   package.configName + " (locked node " + package.nodeId +
                   ", target " + exported + ")";
+              if (decision.verified->project.format >= 2 ||
+                  std::any_of(decision.verified->graph.resolvedTargets.begin(),
+                    decision.verified->graph.resolvedTargets.end(),
+                    [](const auto &entry) { return entry.projectFormat >= 2; }))
+              {
+                decision.error = failure("native manifest format 2 requires the native Engine backend; incompatible with " +
+                    decision.compatibilityReason, 2);
+                return decision;
+              }
               if (!hooks || (!hooks->configure && !hooks->build))
                 for (const char *tool : {"cmake", "ninja"})
                 {
@@ -1052,15 +1069,25 @@ namespace vix::cli::project::native
                        NativeDevelopmentErrorCode::build_failure);
       }
 #endif
-      const auto toolchain = native_toolchain_identity(root);
+      vix::engine::native::NativeSourceLanguages languages;
+      languages.cxx = true;
+      if (backend.verified->project.format >= 2 ||
+          std::any_of(backend.verified->graph.resolvedTargets.begin(), backend.verified->graph.resolvedTargets.end(),
+              [](const auto &entry) { return entry.projectFormat >= 2; }))
+        languages = vix::engine::native::native_source_languages(
+            backend.verified->project, backend.verified->graph.resolvedTargets, target);
+      if (!languages.valid()) return failure(languages.issues.front(), 2);
+      const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
+      const auto toolchain = native_toolchain_identity(root, {}, nullptr, primaryLanguage);
       if (toolchain.compilerPath.starts_with("unresolved-sha256:"))
       {
-        const char *configured = vix::env::legacy::getenv("CXX");
-        return failure("C++ compiler " + std::string{configured && *configured ? configured : "c++"} +
+        const auto configured = vix::env::get_or(languages.cxx ? "CXX" : "CC");
+        return failure(std::string{languages.cxx ? "C++ compiler " : "C compiler "} +
+                       (configured.empty() ? (languages.cxx ? "c++" : "cc") : configured) +
                        " was not found", 2, NativeDevelopmentErrorCode::build_failure);
       }
       if (toolchain.compilerFamily != "gcc" && toolchain.compilerFamily != "clang")
-        return failure("cannot qualify C++ compiler " + toolchain.compilerPath +
+        return failure("cannot qualify native compiler " + toolchain.compilerPath +
                        "; native Engine supports GCC and Clang targeting this Linux host", 2,
                        NativeDevelopmentErrorCode::build_failure);
       const auto hostIdentity = native_platform_identity();
@@ -1069,6 +1096,10 @@ namespace vix::cli::project::native
           !toolchain.compilerTarget.starts_with(hostArch))
         return failure("native Engine planner currently requires a Linux compiler targeting the host architecture", 2,
                        NativeDevelopmentErrorCode::build_failure);
+      std::optional<NativeToolchainIdentity> cTools;
+      if (languages.c)
+        cTools = primaryLanguage == NativeLanguage::c ? toolchain :
+            native_toolchain_identity(root, {}, nullptr, NativeLanguage::c);
       const std::string compiler = toolchain.compilerPath;
       const std::string identity = toolchain.compilerPath + "\n" + toolchain.compilerFamily + "\n" +
           toolchain.compilerVersion + "\n" + toolchain.compilerTarget + "\n" +
@@ -1078,7 +1109,7 @@ namespace vix::cli::project::native
       const std::string profile = preset->buildType == "Release" ? "release" : "debug";
       auto contextToolchain = toolchain;
       contextToolchain.buildEnvironmentIdentity =
-          sha256_hex(native_compiler_environment_identity(compiler, root));
+          sha256_hex(native_compiler_environment_identity(compiler, root, cTools ? &*cTools : nullptr));
       const auto context = make_native_build_state_context(
           root, profile, native_platform_identity(), contextToolchain, "native-engine", diagnosticMode);
       if (clean && !reset_native_build_state_context(context, diagnostic))
@@ -1087,7 +1118,7 @@ namespace vix::cli::project::native
       auto plan = plan_resolved_native_graph(backend.verified->project, backend.verified->graph,
           root, context.backendDir,
           compiler, identity, profile, diagnosticMode, target,
-          sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi);
+          sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr);
       plan.configurationInputs = backend.verified->configurationInputs;
       if (!plan.valid())
         return failure(plan.issues.empty() ? "native Engine planning failed" : plan.issues.front(),

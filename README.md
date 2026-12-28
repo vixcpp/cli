@@ -40,6 +40,23 @@ The Vix 3 command surface is intentionally small:
 
 Use `vix help <command>` for command-specific usage, or `vix --help` for the command list. Global options are `--help`, `--version`, `--verbose`, and `--quiet`.
 
+## Native manifests
+
+Existing `vix.toml` format-1 projects retain their C++ declaration contract.
+Format 2 adds C99, C11 and C17 and mixed C/C++ targets in the Linux GCC/Clang
+native Engine backend. Set `c-standard` in `[project]` or `[[targets]]`; its
+default is `"c17"`. A `.c` source selects C, and other sources select C++.
+An optional target `language = "c"` or `language = "c++"` overrides inference.
+C and C++ standard selections remain independent.
+
+`CC` selects the C compiler and `CXX` the C++ compiler. A pure-C selected target
+closure does not require a C++ compiler. C++ object or library inputs select
+the C++ linker driver. C compilations omit C++-only warning options. Nonempty
+`CFLAGS` fail explicitly until their effects can be represented by native
+manifest policy. Unknown versions, fields, types and language values are
+rejected. Format 2 cannot use the legacy native-to-CMake bridge; external
+CMake projects keep their own existing configuration contract.
+
 ## Packages
 
 Add a package by its publisher and package name, then install the resolved lockfile:

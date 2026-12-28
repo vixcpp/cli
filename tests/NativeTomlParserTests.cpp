@@ -150,7 +150,7 @@ interface=["Network"]
 )toml"), ParseErrorCode::unknown_field));
 
     assert(has_error(parse_native_manifest_text("[project]\nname='x'"), ParseErrorCode::missing_field, "format"));
-    assert(has_error(parse_native_manifest_text("format=2\n[project]\nname='x'"), ParseErrorCode::unsupported_format));
+    assert(has_error(parse_native_manifest_text("format=3\n[project]\nname='x'"), ParseErrorCode::unsupported_format));
     assert(has_error(parse_native_manifest_text("format='1'\n[project]\nname='x'"), ParseErrorCode::wrong_type));
     assert(has_error(parse_native_manifest_text("format=1.0\n[project]\nname='x'"), ParseErrorCode::wrong_type));
     assert(has_error(parse_native_manifest_text("format=1\n[project]\nname='x'\nextra=1"), ParseErrorCode::unknown_field, "project.extra"));
@@ -405,6 +405,25 @@ target = "core-test"
 
 int main()
 {
+  const auto cProject = parse_native_manifest_text(R"(format=2
+[project]
+name="c-round-trip"
+c-standard="c17"
+[[targets]]
+name="core"
+kind="static"
+language="c"
+c-standard="c11"
+sources=["core.data"]
+)");
+  assert(cProject.valid());
+  const auto cSerialized = serialize_native_manifest(*cProject.value);
+  assert(cSerialized.valid());
+  const auto cRoundTrip = parse_native_manifest_text(*cSerialized.text);
+  assert(cRoundTrip.valid() && cRoundTrip.value->format == 2);
+  assert(cRoundTrip.value->cStandard == CStandard::c17);
+  assert(cRoundTrip.value->targets[0].cStandard == CStandard::c11);
+  assert(cRoundTrip.value->targets[0].language == NativeLanguage::c);
   manifest_tests();
   contract_tests();
   lock_tests();

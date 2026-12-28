@@ -46,6 +46,9 @@ namespace vix::cli::project::native
   using vix::engine::native::SdkRequirement;
   using vix::engine::native::SystemRequirementKind;
   using vix::engine::native::SystemRequirement;
+  using vix::engine::native::NativeWarningMode;
+  using vix::engine::native::NativeCompileOptions;
+  using vix::engine::native::NativeCompileRequirement;
   using vix::engine::native::NativeTarget;
   using vix::engine::native::TestRegistration;
 

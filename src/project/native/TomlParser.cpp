@@ -170,6 +170,24 @@ namespace vix::cli::project::native
         if (target.cxxStandard) item.insert("cxx-standard", standard_name(*target.cxxStandard));
         if (target.cStandard) item.insert("c-standard", c_standard_name(*target.cStandard));
         if (target.language) item.insert("language", *target.language == NativeLanguage::c ? "c" : "c++");
+        if (!target.compileRequirements.empty())
+        {
+          toml::table compile;
+          for (const auto &requirement : target.compileRequirements)
+          {
+            const auto name = visibility_name(requirement.visibility);
+            if (!compile.contains(name)) compile.insert(name, toml::table{});
+            auto &group = *compile.get(name)->as_table();
+            const auto &options = requirement.options;
+            if (options.exceptions) group.insert_or_assign("exceptions", *options.exceptions);
+            if (options.rtti) group.insert_or_assign("rtti", *options.rtti);
+            if (options.pic) group.insert_or_assign("pic", *options.pic);
+            if (options.warningsAsErrors) group.insert_or_assign("warnings-as-errors", *options.warningsAsErrors);
+            if (options.warnings) group.insert_or_assign("warnings", *options.warnings == NativeWarningMode::strict ?
+                "strict" : *options.warnings == NativeWarningMode::omit ? "omit" : "default");
+          }
+          item.insert("compile", std::move(compile));
+        }
         if (!target.systemRequirements.empty())
         {
           toml::table system;

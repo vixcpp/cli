@@ -457,6 +457,10 @@ visibility="private"
   testProject.tests.front().timeout = std::chrono::milliseconds{1500};
   testProject.tests.front().expectedExitCode = 17;
   testProject.targets.front().systemRequirements = {{UsageVisibility::private_, SystemRequirementKind::threads}};
+  NativeCompileOptions compileOptions;
+  compileOptions.exceptions = false; compileOptions.rtti = true; compileOptions.pic = false;
+  compileOptions.warnings = NativeWarningMode::strict; compileOptions.warningsAsErrors = false;
+  testProject.targets.front().compileRequirements = {{UsageVisibility::private_, compileOptions}};
   const auto testSerialized = serialize_native_manifest(testProject);
   assert(testSerialized.valid());
   const auto testRoundTrip = parse_native_manifest_text(*testSerialized.text);
@@ -470,6 +474,11 @@ visibility="private"
   assert(testRoundTrip.value->targets.front().systemRequirements.size() == 1);
   assert(testRoundTrip.value->targets.front().systemRequirements.front().visibility == UsageVisibility::private_);
   assert(testRoundTrip.value->targets.front().systemRequirements.front().kind == SystemRequirementKind::threads);
+  assert(testRoundTrip.value->targets.front().compileRequirements.size() == 1);
+  const auto &compileRoundTrip = testRoundTrip.value->targets.front().compileRequirements.front();
+  assert(compileRoundTrip.visibility == UsageVisibility::private_);
+  assert(compileRoundTrip.options.exceptions == false && compileRoundTrip.options.rtti == true && compileRoundTrip.options.pic == false);
+  assert(compileRoundTrip.options.warnings == NativeWarningMode::strict && compileRoundTrip.options.warningsAsErrors == false);
   const auto testSecond = serialize_native_manifest(*testRoundTrip.value);
   assert(testSecond.valid() && testSecond.text == testSerialized.text);
   manifest_tests();

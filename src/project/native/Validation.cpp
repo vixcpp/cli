@@ -349,6 +349,7 @@ namespace vix::cli::project::native
         case vix::engine::native::ProjectValidationCode::invalid_local_use: code = ValidationCode::invalid_local_use; break;
         case vix::engine::native::ProjectValidationCode::invalid_imported_target: code = ValidationCode::invalid_imported_target; break;
         case vix::engine::native::ProjectValidationCode::invalid_system_requirement: code = ValidationCode::invalid_system_requirement; break;
+        case vix::engine::native::ProjectValidationCode::invalid_compile_requirement: code = ValidationCode::invalid_compile_requirement; break;
         }
         add(result, code, issue.subject, issue.message);
       }
@@ -398,6 +399,7 @@ namespace vix::cli::project::native
     case ValidationCode::noncanonical_empty_lock: return "noncanonical_empty_lock";
     case ValidationCode::invalid_imported_target: return "invalid_imported_target";
     case ValidationCode::invalid_system_requirement: return "invalid_system_requirement";
+    case ValidationCode::invalid_compile_requirement: return "invalid_compile_requirement";
     }
     return "unknown_validation_error";
   }

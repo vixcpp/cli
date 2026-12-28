@@ -818,6 +818,9 @@ if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_native_language_requirements
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeLanguageRequirementsCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_language_requirements PROPERTIES TIMEOUT 180)
+  add_test(NAME vix_cli_native_compile_requirements
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeCompileRequirementsCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_native_compile_requirements PROPERTIES TIMEOUT 180)
   add_test(NAME vix_cli_native_imported_library
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeImportedLibraryCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_imported_library PROPERTIES TIMEOUT 240)

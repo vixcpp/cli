@@ -171,6 +171,22 @@ namespace vix::cli::project::native
         if (target.cxxStandard) item.insert("cxx-standard", standard_name(*target.cxxStandard));
         if (target.cStandard) item.insert("c-standard", c_standard_name(*target.cStandard));
         if (target.language) item.insert("language", *target.language == NativeLanguage::c ? "c" : "c++");
+        if (!target.configuredHeaders.empty())
+        {
+          toml::array headers;
+          for (const auto &header : target.configuredHeaders)
+          {
+            toml::table configured;
+            configured.insert("input", header.input);
+            configured.insert("output", header.output);
+            configured.insert("visibility", visibility_name(header.visibility));
+            toml::table values;
+            for (const auto &[key, value] : header.values) values.insert(key, value);
+            configured.insert("values", std::move(values));
+            headers.push_back(std::move(configured));
+          }
+          item.insert("configured-headers", std::move(headers));
+        }
         if (!target.compileRequirements.empty())
         {
           toml::table compile;

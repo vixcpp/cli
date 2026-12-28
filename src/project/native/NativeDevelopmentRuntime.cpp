@@ -1478,7 +1478,8 @@ namespace vix::cli::project::native
         if (!taskResult.stderrEvidence.empty()) output << taskResult.stderrEvidence;
       }
       auto result = success(output.str());
-      if (plan.tasks.empty())
+      if (plan.tasks.empty() && std::none_of(plan.configuredHeaders.begin(), plan.configuredHeaders.end(),
+          [](const auto &header) { return header.written; }))
         result.upToDateTarget = target.value_or(std::string{});
       result.buildConfiguration = plan.configurationIdentity;
       if (target)

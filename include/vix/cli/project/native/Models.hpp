@@ -49,6 +49,7 @@ namespace vix::cli::project::native
   using vix::engine::native::NativeWarningMode;
   using vix::engine::native::NativeCompileOptions;
   using vix::engine::native::NativeCompileRequirement;
+  using vix::engine::native::NativeConfiguredHeader;
   using vix::engine::native::NativeTarget;
   using vix::engine::native::TestRegistration;
   using vix::engine::native::NativeTestKind;

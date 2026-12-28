@@ -350,6 +350,7 @@ namespace vix::cli::project::native
         case vix::engine::native::ProjectValidationCode::invalid_imported_target: code = ValidationCode::invalid_imported_target; break;
         case vix::engine::native::ProjectValidationCode::invalid_system_requirement: code = ValidationCode::invalid_system_requirement; break;
         case vix::engine::native::ProjectValidationCode::invalid_compile_requirement: code = ValidationCode::invalid_compile_requirement; break;
+        case vix::engine::native::ProjectValidationCode::invalid_configured_header: code = ValidationCode::invalid_configured_header; break;
         }
         add(result, code, issue.subject, issue.message);
       }
@@ -400,6 +401,7 @@ namespace vix::cli::project::native
     case ValidationCode::invalid_imported_target: return "invalid_imported_target";
     case ValidationCode::invalid_system_requirement: return "invalid_system_requirement";
     case ValidationCode::invalid_compile_requirement: return "invalid_compile_requirement";
+    case ValidationCode::invalid_configured_header: return "invalid_configured_header";
     }
     return "unknown_validation_error";
   }

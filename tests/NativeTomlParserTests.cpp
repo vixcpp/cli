@@ -461,6 +461,8 @@ visibility="private"
   compileOptions.exceptions = false; compileOptions.rtti = true; compileOptions.pic = false;
   compileOptions.warnings = NativeWarningMode::strict; compileOptions.warningsAsErrors = false;
   testProject.targets.front().compileRequirements = {{UsageVisibility::private_, compileOptions}};
+  testProject.targets.front().configuredHeaders = {{UsageVisibility::private_, "config.in", "public/config.hpp",
+      {{"VALUE", "literal;$<CONFIG> @OTHER@\r\n\"quoted\""}}}};
   const auto testSerialized = serialize_native_manifest(testProject);
   assert(testSerialized.valid());
   const auto testRoundTrip = parse_native_manifest_text(*testSerialized.text);
@@ -479,6 +481,10 @@ visibility="private"
   assert(compileRoundTrip.visibility == UsageVisibility::private_);
   assert(compileRoundTrip.options.exceptions == false && compileRoundTrip.options.rtti == true && compileRoundTrip.options.pic == false);
   assert(compileRoundTrip.options.warnings == NativeWarningMode::strict && compileRoundTrip.options.warningsAsErrors == false);
+  const auto &headerRoundTrip = testRoundTrip.value->targets.front().configuredHeaders.front();
+  assert(headerRoundTrip.visibility == UsageVisibility::private_);
+  assert(headerRoundTrip.input == "config.in" && headerRoundTrip.output == "public/config.hpp");
+  assert(headerRoundTrip.values == testProject.targets.front().configuredHeaders.front().values);
   const auto testSecond = serialize_native_manifest(*testRoundTrip.value);
   assert(testSecond.valid() && testSecond.text == testSerialized.text);
   auto negativeProject = testProject;

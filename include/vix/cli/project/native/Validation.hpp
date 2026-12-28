@@ -58,7 +58,8 @@ namespace vix::cli::project::native
     noncanonical_empty_lock,
     invalid_imported_target,
     invalid_system_requirement,
-    invalid_compile_requirement
+    invalid_compile_requirement,
+    invalid_configured_header
   };
 
   using vix::engine::native::ManifestLocation;

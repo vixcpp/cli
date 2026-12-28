@@ -6880,7 +6880,7 @@ namespace vix::commands::BuildCommand
     out << "  -h, --help                Show this help\n";
     out << "\nAdvanced:\n";
     out << "  -m, --cmake <args...>    Configure arguments for external CMake projects\n";
-    out << "  -e, --emit <kinds>      Emit preprocessed, assembly, object, artifact, dependencies, or link-map\n";
+    out << "  -e, --emit <kinds>      Emit preprocessed, assembly, object, artifact, dependencies, disassembly, or link-map\n";
     out << "                         all selects the four fundamental categories\n";
     out << "  -c, --compiler <args...> Compiler arguments for a source or selected native target\n";
     out << "  -l, --linker <args...>   Linker arguments for the selected native link\n";

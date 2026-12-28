@@ -1559,7 +1559,7 @@ namespace vix::cli::project::native
         if (!taskResult.stderrEvidence.empty()) output << taskResult.stderrEvidence;
       }
       auto result = success(output.str());
-      if (plan.tasks.empty() && preparation.execution.tasksRun == 0 && std::none_of(plan.configuredHeaders.begin(), plan.configuredHeaders.end(),
+      if (plan.tasks.empty() && executed.tasksRun == 0 && preparation.execution.tasksRun == 0 && std::none_of(plan.configuredHeaders.begin(), plan.configuredHeaders.end(),
           [](const auto &header) { return header.written; }) &&
           std::none_of(plan.configuredSources.begin(), plan.configuredSources.end(), [](const auto &source) { return source.written; }))
         result.upToDateTarget = target.value_or(std::string{});

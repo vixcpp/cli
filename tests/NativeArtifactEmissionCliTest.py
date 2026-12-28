@@ -49,7 +49,7 @@ class NativeArtifactEmission(unittest.TestCase):
         return [args for args in map(json.loads, self.log.read_text().splitlines()) if "-o" in args and "-###" not in args]
 
     def outputs(self, text):
-        categories = {"preprocessed", "assembly", "object", "artifact", "dependencies", "link-map"}
+        categories = {"preprocessed", "assembly", "object", "artifact", "dependencies", "link-map", "disassembly"}
         return [(name, Path(path)) for line in text.splitlines() if ": " in line
             for name, path in [line.split(": ", 1)] if name in categories]
 
@@ -88,10 +88,23 @@ class NativeArtifactEmission(unittest.TestCase):
         self.assertFalse((self.root / "executed").exists())
         self.assertTrue(any("-DSELECTED=1" in args and args.index("-O2") > args.index("-O0") for args in self.actual_commands()))
         for arguments in (("-c", "-E", "-e", "object"), ("-c", "-o", "escape", "-e", "object"),
-                          ("-l", "-lm", "-e", "object"), ("-e", "disassembly")):
+                          ("-l", "-lm", "-e", "object")):
             self.invoke("build", self.source.name, *arguments, expected=2)
         self.env["VIX_SELECTED_SDK_PREFIX"] = str(self.fixture / "invalid-sdk")
         self.assertIn("Selected native SDK metadata is unavailable", self.invoke("build", self.source.name, "-e=object", expected=1))
+
+    def test_disassembly_uses_the_published_machine_artifact(self):
+        outputs = self.outputs(self.invoke(self.source.name, "--emit=disassembly"))
+        self.assertEqual([kind for kind, _ in outputs], ["disassembly"])
+        self.assertIn("<main>", outputs[0][1].read_text())
+        self.assertFalse((self.root / "executed").exists(), "machine inspection executed the program")
+        before = len(self.actual_commands())
+        self.invoke("build", self.source.name, "-e", "disassembly")
+        self.assertEqual(len(self.actual_commands()), before)
+        destination = self.root / "disassembly with spaces.txt"
+        self.invoke("build", self.source.name, "-e=disassembly", "-o", destination.name)
+        self.assertIn("<main>", destination.read_text())
+        self.assertFalse((self.root / "executed").exists())
 
     def test_link_map_is_bound_to_a_successful_link(self):
         outputs = self.outputs(self.invoke("build", self.source.name, "-l", "-Wl,--as-needed", "-e", "link-map"))

@@ -688,8 +688,29 @@ namespace vix::cli::project::native
   {
     if (!result.valid()) return result;
     result.cmakeLists.reset();
+    for (const auto &test : project.tests)
+      if (test.kind == NativeTestKind::compile_fail)
+        issue(result, PackageBuildGraphIssueCode::invalid_project, test.name + ".kind",
+            "compile-fail requires native Engine compiler-evidence checks; the CMake compatibility bridge cannot preserve them");
     for (const auto &entry : result.resolvedTargets)
     {
+      const auto unsupported = [&]() -> std::string_view {
+        const auto &target = entry.target;
+        if (!target.sourceGroups.empty()) return "platform source groups";
+        if (!target.configuredHeaders.empty()) return "configured headers";
+        if (!target.compileRequirements.empty()) return "typed compilation requirements";
+        if (target.language) return "explicit compilation language";
+        if (target.cStandard || entry.projectCStandard) return "C standard requirements";
+        if (std::any_of(target.sources.begin(), target.sources.end(), [](const auto &source) {
+              return std::filesystem::path{source}.extension() == ".c";
+            })) return "C sources";
+        if (!target.defaultBuild) return "default-build selection";
+        if (!target.requiresFeatures.empty() || !target.featureUses.empty()) return "unresolved feature selection";
+        return {};
+      }();
+      if (!unsupported.empty())
+        issue(result, PackageBuildGraphIssueCode::invalid_project, entry.buildName,
+            "CMake compatibility projection cannot preserve " + std::string{unsupported} + "; use the native Engine backend");
       if (!entry.target.localUses.empty())
         issue(result, PackageBuildGraphIssueCode::invalid_project, entry.buildName,
             "resolved native target retains unresolved local target uses; resolve workspace edges before projecting the graph");

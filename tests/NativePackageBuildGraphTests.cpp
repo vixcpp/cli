@@ -394,6 +394,54 @@ namespace
         local.issues.front().message.find("workspace-aware") != std::string::npos);
   }
 
+  void unsupported_cmake_projection_fails_explicitly()
+  {
+    TempRoot temporary;
+    const auto root = temporary.path / "bridge-capabilities";
+    write(root / "main.cpp", "int main(){return 0;}\n");
+    write(root / "main.c", "int main(void){return 0;}\n");
+    write(root / "extra.cpp", "int extra(){return 41;}\n");
+    write(root / "config.in", "#define VALUE @VALUE@\n");
+    NativeProject project; project.format = 2; project.name = "bridge-capabilities";
+    NativeTarget app; app.name = "app"; app.sources = {"main.cpp"}; project.targets = {app};
+    Lockfile lock; lock.rootRequirementsDigest = project_requirements_digest(project);
+    const auto rejected = [&](NativeProject value, std::string_view reason) {
+      const auto graph = resolve_package_build_graph(value, root, lock, {});
+      assert(graph.valid()); // This is a supported native model, not bad TOML.
+      const auto projection = generate_package_build_graph(value, graph, vix::engine::SanitizerMode::None);
+      assert(!projection.valid() && !projection.cmakeLists && std::any_of(projection.issues.begin(), projection.issues.end(), [&](const auto &item) {
+        return item.code == PackageBuildGraphIssueCode::invalid_project && item.message.find(reason) != std::string::npos &&
+            item.message.find("native Engine") != std::string::npos;
+      }));
+    };
+    auto negative = project;
+    negative.targets.front().defaultBuild = false;
+    negative.tests = {{"negative", "app"}};
+    negative.tests.front().kind = NativeTestKind::compile_fail;
+    negative.tests.front().expectedDiagnostic = "required source error";
+    rejected(negative, "compile-fail");
+    auto conditional = project;
+    conditional.targets.front().sourceGroups = {{{"extra.cpp"}, {NativeOperatingSystem::linux_}, {}}};
+    rejected(conditional, "source groups");
+    auto configured = project;
+    configured.targets.front().configuredHeaders = {{UsageVisibility::private_, "config.in", "config.hpp", {{"VALUE", "41"}}}};
+    rejected(configured, "configured headers");
+    auto policy = project;
+    NativeCompileOptions options; options.exceptions = false;
+    policy.targets.front().compileRequirements = {{UsageVisibility::private_, options}};
+    rejected(policy, "compilation requirements");
+    auto explicitLanguage = project; explicitLanguage.targets.front().language = NativeLanguage::cxx;
+    rejected(explicitLanguage, "compilation language");
+    auto cMinimum = project; cMinimum.cStandard = CStandard::c11;
+    rejected(cMinimum, "C standard");
+    auto cSource = project; cSource.targets.front().sources = {"main.c"};
+    rejected(cSource, "C sources");
+    auto selected = project; selected.targets.front().defaultBuild = false;
+    rejected(selected, "default-build");
+    const auto compatible = generate_package_build_graph(project, root, lock, {});
+    assert(compatible.valid() && compatible.cmakeLists);
+  }
+
   void literal_test_registration_bridge()
   {
     TempRoot temporary;
@@ -477,4 +525,5 @@ int main()
   integration_and_failure_tests();
   literal_test_registration_bridge();
   native_feature_projects_and_exports();
+  unsupported_cmake_projection_fails_explicitly();
 }

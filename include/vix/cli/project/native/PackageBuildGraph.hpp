@@ -89,6 +89,8 @@ namespace vix::cli::project::native
 
   // Project an already verified graph for the bounded CMake compatibility
   // route. Backend selection and generation must consume one resolved graph.
+  // Unsupported native semantics fail explicitly; they are never dropped to
+  // produce an apparently successful compatibility configuration.
   [[nodiscard]] PackageBuildGraphResult generate_package_build_graph(
     const NativeProject &project, PackageBuildGraphResult resolved,
     vix::engine::SanitizerMode diagnosticMode);

@@ -1,4 +1,4 @@
-"""Thread requirements propagate through local workspace targets without an SDK."""
+"""Toolchain system requirements propagate without an SDK or package provider."""
 import os
 from pathlib import Path
 import shutil
@@ -12,6 +12,48 @@ VIX = str(Path(sys.argv.pop(1)).resolve())
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "native backend currently supports Linux")
 class NativeSystemRequirements(unittest.TestCase):
+    def test_math_link_requirement_from_a_workspace_interface(self):
+        compiler = shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory(prefix="vix-math-system-") as temporary:
+            root = Path(temporary)
+            (root / "api").mkdir()
+            (root / "app").mkdir()
+            (root / "vix.toml").write_text('format=2\n[project]\nname="math-workspace"\n'
+                '[[workspace.members]]\nname="api"\npath="api"\n'
+                '[[workspace.members]]\nname="app"\npath="app"\n')
+            api = 'format=2\n[project]\nname="math-api"\n[[targets]]\nname="math"\nkind="interface"\nsystem={interface=["math"]}\n'
+            (root / "api/vix.toml").write_text(api)
+            (root / "app/vix.toml").write_text('format=2\n[project]\nname="math-consumer"\n'
+                '[[targets]]\nname="app"\nkind="executable"\nsources=["main.c"]\n'
+                '[[targets.local-uses]]\nmember="api"\ntarget="math"\nvisibility="private"\n'
+                '[[tests]]\nname="math-consumer"\ntarget="app"\n')
+            (root / "app/main.c").write_text('#include <math.h>\n#include <stdio.h>\nvolatile double input=0.5;\n'
+                'int main(void){double x=sin(input);puts(x>0.47&&x<0.49?"math=41":"wrong");return x>0.47&&x<0.49?0:1;}\n')
+            environment = dict(os.environ, HOME=str(root / "home"), XDG_CACHE_HOME=str(root / "cache"),
+                CC=compiler, CXX=str(root / "missing-unused-cxx"), CFLAGS="", CXXFLAGS="", CPPFLAGS="", LDFLAGS="",
+                VIX_SELECTED_SDK_PREFIX=str(root / "no-sdk"), NO_COLOR="1", DEBUGINFOD_URLS="")
+            environment.pop("VIX_NATIVE_ENGINE_PLANNER", None)
+
+            def command(*arguments, expected=0):
+                result = subprocess.run([VIX, *arguments], cwd=root, env=environment,
+                    capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                return result.stdout + result.stderr
+
+            command("build", "-r", "--verbose")
+            self.assertIn("math=41", command("run", "app::app", "-r", "--diagnostics=off"))
+            self.assertIn("1 passed, 0 failed", command("test", "-r", "--diagnostics=off"))
+            self.assertIn("Up to date", command("build", "-r"))
+            (root / "api/vix.toml").write_text(api.replace('system={interface=["math"]}', ''))
+            failed = command("build", "-r", "--verbose", expected=1)
+            self.assertNotIn("Compiling ", failed)
+            self.assertIn("sin", failed)
+            self.assertIn("undefined", failed)
+            (root / "api/vix.toml").write_text(api)
+            self.assertIn("Up to date", command("build", "-r"))
+            self.assertIn("math=41", command("run", "app::app", "-r", "--diagnostics=off"))
+
     def test_thread_requirement_propagates_across_workspace_members(self):
         tested = 0
         for compiler in (shutil.which("g++"), shutil.which("clang++")):

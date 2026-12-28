@@ -404,7 +404,8 @@ namespace
     project.format = 2; project.name = "literal-tests";
     NativeTarget app;
     app.name = "app"; app.sources = {"main.cpp"};
-    app.systemRequirements = {{UsageVisibility::private_, SystemRequirementKind::threads}};
+    app.systemRequirements = {{UsageVisibility::private_, SystemRequirementKind::threads},
+        {UsageVisibility::private_, SystemRequirementKind::math}};
     project.targets = {app};
     const auto marker = temporary.path / "observation";
     project.tests = {{"literal", "app", {"with space", "", "$<CONFIG>;literal", "\nleading", "quote\"backslash\\]]", "${VIX_TEST_PROGRAM}", "\\${VIX_TEST_PROGRAM}"},
@@ -415,6 +416,7 @@ namespace
     assert(graph.valid() && graph.cmakeLists);
     assert(graph.cmakeLists->find("find_package(Threads REQUIRED)") != std::string::npos);
     assert(graph.cmakeLists->find("target_link_libraries(app PRIVATE Threads::Threads)") != std::string::npos);
+    assert(graph.cmakeLists->find("if (UNIX)\n  target_link_libraries(app PRIVATE m)\nendif()") != std::string::npos);
     write(root / "CMakeLists.txt", *graph.cmakeLists);
     const auto build = temporary.path / "build";
     const auto run = [&](std::vector<std::string> arguments) {

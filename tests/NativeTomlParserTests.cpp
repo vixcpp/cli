@@ -456,7 +456,8 @@ visibility="private"
       {{"VIX_TEST_EMPTY", ""}, {"VIX_TEST_VALUE", "\nliteral;$<CONFIG>"}}}};
   testProject.tests.front().timeout = std::chrono::milliseconds{1500};
   testProject.tests.front().expectedExitCode = 17;
-  testProject.targets.front().systemRequirements = {{UsageVisibility::private_, SystemRequirementKind::threads}};
+  testProject.targets.front().systemRequirements = {{UsageVisibility::private_, SystemRequirementKind::threads},
+      {UsageVisibility::private_, SystemRequirementKind::math}};
   NativeCompileOptions compileOptions;
   compileOptions.exceptions = false; compileOptions.rtti = true; compileOptions.pic = false;
   compileOptions.warnings = NativeWarningMode::strict; compileOptions.warningsAsErrors = false;
@@ -480,9 +481,10 @@ visibility="private"
   assert(testRoundTrip.value->tests.front().environment == testProject.tests.front().environment);
   assert(testRoundTrip.value->tests.front().timeout == testProject.tests.front().timeout);
   assert(testRoundTrip.value->tests.front().expectedExitCode == 17);
-  assert(testRoundTrip.value->targets.front().systemRequirements.size() == 1);
+  assert(testRoundTrip.value->targets.front().systemRequirements.size() == 2);
   assert(testRoundTrip.value->targets.front().systemRequirements.front().visibility == UsageVisibility::private_);
   assert(testRoundTrip.value->targets.front().systemRequirements.front().kind == SystemRequirementKind::threads);
+  assert(testRoundTrip.value->targets.front().systemRequirements.back().kind == SystemRequirementKind::math);
   assert(testRoundTrip.value->targets.front().compileRequirements.size() == 1);
   const auto &compileRoundTrip = testRoundTrip.value->targets.front().compileRequirements.front();
   assert(compileRoundTrip.visibility == UsageVisibility::private_);

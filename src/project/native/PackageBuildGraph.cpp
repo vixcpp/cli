@@ -248,6 +248,9 @@ namespace vix::cli::project::native
         if (requirement.kind == SystemRequirementKind::threads)
           out << "target_link_libraries(" << generatedName << " " << visibility_name(requirement.visibility)
               << " Threads::Threads)\n";
+        else if (requirement.kind == SystemRequirementKind::math)
+          out << "if (UNIX)\n  target_link_libraries(" << generatedName << " " << visibility_name(requirement.visibility)
+              << " m)\nendif()\n";
 
       if (diagnosticMode != vix::engine::SanitizerMode::None)
       {

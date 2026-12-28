@@ -838,7 +838,9 @@ namespace vix::cli::project::native
           // The program path is supplied at invocation, so the adapter is
           // configuration independent. Keep it in CMake's private namespace.
           const auto filename = "CMakeFiles/vix-native-tests/" + sha256_hex(test.name + "\n" + test.target) + ".cmake";
-          std::string script{"execute_process(COMMAND \"${VIX_TEST_PROGRAM}\""};
+          std::string script{"execute_process(COMMAND"};
+          for (const auto &argument : test.runner) script += " " + script_test_argument(argument);
+          script += " \"${VIX_TEST_PROGRAM}\"";
           for (const auto &argument : test.arguments) script += " " + script_test_argument(argument);
           if (test.timeout && test.timeout->count() > 0) script += " TIMEOUT " + test_seconds(*test.timeout);
           script += " RESULT_VARIABLE observed)\nif(NOT observed STREQUAL \"" +
@@ -868,6 +870,7 @@ namespace vix::cli::project::native
             out << literal_test_argument(name + "=" + value) << " ";
           out << "-- ";
         }
+        for (const auto &argument : test.runner) out << literal_test_argument(argument) << " ";
         out << "$<TARGET_FILE:" << test.target << ">";
         for (const auto &argument : test.arguments)
           out << " " << literal_test_argument(argument);

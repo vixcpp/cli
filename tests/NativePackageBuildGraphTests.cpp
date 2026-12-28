@@ -442,7 +442,7 @@ namespace
     assert(compatible.valid() && compatible.cmakeLists);
   }
 
-  void literal_test_registration_bridge()
+  void literal_test_registration_bridge(const fs::path &testRunner)
   {
     TempRoot temporary;
     const auto root = temporary.path / "literal-tests";
@@ -517,13 +517,40 @@ namespace
     generate(); const auto expired = rejected_test("timeout");
     assert(expired.find("validated inputs before waiting") != std::string::npos);
     assert(!fs::exists(marker));
+    project.tests.front().environment.pop_back();
+    project.tests.front().timeout = std::chrono::seconds{5};
+    project.tests.front().runner = {testRunner.string(), "--fixture-runner", "runner; $<CONFIG> with space"};
+    for (const int expected : {0, 17})
+    {
+      project.tests.front().expectedExitCode = expected;
+      for (auto &[name, value] : project.tests.front().environment)
+        if (name == "VIX_TEST_EXIT") value = std::to_string(expected);
+      fs::remove(marker);
+      generate();
+      run({VIX_PACKAGE_BUILD_CTEST_COMMAND, "--test-dir", build.string(), "-C", "Release", "--output-on-failure"});
+      assert(read(marker) == "observed all test arguments and environment\n");
+    }
+    project.tests.front().runner = {"/vix-test-runner-that-does-not-exist"};
+    project.tests.front().expectedExitCode = 127;
+    fs::remove(marker); generate(); rejected_test("Expected exit 127");
+    assert(!fs::exists(marker));
   }
 }
 
-int main()
+int main(int argc, char **argv)
 {
+  if (argc > 1)
+  {
+    if (argc < 4 || std::string_view{argv[1]} != "--fixture-runner" ||
+        std::string_view{argv[2]} != "runner; $<CONFIG> with space") return 222;
+    vix::engine::process::Command command;
+    command.argv.assign(argv + 3, argv + argc);
+    const auto observed = vix::engine::process::execute(command);
+    std::cout << observed.output;
+    return observed.started ? observed.exitCode : 223;
+  }
   integration_and_failure_tests();
-  literal_test_registration_bridge();
+  literal_test_registration_bridge(fs::absolute(argv[0]));
   native_feature_projects_and_exports();
   unsupported_cmake_projection_fails_explicitly();
 }

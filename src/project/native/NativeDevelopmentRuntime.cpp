@@ -8,6 +8,7 @@
 #include <vix/cli/project/native/NativeBuildPlanner.hpp>
 #include <vix/cli/build/CompilationPolicy.hpp>
 #include <vix/engine/NativeLinkOptions.hpp>
+#include <vix/engine/NativeTestInvocation.hpp>
 #include <vix/engine/CompileCommands.hpp>
 #include <vix/cli/project/native/CanonicalHash.hpp>
 
@@ -1830,6 +1831,11 @@ namespace vix::cli::project::native
     if (selected.empty())
       return success("No tests matched the selected filter.\n");
 
+    if (diagnosticMode != vix::engine::SanitizerMode::None &&
+        std::any_of(selected.begin(), selected.end(), [](const auto *test) { return !test->runner.empty(); }))
+      return failure("native test runners require a configuration without a sanitizer; runner instrumentation and report provenance are not established", 2,
+          NativeDevelopmentErrorCode::invalid_test_registration);
+
     if (const auto error = native_link_environment_error()) return *error;
 
     if (hooks && hooks->execute && !hooks->executeCommand &&
@@ -1942,8 +1948,7 @@ namespace vix::cli::project::native
       taskIds.push_back(id.str());
       vix::engine::BuildTask task;
       task.id = taskIds.back();
-      std::vector<std::string> argv{artifacts.at(selected[index]->target).string()};
-      argv.insert(argv.end(), selected[index]->arguments.begin(), selected[index]->arguments.end());
+      auto argv = vix::engine::native::make_native_test_arguments(*selected[index], artifacts.at(selected[index]->target));
       auto command = execution_command(std::move(argv),
                                        workingDirectories.at(selected[index]->target), diagnosticMode,
                                        selected[index]->environment);

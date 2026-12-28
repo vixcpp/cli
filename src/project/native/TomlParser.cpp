@@ -362,6 +362,7 @@ namespace vix::cli::project::native
         if (test.timeout) item.insert("timeout-ms", static_cast<std::int64_t>(test.timeout->count()));
         if (test.expectedExitCode != 0) item.insert("expected-exit-code", test.expectedExitCode);
         if (!test.arguments.empty()) item.insert("arguments", string_array(test.arguments));
+        if (!test.runner.empty()) item.insert("runner", string_array(test.runner));
         if (!test.environment.empty())
         {
           toml::table environment;

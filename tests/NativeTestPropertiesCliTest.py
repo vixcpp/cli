@@ -16,6 +16,104 @@ VALUE = '\n; $<CONFIG> [[ ]] " \\ ${VIX_TEST_PROGRAM}'
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "native backend currently supports Linux")
 class NativeTestProperties(unittest.TestCase):
+    def test_runner_wraps_the_real_target_and_preserves_execution_policy(self):
+        compiler = shutil.which("g++") or shutil.which("clang++")
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory(prefix="vix-native-test-runner-") as temporary:
+            base = Path(temporary)
+            root, member = base / "workspace", base / "workspace/member"
+            member.mkdir(parents=True)
+            (root / "vix.toml").write_text('format=2\n[project]\nname="runner-workspace"\n'
+                '[[workspace.members]]\nname="member"\npath="member"\n')
+            shutil.copyfile(FIXTURE, member / "main.cpp")
+            marker, runner_marker = base / "child-observed", base / "runner-observed"
+            prefix = 'runner; $<CONFIG> "with space"'
+            script = ('import os,sys,time,subprocess\nfrom pathlib import Path\n'
+                'if sys.argv[1] != ' + repr(prefix) + ': sys.exit(91)\n'
+                'if Path.cwd().resolve() != Path(__file__).parent.resolve(): sys.exit(92)\n'
+                'Path(os.environ["RUNNER_OBSERVATION"]).write_text("runner reached\\n")\n'
+                'print("RUNNER_REACHED",flush=True)\n'
+                'if os.environ.get("VIX_RUNNER_WAIT") == "yes": time.sleep(30)\n'
+                'sys.exit(subprocess.run(sys.argv[2:]).returncode)\n')
+            (member / "runner.py").write_text(script)
+            tools = base / "host-tools"
+            tools.mkdir()
+            (tools / "vix-fixture-python").symlink_to(sys.executable)
+            environment = dict(os.environ, CXX=compiler, CXXFLAGS="", CPPFLAGS="", LDFLAGS="",
+                HOME=str(base / "home"), XDG_CACHE_HOME=str(base / "cache"),
+                VIX_SELECTED_SDK_PREFIX=str(base / "no-sdk"), NO_COLOR="1", DEBUGINFOD_URLS="")
+            environment.pop("VIX_NATIVE_ENGINE_PLANNER", None)
+            def registration(expected=17, actual=17, wait=False, missing=False, bare=False):
+                program = "vix-fixture-python" if bare else sys.executable
+                runner = [str(base / "does-not-exist")] if missing else [program, "runner.py", prefix]
+                values = dict(VIX_TEST_VALUE=VALUE, VIX_TEST_EMPTY="", VIX_TEST_MARKER=str(marker),
+                    VIX_TEST_EXIT=str(actual), RUNNER_OBSERVATION=str(runner_marker))
+                if wait:
+                    values["VIX_RUNNER_WAIT"] = "yes"
+                if bare:
+                    values["PATH"] = str(tools)
+                fields = ','.join(name + '=' + json.dumps(value) for name, value in values.items())
+                (member / "vix.toml").write_text('format=2\n[project]\nname="runner-member"\n'
+                    '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n'
+                    '[[tests]]\nname="wrapped"\ntarget="app"\nrunner=' + json.dumps(runner) + '\narguments=' +
+                    json.dumps(ARGUMENTS) + '\nenvironment={' + fields + '}\nexpected-exit-code=' + str(expected) +
+                    '\ntimeout-ms=' + ('1000' if wait else '5000') + '\n')
+            def command(*arguments, expected=0, env=None):
+                result = subprocess.run([VIX, *arguments], cwd=root, env=env or environment,
+                    capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                return result.stdout + result.stderr
+            registration()
+            self.assertIn("member::wrapped", command("test", "--list", env=dict(environment, CXX="/missing-unused-compiler")))
+            for profile in ((), ("-r",)):
+                for repetition in range(2):
+                    marker.unlink(missing_ok=True)
+                    runner_marker.unlink(missing_ok=True)
+                    observed = command("test", *profile, "--diagnostics=off", "--verbose")
+                    self.assertIn("1 passed, 0 failed", observed)
+                    self.assertEqual(runner_marker.read_text(), "runner reached\n")
+                    self.assertEqual(marker.read_text(), "observed all test arguments and environment\n")
+                    if repetition:
+                        self.assertNotIn("Compiling ", observed)
+                        self.assertNotIn("Linking ", observed)
+            registration(bare=True)
+            selected_runner = command("test", "-r", "--diagnostics=off", "--verbose")
+            self.assertIn("1 passed, 0 failed", selected_runner)
+            self.assertNotIn("Compiling ", selected_runner)
+            self.assertNotIn("Linking ", selected_runner)
+            registration(expected=18)
+            wrong = command("test", "-r", "--diagnostics=off", expected=1)
+            self.assertIn("exit 17, expected 18", wrong)
+            self.assertNotIn("Compiling ", wrong)
+            registration(expected=0, wait=True)
+            marker.unlink(missing_ok=True)
+            runner_marker.unlink(missing_ok=True)
+            expired = command("test", "-r", "--diagnostics=off", expected=1)
+            self.assertIn("time limit exceeded", expired)
+            self.assertEqual(runner_marker.read_text(), "runner reached\n")
+            self.assertFalse(marker.exists())
+            registration(expected=127, missing=True)
+            runner_marker.unlink(missing_ok=True)
+            missing = command("test", "-r", "--diagnostics=off", expected=2)
+            self.assertIn("native test process observation was incomplete", missing)
+            self.assertFalse(marker.exists())
+            self.assertFalse(runner_marker.exists())
+            registration()
+            recovered = command("test", "-r", "--diagnostics=off", "--verbose")
+            self.assertIn("1 passed, 0 failed", recovered)
+            self.assertNotIn("Compiling ", recovered)
+            self.assertNotIn("Linking ", recovered)
+            refused = command("test", "-r", "--asan", expected=2, env=dict(environment, CXX="/missing-unused-compiler"))
+            self.assertIn("runner instrumentation and report provenance", refused)
+            marker.unlink(missing_ok=True)
+            runner_marker.unlink(missing_ok=True)
+            direct_env = dict(environment, VIX_TEST_VALUE=VALUE, VIX_TEST_EMPTY="", VIX_TEST_MARKER=str(marker),
+                VIX_TEST_EXIT="17", RUNNER_OBSERVATION=str(runner_marker))
+            command("run", "member::app", "-r", "--diagnostics=off", "--", *ARGUMENTS, expected=17, env=direct_env)
+            self.assertFalse(runner_marker.exists(), "test runner was implicitly applied to vix run")
+            self.assertEqual(marker.read_text(), "observed all test arguments and environment\n")
+            self.assertIn("Up to date", command("build", "member::app", "-r"))
+
     def test_member_tests_receive_arguments_and_isolated_environment(self):
         tested = 0
         for compiler in (shutil.which("g++"), shutil.which("clang++")):

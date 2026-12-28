@@ -456,6 +456,7 @@ visibility="private"
       {{"VIX_TEST_EMPTY", ""}, {"VIX_TEST_VALUE", "\nliteral;$<CONFIG>"}}}};
   testProject.tests.front().timeout = std::chrono::milliseconds{1500};
   testProject.tests.front().expectedExitCode = 17;
+  testProject.tests.front().runner = {"runner with spaces", "literal;$<CONFIG>", ""};
   testProject.targets.front().systemRequirements = {{UsageVisibility::private_, SystemRequirementKind::threads},
       {UsageVisibility::private_, SystemRequirementKind::math}};
   NativeCompileOptions compileOptions;
@@ -481,6 +482,7 @@ visibility="private"
   assert(testRoundTrip.value->tests.front().environment == testProject.tests.front().environment);
   assert(testRoundTrip.value->tests.front().timeout == testProject.tests.front().timeout);
   assert(testRoundTrip.value->tests.front().expectedExitCode == 17);
+  assert(testRoundTrip.value->tests.front().runner == testProject.tests.front().runner);
   assert(testRoundTrip.value->targets.front().systemRequirements.size() == 2);
   assert(testRoundTrip.value->targets.front().systemRequirements.front().visibility == UsageVisibility::private_);
   assert(testRoundTrip.value->targets.front().systemRequirements.front().kind == SystemRequirementKind::threads);
@@ -520,6 +522,7 @@ visibility="private"
   const auto absentMemberParsed = parse_native_manifest_text(*absentMemberText.text);
   assert(absentMemberParsed.valid() && !absentMemberParsed.value->members.front().features);
   auto negativeProject = testProject;
+  negativeProject.tests.front().runner.clear();
   negativeProject.targets.front().defaultBuild = false;
   negativeProject.targets.front().sourceGroups.clear(); // This registration checks one unconditional source.
   negativeProject.tests.front().kind = NativeTestKind::compile_fail;

@@ -235,6 +235,20 @@ namespace
     const auto collision = generate_package_build_graph(collidingProject, projectRoot, lock, materialized);
     assert(collision.valid()); // Root/package local names are separate namespaces.
 
+    auto invalidRoot = *appManifest.value;
+    invalidRoot.name.clear();
+    invalidRoot.targets.front().definitions.push_back({UsageVisibility::private_, {"-DINVALID"}});
+    const auto constraints = validate_native_project(invalidRoot);
+    assert(!constraints.valid() && constraints.issues.size() >= 2);
+    const auto rejectedRoot = resolve_package_build_graph(invalidRoot, projectRoot, lock, materialized);
+    assert(!rejectedRoot.valid() && rejectedRoot.issues.size() == constraints.issues.size());
+    for (std::size_t index = 0; index < constraints.issues.size(); ++index)
+    {
+      assert(rejectedRoot.issues[index].code == PackageBuildGraphIssueCode::invalid_project);
+      assert(rejectedRoot.issues[index].subject == constraints.issues[index].subject);
+      assert(rejectedRoot.issues[index].message == constraints.issues[index].message);
+    }
+
     NativeTarget importedTarget;
     importedTarget.name = "missing-import";
     importedTarget.kind = TargetKind::static_library;

@@ -115,6 +115,11 @@ namespace vix::cli::project::native
       return names;
     }
 
+    std::string package_graph_issue_message(const PackageBuildGraphIssue &issue)
+    {
+      return issue.subject.empty() ? issue.message : issue.message + "; field: " + issue.subject;
+    }
+
     NativeDevelopmentResult failure(std::string message, int exitCode = 1,
                                     NativeDevelopmentErrorCode error = NativeDevelopmentErrorCode::project_error,
                                     std::optional<project::ProjectError> projectError = std::nullopt,
@@ -712,7 +717,7 @@ namespace vix::cli::project::native
                                         prepared.packages, diagnosticMode);
       if (!graph.valid())
       {
-        diagnostic = graph.issues.empty() ? "native package build graph is invalid" : graph.issues.front().message;
+        diagnostic = graph.issues.empty() ? "native package build graph is invalid" : package_graph_issue_message(graph.issues.front());
         return std::nullopt;
       }
       const auto generatedCMake = prepared.sourceRoot / "CMakeLists.txt";
@@ -1028,14 +1033,17 @@ namespace vix::cli::project::native
       NativeProject parsed{std::move(document.value->project)};
       const bool workspaceDeclared = !parsed.members.empty() || std::any_of(parsed.targets.begin(), parsed.targets.end(),
           [](const auto &target) { return !target.localUses.empty(); });
+      // Validate declarations before acquiring or materializing dependencies.
+      // The graph resolver also validates its independent public inputs.
+      const auto declarations = validate_native_project(parsed);
+      if (!declarations.valid())
+      {
+        const auto &constraint = declarations.issues.front();
+        error = failure(constraint.message + "; field: " + constraint.subject, 2);
+        return std::nullopt;
+      }
       if (vix::engine::native::has_native_feature_configuration(parsed))
       {
-        const auto declarations = validate_native_project(parsed);
-        if (!declarations.valid())
-        {
-          error = failure(declarations.issues.front().subject + ": " + declarations.issues.front().message, 2);
-          return std::nullopt;
-        }
         if (!workspaceDeclared)
         {
           auto configured = vix::engine::native::configure_native_features(parsed);
@@ -1130,7 +1138,7 @@ namespace vix::cli::project::native
       if (!graph.valid())
       {
         decision.error = failure(graph.issues.empty() ? "verified native package graph is invalid" :
-                                 graph.issues.front().message, 2);
+                                 package_graph_issue_message(graph.issues.front()), 2);
         return decision;
       }
       NativeBuildPlan configurationObservation;

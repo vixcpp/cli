@@ -293,8 +293,8 @@ namespace vix::cli::project::native
     const auto projectValidation = validate_native_project(project);
     if (!projectValidation.valid())
     {
-      issue(result, PackageBuildGraphIssueCode::invalid_project, project.name,
-        "native project semantic validation failed");
+      for (const auto &constraint : projectValidation.issues)
+        issue(result, PackageBuildGraphIssueCode::invalid_project, constraint.subject, constraint.message);
       return result;
     }
     if (!project.members.empty())

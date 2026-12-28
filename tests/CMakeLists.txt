@@ -830,6 +830,9 @@ if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_native_ipo
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeInterproceduralOptimizationCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_ipo PROPERTIES TIMEOUT 180)
+  add_test(NAME vix_cli_native_generator_stdout
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeGeneratorStdoutCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_native_generator_stdout PROPERTIES TIMEOUT 120)
   add_test(NAME vix_cli_native_artifact_emission
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeArtifactEmissionCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_artifact_emission PROPERTIES TIMEOUT 120)

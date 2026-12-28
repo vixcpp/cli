@@ -421,6 +421,56 @@ sources=["main.cpp"]
         self.assertIn("Up to date", self.build("app").stdout)
         self.assertIn("Up to date", self.build("static_app").stdout)
 
+    def test_private_shared_inputs_survive_independent_dependency_builds(self):
+        self.environment["LD_LIBRARY_PATH"] = ""
+        (self.project / "vix.toml").write_text(
+            'format=1\n[project]\nname="shared-private-inputs"\n'
+            '[[targets]]\nname="base"\nkind="shared"\nsources=["base.cpp"]\n'
+            '[[targets]]\nname="middle"\nkind="shared"\nsources=["middle.cpp"]\nuses={private=["base"]}\n'
+            '[[targets]]\nname="upper"\nkind="shared"\nsources=["upper.cpp"]\nuses={private=["middle"]}\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\nuses={private=["upper"]}\n')
+        base = self.project / "base.cpp"
+        base.write_text('int base(){return 41;} int extra(){return 0;}\n')
+        (self.project / "middle.cpp").write_text('int base();int extra();int middle(){return base()+extra();}\n')
+        (self.project / "upper.cpp").write_text('int middle();int upper(){return middle();}\n')
+        (self.project / "main.cpp").write_text('#include <cstdio>\nint upper();int main(){std::printf("%d\\n",upper());}\n')
+        self.build()
+        self.assertEqual(self.output(), "41")
+        middle = self.artifact("libmiddle.so")
+        upper = self.artifact("libupper.so")
+        original_middle, original_upper = self.digest(middle), self.digest(upper)
+        self.replace_preserving_time(base, "41", "42")
+        self.build("middle")
+        self.build("upper")
+        self.assertEqual((self.digest(middle), self.digest(upper)), (original_middle, original_upper))
+        updated = self.build()
+        self.assertIn("Linking app", updated.stdout)
+        self.assertNotIn("Compiling ", updated.stdout)
+        self.assertEqual(self.output(), "42")
+        self.assertIn("Up to date", self.build().stdout)
+        executable = self.digest(self.artifact("app"))
+        self.replace_preserving_time(base, "extra", "spare")
+        for target in ("middle", "upper"):
+            attempted = subprocess.run([VIX, "build", target, "-r"], cwd=self.project,
+                                       env=self.environment, capture_output=True, text=True, timeout=90)
+            if attempted.returncode:
+                self.assertIn("extra", attempted.stdout + attempted.stderr)
+                break  # A stricter linker may reject the broken shared target itself.
+        else:
+            # The removed export changes middle's undefined symbol type;
+            # the executable's direct shared input nevertheless stays identical.
+            self.assertEqual(self.digest(upper), original_upper)
+            for _ in range(2):
+                failed = self.build(expected=1)
+                self.assertIn("extra", failed.stdout + failed.stderr)
+                self.assertNotIn("Compiling ", failed.stdout)
+                self.assertEqual(self.digest(self.artifact("app")), executable)
+        self.replace_preserving_time(base, "spare", "extra")
+        self.replace_preserving_time(base, "42", "41")
+        self.build()
+        self.assertEqual(self.output(), "41")
+        self.assertIn("Up to date", self.build().stdout)
+
     def test_compile_failure_then_cached_restore_relinks(self):
         self.write_executable()
         header = self.project / "value.hpp"

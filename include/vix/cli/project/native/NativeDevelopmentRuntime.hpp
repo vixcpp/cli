@@ -57,6 +57,11 @@ namespace vix::cli::project::native
     std::string errorMessage;
     bool timedOut{false};
     int expectedExitCode{0};
+    // Compile checks retain the actual compiler status. Acceptance also
+    // requires the Engine-validated source diagnostic, beyond the exit code.
+    bool compileCheck{false};
+    bool acceptedCompileCheck{false};
+    std::string compileCheckFailure;
   };
 
   struct NativeDevelopmentResult

@@ -51,6 +51,7 @@ namespace vix::cli::project::native
   using vix::engine::native::NativeCompileRequirement;
   using vix::engine::native::NativeTarget;
   using vix::engine::native::TestRegistration;
+  using vix::engine::native::NativeTestKind;
 
   // Compatibility wrapper keeps frontend provider validation overloads apart
   // from Engine structural validation. All data lives in the common model.

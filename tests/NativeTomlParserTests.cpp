@@ -481,6 +481,20 @@ visibility="private"
   assert(compileRoundTrip.options.warnings == NativeWarningMode::strict && compileRoundTrip.options.warningsAsErrors == false);
   const auto testSecond = serialize_native_manifest(*testRoundTrip.value);
   assert(testSecond.valid() && testSecond.text == testSerialized.text);
+  auto negativeProject = testProject;
+  negativeProject.targets.front().defaultBuild = false;
+  negativeProject.tests.front().kind = NativeTestKind::compile_fail;
+  negativeProject.tests.front().arguments.clear();
+  negativeProject.tests.front().expectedDiagnostic = "literal marker";
+  negativeProject.tests.front().expectedExitCode = 0; // Omitted means any ordinary nonzero exit.
+  const auto negativeSerialized = serialize_native_manifest(negativeProject);
+  assert(negativeSerialized.valid());
+  const auto negativeRoundTrip = parse_native_manifest_text(*negativeSerialized.text);
+  assert(negativeRoundTrip.valid());
+  assert(!negativeRoundTrip.value->targets.front().defaultBuild);
+  assert(negativeRoundTrip.value->tests.front().kind == NativeTestKind::compile_fail);
+  assert(negativeRoundTrip.value->tests.front().expectedDiagnostic == "literal marker");
+  assert(negativeRoundTrip.value->tests.front().expectedExitCode == 0);
   manifest_tests();
   contract_tests();
   lock_tests();

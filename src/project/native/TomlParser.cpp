@@ -166,6 +166,7 @@ namespace vix::cli::project::native
         toml::table item;
         item.insert("name", target.name);
         item.insert("kind", target_kind_name(target.kind));
+        if (!target.defaultBuild) item.insert("default-build", false);
         if (!target.sources.empty()) item.insert("sources", string_array(target.sources));
         if (target.cxxStandard) item.insert("cxx-standard", standard_name(*target.cxxStandard));
         if (target.cStandard) item.insert("c-standard", c_standard_name(*target.cStandard));
@@ -291,6 +292,8 @@ namespace vix::cli::project::native
         toml::table item;
         item.insert("name", test.name);
         item.insert("target", test.target);
+        if (test.kind == NativeTestKind::compile_fail) item.insert("kind", "compile-fail");
+        if (!test.expectedDiagnostic.empty()) item.insert("expected-diagnostic", test.expectedDiagnostic);
         if (test.timeout) item.insert("timeout-ms", static_cast<std::int64_t>(test.timeout->count()));
         if (test.expectedExitCode != 0) item.insert("expected-exit-code", test.expectedExitCode);
         if (!test.arguments.empty()) item.insert("arguments", string_array(test.arguments));

@@ -1161,7 +1161,8 @@ namespace vix::cli::project::native
         int jobs, std::string_view presetName,
         vix::engine::SanitizerMode diagnosticMode, bool clean,
         const NativeBackendDecision &backend, const NativeDevelopmentHooks *hooks,
-        const std::set<std::string> &selectedRoots = {})
+        const std::set<std::string> &selectedRoots = {},
+        const TestRegistration *compileTest = nullptr)
     {
       const fs::path root = fs::absolute(inputRoot).lexically_normal();
       std::string diagnostic;
@@ -1235,6 +1236,12 @@ namespace vix::cli::project::native
           requestedTarget = found->second;
         }
       }
+      std::optional<TestRegistration> mappedCompileTest;
+      if (compileTest)
+      {
+        mappedCompileTest = *compileTest;
+        mappedCompileTest->target = requestedTarget.value_or(compileTest->target);
+      }
       vix::engine::native::NativeSourceLanguages languages;
       languages.cxx = true;
       if (backend.verified->project.format >= 2 ||
@@ -1288,8 +1295,10 @@ namespace vix::cli::project::native
       auto plan = plan_resolved_native_graph(backend.verified->project, backend.verified->graph,
           root, context.backendDir,
           compiler, identity, profile, diagnosticMode, requestedTarget,
-          sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr, defaultTargets, &observation);
-      plan.configurationInputs = backend.verified->configurationInputs;
+          sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr, defaultTargets, &observation,
+          mappedCompileTest ? &*mappedCompileTest : nullptr);
+      plan.configurationInputs.insert(plan.configurationInputs.end(),
+          backend.verified->configurationInputs.begin(), backend.verified->configurationInputs.end());
       if (backend.verified->workspace)
         vix::engine::native::name_workspace_artifacts(plan, *backend.verified->workspace, target);
       if (stopped())
@@ -1405,6 +1414,29 @@ namespace vix::cli::project::native
       }
       auto completed = vix::engine::Engine{}.execute_native_plan(plan, options, signals);
       auto executed = std::move(completed.execution);
+      std::vector<NativeTestObservation> compileObservations;
+      if (compileTest)
+        for (const auto &item : executed.taskResults)
+          if (plan.expectedCompilerDiagnostics.contains(item.taskId))
+          {
+            NativeTestObservation observed;
+            observed.name = compileTest->name;
+            observed.compileCheck = true;
+            observed.acceptedCompileCheck = completed.published && executed.success();
+            observed.exitCode = item.exitCode;
+            observed.terminatingSignal = item.terminatingSignal;
+            observed.processId = item.processId;
+            observed.started = item.started;
+            observed.evidenceComplete = item.evidenceComplete;
+            observed.captureComplete = item.captureComplete;
+            observed.stdoutEvidence = item.stdoutEvidence;
+            observed.stderrEvidence = item.stderrEvidence;
+            observed.errorMessage = item.errorMessage;
+            observed.compileCheckFailure = completed.diagnostic;
+            observed.timedOut = item.timedOut;
+            observed.expectedExitCode = compileTest->expectedExitCode;
+            compileObservations.push_back(std::move(observed));
+          }
       if (!completed.published)
       {
         diagnostic = std::move(completed.diagnostic);
@@ -1430,6 +1462,12 @@ namespace vix::cli::project::native
             std::nullopt, std::move(taskStdout));
         failed.cancelled = executed.status == vix::engine::ExecutionStatus::Cancelled;
         failed.stderrOutput = std::move(taskStderr);
+        if (!compileObservations.empty())
+        {
+          failed.code = NativeDevelopmentErrorCode::process_execution_failure;
+          failed.exitCode = failed.cancelled ? 130 : 1;
+          failed.testObservations = std::move(compileObservations);
+        }
         return failed;
       }
 
@@ -1450,6 +1488,7 @@ namespace vix::cli::project::native
         if (artifact != plan.artifacts.end()) result.artifactPath = artifact->path;
       }
       result.artifacts = std::move(plan.artifacts);
+      result.testObservations = std::move(compileObservations);
       return result;
     }
   } // namespace
@@ -1770,7 +1809,7 @@ namespace vix::cli::project::native
           NativeDevelopmentErrorCode::invalid_test_registration);
     if (hooks && (hooks->execute || hooks->executeCommand) &&
         std::any_of(selected.begin(), selected.end(), [](const auto *test) {
-          return test->expectedExitCode != 0 || (test->timeout && test->timeout->count() > 0);
+          return test->kind == NativeTestKind::compile_fail || test->expectedExitCode != 0 || (test->timeout && test->timeout->count() > 0);
         }))
       return failure("test time limits and expected exit codes require Engine-owned process execution", 2,
           NativeDevelopmentErrorCode::invalid_test_registration);
@@ -1779,6 +1818,44 @@ namespace vix::cli::project::native
     std::string compatibilityReason;
     auto backend = select_native_backend(root, mode, hooks, std::move(sources));
     if (backend.error) return *backend.error;
+    std::vector<NativeTestObservation> compileObservations;
+    bool compileFailed = false;
+    if (std::any_of(selected.begin(), selected.end(), [](const auto *test) {
+          return test->kind == NativeTestKind::compile_fail;
+        }))
+    {
+      if (!backend.engine)
+        return failure("compile-fail tests require the native Engine backend", 2,
+            NativeDevelopmentErrorCode::invalid_test_registration);
+      // Compiler checks are part of test preparation, like building runnable
+      // tests. Each uses the same locked native plan and owned Engine process;
+      // runnable tests retain their existing parallel execution policy below.
+      for (const auto *test : selected)
+      {
+        if (test->kind != NativeTestKind::compile_fail) continue;
+        auto checked = build_native_with_engine(root, test->target, 0, preset, diagnosticMode,
+            false, backend, hooks, {}, test);
+        if (checked.cancelled || checked.testObservations.empty()) return checked;
+        compileFailed = compileFailed || !checked.success();
+        for (auto &item : checked.testObservations) compileObservations.push_back(std::move(item));
+        if (compileFailed && failFast) break;
+      }
+      selected.erase(std::remove_if(selected.begin(), selected.end(), [](const auto *test) {
+          return test->kind == NativeTestKind::compile_fail;
+        }), selected.end());
+      if (selected.empty() || (compileFailed && failFast))
+      {
+        auto checked = success();
+        checked.testProjectName = testProjectName;
+        checked.testObservations = std::move(compileObservations);
+        if (compileFailed)
+        {
+          checked.exitCode = 1;
+          checked.code = NativeDevelopmentErrorCode::process_execution_failure;
+        }
+        return checked;
+      }
+    }
     if (backend.engine)
     {
       std::set<std::string> roots;
@@ -1894,7 +1971,7 @@ namespace vix::cli::project::native
     std::map<std::string, const vix::engine::BuildTaskResult *> byId;
     for (const auto &item : executed.taskResults) byId.emplace(item.taskId, &item);
     bool incomplete = executed.status == vix::engine::ExecutionStatus::Unsupported;
-    bool failed = false;
+    bool failed = compileFailed;
     for (std::size_t index = 0; index < selected.size(); ++index)
     {
       const auto found = byId.find(taskIds[index]);
@@ -1921,6 +1998,8 @@ namespace vix::cli::project::native
       result.testObservations.push_back(std::move(observation));
     }
     if (!failFast && result.testObservations.size() != selected.size()) incomplete = true;
+    result.testObservations.insert(result.testObservations.begin(),
+        std::make_move_iterator(compileObservations.begin()), std::make_move_iterator(compileObservations.end()));
     if (executed.status == vix::engine::ExecutionStatus::Failed && !failed && !incomplete)
       incomplete = true;
     if (executed.status == vix::engine::ExecutionStatus::Cancelled)

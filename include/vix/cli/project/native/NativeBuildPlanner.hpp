@@ -48,7 +48,8 @@ namespace vix::cli::project::native
       std::string compilerLibstdcxxAbi = {},
       const NativeToolchainIdentity *cToolchain = nullptr,
       const std::set<std::string> &defaultTargets = {},
-      const vix::engine::process::ObservationOptions *observation = nullptr);
+      const vix::engine::process::ObservationOptions *observation = nullptr,
+      const TestRegistration *compileTest = nullptr);
 
  } // namespace vix::cli::project::native
 #endif

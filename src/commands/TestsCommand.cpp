@@ -508,13 +508,15 @@ namespace
           const bool complete = test.started && test.evidenceComplete &&
                                 test.captureComplete && test.errorMessage.empty();
           const bool succeeded = complete && !test.timedOut && test.terminatingSignal == 0 &&
-              test.exitCode == test.expectedExitCode;
+              (test.compileCheck ? test.acceptedCompileCheck : test.exitCode == test.expectedExitCode);
           if (succeeded) ++passed; else ++failed;
           if (!opt.quiet)
           {
             std::cout << "    " << test.name << " ... "
                       << (succeeded ? "ok" : "FAILED");
-            if (succeeded && test.expectedExitCode != 0)
+            if (succeeded && test.compileCheck)
+              std::cout << " (expected compiler rejection)";
+            else if (succeeded && test.expectedExitCode != 0)
               std::cout << " (expected exit " << test.exitCode << ")";
             if (!succeeded)
             {
@@ -543,6 +545,8 @@ namespace
                               static_cast<std::streamsize>(test.stderrEvidence.size()));
             if (!test.errorMessage.empty())
               std::cerr << test.errorMessage << '\n';
+            if (!test.compileCheckFailure.empty())
+              std::cerr << test.compileCheckFailure << '\n';
           }
         }
         if (!opt.quiet)

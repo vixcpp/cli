@@ -1752,6 +1752,12 @@ namespace vix::cli::project::native
         std::any_of(selected.begin(), selected.end(), [](const auto *test) { return !test->environment.empty(); }))
       return failure("test environment overrides require a structured execution hook", 2,
           NativeDevelopmentErrorCode::invalid_test_registration);
+    if (hooks && (hooks->execute || hooks->executeCommand) &&
+        std::any_of(selected.begin(), selected.end(), [](const auto *test) {
+          return test->expectedExitCode != 0 || (test->timeout && test->timeout->count() > 0);
+        }))
+      return failure("test time limits and expected exit codes require Engine-owned process execution", 2,
+          NativeDevelopmentErrorCode::invalid_test_registration);
 
     std::map<std::string, fs::path> artifacts;
     std::string compatibilityReason;
@@ -1822,6 +1828,8 @@ namespace vix::cli::project::native
       task.command = std::move(command.argv);
       task.environment = std::move(command.environment);
       task.workingDirectory = workingDirectories.at(selected[index]->target);
+      task.expectedExitCode = selected[index]->expectedExitCode;
+      task.timeout = selected[index]->timeout.value_or(std::chrono::milliseconds{0});
       options.tasks.push_back(std::move(task));
     }
     if (hooks && hooks->testPlanReady) hooks->testPlanReady(selected.size());
@@ -1887,9 +1895,13 @@ namespace vix::cli::project::native
       observation.stdoutEvidence = item.stdoutEvidence;
       observation.stderrEvidence = item.stderrEvidence;
       observation.errorMessage = item.errorMessage;
+      observation.timedOut = item.timedOut;
+      observation.expectedExitCode = selected[index]->expectedExitCode;
+      result.captureComplete = result.captureComplete && item.captureComplete;
       incomplete = incomplete || !item.started || !item.evidenceComplete ||
-                   !item.captureComplete || !item.errorMessage.empty();
-      failed = failed || item.exitCode != 0;
+                   (!item.captureComplete && !item.timedOut) || !item.errorMessage.empty();
+      failed = failed || item.state != vix::engine::BuildTaskState::Done || item.timedOut ||
+          item.terminatingSignal != 0 || item.exitCode != selected[index]->expectedExitCode;
       result.testObservations.push_back(std::move(observation));
     }
     if (!failFast && result.testObservations.size() != selected.size()) incomplete = true;

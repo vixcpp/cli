@@ -55,6 +55,8 @@ namespace vix::cli::project::native
     std::string stdoutEvidence;
     std::string stderrEvidence;
     std::string errorMessage;
+    bool timedOut{false};
+    int expectedExitCode{0};
   };
 
   struct NativeDevelopmentResult

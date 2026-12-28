@@ -507,18 +507,27 @@ namespace
         {
           const bool complete = test.started && test.evidenceComplete &&
                                 test.captureComplete && test.errorMessage.empty();
-          const bool succeeded = complete && test.exitCode == 0;
+          const bool succeeded = complete && !test.timedOut && test.terminatingSignal == 0 &&
+              test.exitCode == test.expectedExitCode;
           if (succeeded) ++passed; else ++failed;
           if (!opt.quiet)
           {
             std::cout << "    " << test.name << " ... "
                       << (succeeded ? "ok" : "FAILED");
+            if (succeeded && test.expectedExitCode != 0)
+              std::cout << " (expected exit " << test.exitCode << ")";
             if (!succeeded)
             {
-              if (test.terminatingSignal != 0)
+              if (test.timedOut)
+                std::cout << " (time limit exceeded; incomplete process evidence)";
+              else if (test.terminatingSignal != 0)
                 std::cout << " (signal " << test.terminatingSignal << ")";
               else if (complete)
-                std::cout << " (exit " << test.exitCode << ")";
+              {
+                std::cout << " (exit " << test.exitCode;
+                if (test.expectedExitCode != 0) std::cout << ", expected " << test.expectedExitCode;
+                std::cout << ")";
+              }
               else
                 std::cout << " (incomplete process evidence)";
             }

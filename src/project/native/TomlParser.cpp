@@ -261,6 +261,8 @@ namespace vix::cli::project::native
         toml::table item;
         item.insert("name", test.name);
         item.insert("target", test.target);
+        if (test.timeout) item.insert("timeout-ms", static_cast<std::int64_t>(test.timeout->count()));
+        if (test.expectedExitCode != 0) item.insert("expected-exit-code", test.expectedExitCode);
         if (!test.arguments.empty()) item.insert("arguments", string_array(test.arguments));
         if (!test.environment.empty())
         {

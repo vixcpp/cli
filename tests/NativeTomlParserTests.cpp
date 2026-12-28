@@ -454,6 +454,8 @@ visibility="private"
   testProject.tests = {{"literal", "app", {"", "with space", "semi;colon", "$<CONFIG>", "\nleading",
       "\n\nleading", "trailing\n", "\r\nleading", "\ttab", "'''", "\"\"\"", "\\", "\xc3\xa9"},
       {{"VIX_TEST_EMPTY", ""}, {"VIX_TEST_VALUE", "\nliteral;$<CONFIG>"}}}};
+  testProject.tests.front().timeout = std::chrono::milliseconds{1500};
+  testProject.tests.front().expectedExitCode = 17;
   const auto testSerialized = serialize_native_manifest(testProject);
   assert(testSerialized.valid());
   const auto testRoundTrip = parse_native_manifest_text(*testSerialized.text);
@@ -462,6 +464,8 @@ visibility="private"
     std::cerr << "Test argument round trip changed literal data:\n" << *testSerialized.text;
   assert(testRoundTrip.value->tests.front().arguments == testProject.tests.front().arguments);
   assert(testRoundTrip.value->tests.front().environment == testProject.tests.front().environment);
+  assert(testRoundTrip.value->tests.front().timeout == testProject.tests.front().timeout);
+  assert(testRoundTrip.value->tests.front().expectedExitCode == 17);
   const auto testSecond = serialize_native_manifest(*testRoundTrip.value);
   assert(testSecond.valid() && testSecond.text == testSerialized.text);
   manifest_tests();

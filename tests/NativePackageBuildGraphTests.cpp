@@ -267,21 +267,27 @@ namespace
     const auto invalidContract = generate_package_build_graph(*appManifest.value, projectRoot, lock, materialized);
     assert(!invalidContract.valid() && invalidContract.issues.front().code == PackageBuildGraphIssueCode::invalid_package_contract);
 
-    // Exercise the emitted graph with a real CMake configure/build/run during
-    // the human focused test. This test is never run by Codex in static mode.
+    // Exercise the emitted graph with a real CMake configure/build/run.
     const auto generatedSource = temp.path / "generated";
     const auto buildRoot = temp.path / "build";
     write(generatedSource / "CMakeLists.txt", *graph.cmakeLists +
-      "file(GENERATE OUTPUT \"${CMAKE_BINARY_DIR}/vix-test-app-path.txt\" CONTENT \"$<TARGET_FILE:app>\")\n");
+      "file(GENERATE OUTPUT \"${CMAKE_BINARY_DIR}/vix-test-app-path-$<CONFIG>.txt\" CONTENT \"$<TARGET_FILE:app>\")\n"
+      "file(GENERATE OUTPUT \"${CMAKE_BINARY_DIR}/vix-test-app-includes-$<CONFIG>.txt\" CONTENT \"$<JOIN:$<TARGET_PROPERTY:app,INCLUDE_DIRECTORIES>,\\n>\")\n");
     const auto configure = std::string{"\""} + VIX_PACKAGE_BUILD_CMAKE_COMMAND + "\" -S " +
-      quote(generatedSource) + " -B " + quote(buildRoot);
+      quote(generatedSource) + " -B " + quote(buildRoot) + " -DCMAKE_BUILD_TYPE=Release";
     assert(std::system(configure.c_str()) == 0);
-    const auto build = std::string{"\""} + VIX_PACKAGE_BUILD_CMAKE_COMMAND + "\" --build " + quote(buildRoot);
+    const auto build = std::string{"\""} + VIX_PACKAGE_BUILD_CMAKE_COMMAND + "\" --build " + quote(buildRoot) + " --config Release";
     assert(std::system(build.c_str()) == 0);
-    const auto compileCommands = read(buildRoot / "compile_commands.json");
-    assert(compileCommands.find((packageB / "include").string()) != std::string::npos);
-    assert(compileCommands.find((packageA / "include").string()) != std::string::npos);
-    const auto executable = fs::path{read(buildRoot / "vix-test-app-path.txt")};
+    const auto includes = read(buildRoot / "vix-test-app-includes-Release.txt");
+    assert(includes.find((packageB / "include").generic_string()) != std::string::npos);
+    assert(includes.find((packageA / "include").generic_string()) != std::string::npos);
+    if (fs::exists(buildRoot / "compile_commands.json"))
+    {
+      const auto compileCommands = read(buildRoot / "compile_commands.json");
+      assert(compileCommands.find((packageB / "include").generic_string()) != std::string::npos);
+      assert(compileCommands.find((packageA / "include").generic_string()) != std::string::npos);
+    }
+    const auto executable = fs::path{read(buildRoot / "vix-test-app-path-Release.txt")};
     assert(!executable.empty() && std::system(quote(executable).c_str()) == 0);
   }
 
@@ -297,8 +303,8 @@ namespace
     app.name = "app"; app.sources = {"main.cpp"};
     project.targets = {app};
     const auto marker = temporary.path / "observation";
-    project.tests = {{"literal", "app", {"with space", "", "$<CONFIG>;literal", "\nleading", "quote\"backslash\\]]"},
-        {{"VIX_TEST_VALUE", "\n; $<CONFIG> [[ ]] \" \\"}, {"VIX_TEST_EMPTY", ""}, {"VIX_TEST_MARKER", marker.string()}}}};
+    project.tests = {{"literal", "app", {"with space", "", "$<CONFIG>;literal", "\nleading", "quote\"backslash\\]]", "${VIX_TEST_PROGRAM}", "\\${VIX_TEST_PROGRAM}"},
+        {{"VIX_TEST_VALUE", "\n; $<CONFIG> [[ ]] \" \\ ${VIX_TEST_PROGRAM}"}, {"VIX_TEST_EMPTY", ""}, {"VIX_TEST_MARKER", marker.string()}}}};
     Lockfile lock;
     lock.rootRequirementsDigest = project_requirements_digest(project);
     const auto graph = generate_package_build_graph(project, root, lock, {});
@@ -316,6 +322,45 @@ namespace
     run({VIX_PACKAGE_BUILD_CMAKE_COMMAND, "--build", build.string(), "--config", "Release"});
     run({VIX_PACKAGE_BUILD_CTEST_COMMAND, "--test-dir", build.string(), "-C", "Release", "--output-on-failure"});
     assert(read(marker) == "observed all test arguments and environment\n");
+    project.tests.front().expectedExitCode = 17;
+    project.tests.front().environment.emplace_back("VIX_TEST_EXIT", "17");
+    project.tests.front().timeout = std::chrono::seconds{5};
+    const auto generate = [&] {
+      const auto emitted = generate_package_build_graph(project, root, lock, {});
+      assert(emitted.valid() && emitted.cmakeLists);
+      write(root / "CMakeLists.txt", *emitted.cmakeLists);
+      run({VIX_PACKAGE_BUILD_CMAKE_COMMAND, "-S", root.string(), "-B", build.string()});
+    };
+    generate();
+    fs::remove(marker);
+    run({VIX_PACKAGE_BUILD_CTEST_COMMAND, "--test-dir", build.string(), "-C", "Release", "--output-on-failure"});
+    assert(read(marker) == "observed all test arguments and environment\n");
+    const auto rejected_test = [&](std::string_view evidence) {
+      vix::engine::process::Command command;
+      command.argv = {VIX_PACKAGE_BUILD_CTEST_COMMAND, "--test-dir", build.string(), "-C", "Release", "--output-on-failure"};
+      const auto observed = vix::engine::process::execute(command);
+      if (observed.success() || observed.output.find(evidence) == std::string::npos)
+        std::cerr << observed.output;
+      assert(!observed.success() && observed.output.find(evidence) != std::string::npos);
+      return observed.output;
+    };
+    project.tests.front().expectedExitCode = 18;
+    generate(); rejected_test("Expected exit 18, observed '17'");
+#ifndef _WIN32
+    project.tests.front().expectedExitCode = 1;
+    project.tests.front().environment.emplace_back("VIX_TEST_MODE", "signal");
+    generate(); const auto signalled = rejected_test("Expected exit 1, observed");
+    assert(signalled.find("validated inputs before signaling") != std::string::npos);
+    assert(signalled.find("Subprocess terminated") != std::string::npos);
+    project.tests.front().environment.pop_back();
+#endif
+    project.tests.front().expectedExitCode = 17;
+    project.tests.front().environment.emplace_back("VIX_TEST_MODE", "wait");
+    project.tests.front().timeout = std::chrono::milliseconds{250};
+    fs::remove(marker);
+    generate(); const auto expired = rejected_test("timeout");
+    assert(expired.find("validated inputs before waiting") != std::string::npos);
+    assert(!fs::exists(marker));
   }
 }
 

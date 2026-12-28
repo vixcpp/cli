@@ -59,6 +59,33 @@ namespace vix::cli::project::native
       return bracket(literal);
     }
 
+    std::string script_test_argument(std::string_view value)
+    {
+      // file(GENERATE) evaluates its content once; the resulting script is
+      // parsed later. Quote both layers, preserving literal argv and variables.
+      std::string result{"\""};
+      for (const char ch : value)
+        switch (ch)
+        {
+        case '\\': result += "\\\\"; break;
+        case '"': result += "\\\""; break;
+        case '$': result += "\\$<1:$>"; break;
+        case '\n': result += "\\n"; break;
+        case '\r': result += "\\r"; break;
+        case '\t': result += "\\t"; break;
+        default: result.push_back(ch); break;
+        }
+      result.push_back('"');
+      return result;
+    }
+
+    std::string test_seconds(std::chrono::milliseconds timeout)
+    {
+      const auto milliseconds = static_cast<std::int64_t>(timeout.count());
+      return std::to_string(milliseconds / 1000) + "." +
+          std::to_string(1000 + milliseconds % 1000).substr(1);
+    }
+
     void issue(PackageBuildGraphResult &result, PackageBuildGraphIssueCode code,
       std::string subject, std::string message)
     { result.issues.push_back({code, std::move(subject), std::move(message)}); }
@@ -703,6 +730,35 @@ namespace vix::cli::project::native
       out << "enable_testing()\n";
       for (const auto &test : project.tests)
       {
+        if (test.expectedExitCode != 0)
+        {
+          // WILL_FAIL accepts any nonzero status. A small CMake adapter keeps
+          // the declared exact status and rejects crashes and timeouts too.
+          // The program path is supplied at invocation, so the adapter is
+          // configuration independent. Keep it in CMake's private namespace.
+          const auto filename = "CMakeFiles/vix-native-tests/" + sha256_hex(test.name + "\n" + test.target) + ".cmake";
+          std::string script{"execute_process(COMMAND \"${VIX_TEST_PROGRAM}\""};
+          for (const auto &argument : test.arguments) script += " " + script_test_argument(argument);
+          if (test.timeout && test.timeout->count() > 0) script += " TIMEOUT " + test_seconds(*test.timeout);
+          script += " RESULT_VARIABLE observed)\nif(NOT observed STREQUAL \"" +
+              std::to_string(test.expectedExitCode) + "\")\n  message(FATAL_ERROR \"Expected exit " +
+              std::to_string(test.expectedExitCode) + ", observed '${observed}'\")\nendif()\n";
+          out << "file(GENERATE OUTPUT \"${CMAKE_CURRENT_BINARY_DIR}/" << filename << "\" CONTENT " << bracket(script) << ")\n";
+          out << "add_test(NAME " << bracket(test.name) << " COMMAND ";
+          if (!test.environment.empty())
+          {
+            // Set the observer's inherited environment outside execute_process.
+            // An env proxy inside it would turn a program signal into an exit
+            // status, potentially satisfying a declared expected failure.
+            out << "${CMAKE_COMMAND} -E env ";
+            for (const auto &[name, value] : test.environment)
+              out << literal_test_argument(name + "=" + value) << " ";
+            out << "-- ";
+          }
+          out << "${CMAKE_COMMAND} \"-DVIX_TEST_PROGRAM:STRING=$<TARGET_FILE:" << test.target << ">\" -P "
+              << "\"${CMAKE_CURRENT_BINARY_DIR}/" << filename << "\")\n";
+          continue;
+        }
         out << "add_test(NAME " << bracket(test.name) << " COMMAND ";
         if (!test.environment.empty())
         {
@@ -715,6 +771,8 @@ namespace vix::cli::project::native
         for (const auto &argument : test.arguments)
           out << " " << literal_test_argument(argument);
         out << ")\n";
+        if (test.timeout)
+          out << "set_tests_properties(" << bracket(test.name) << " PROPERTIES TIMEOUT " << test_seconds(*test.timeout) << ")\n";
       }
     }
     result.cmakeLists = out.str();

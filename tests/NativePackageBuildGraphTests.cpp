@@ -214,6 +214,32 @@ namespace
     const auto collision = generate_package_build_graph(collidingProject, projectRoot, lock, materialized);
     assert(collision.valid()); // Root/package local names are separate namespaces.
 
+    NativeTarget importedTarget;
+    importedTarget.name = "missing-import";
+    importedTarget.kind = TargetKind::static_library;
+    importedTarget.artifact = "missing.a";
+    auto missingImportedProject = *appManifest.value;
+    missingImportedProject.format = 2;
+    missingImportedProject.targets.push_back(importedTarget);
+    const auto missingImportedGraph = resolve_package_build_graph(missingImportedProject,
+        projectRoot, lock, materialized);
+    assert(!missingImportedGraph.valid());
+    assert(missingImportedGraph.issues.front().code == PackageBuildGraphIssueCode::invalid_project);
+    assert(missingImportedGraph.issues.front().subject == "missing-import.artifact");
+    assert(missingImportedGraph.issues.front().message.find("imported artifact file does not exist") != std::string::npos);
+    missingImportedProject.format = 1;
+    const auto invalidImportedModel = validate_native_project(missingImportedProject);
+    assert(!invalidImportedModel.valid());
+    assert(std::any_of(invalidImportedModel.issues.begin(), invalidImportedModel.issues.end(),
+      [](const auto &constraint) { return constraint.code == ValidationCode::invalid_imported_target; }));
+    assert(to_string(ValidationCode::invalid_imported_target) == "invalid_imported_target");
+
+    auto importedProjection = graph;
+    importedProjection.resolvedTargets.front().target.artifact = "prebuilt.a";
+    const auto unsupportedImport = generate_package_build_graph(*appManifest.value, std::move(importedProjection), vix::engine::SanitizerMode::None);
+    assert(!unsupportedImport.valid() && !unsupportedImport.cmakeLists);
+    assert(unsupportedImport.issues.front().message.find("require the native Engine backend") != std::string::npos);
+
     const auto validNativeContract = read(packageB / "vix.package.toml");
     auto invalidTargetContract = validNativeContract;
     invalidTargetContract.replace(invalidTargetContract.find("project-target = \"b_core\""),

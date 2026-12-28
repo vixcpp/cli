@@ -28,6 +28,8 @@
 #include <vix/cli/build/BuildContext.hpp>
 #include <vix/engine/ExecutionPlanning.hpp>
 #include <vix/engine/Watch.hpp>
+#include <vix/engine/NativeWorkspace.hpp>
+#include <vix/engine/NativeValidation.hpp>
 #include <vix/engine/SanitizerMode.hpp>
 #include <vix/cli/Style.hpp>
 #include <vix/cli/util/OperationProgress.hpp>
@@ -41,6 +43,7 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <sstream>
@@ -541,6 +544,79 @@ namespace vix::commands::RunCommand
     }
 #endif
 
+    struct NativeDevInputs
+    {
+      std::set<fs::path> declaredFiles;
+      std::set<fs::path> includedPaths;
+      std::map<fs::path, std::string> documents;
+      bool readable{false};
+      bool operator==(const NativeDevInputs &) const = default;
+    };
+
+    [[maybe_unused]] static NativeDevInputs native_dev_inputs(
+        const fs::path &projectRoot, const NativeDevInputs &previous)
+    {
+      namespace native = vix::engine::native;
+      NativeDevInputs inputs;
+      inputs.declaredFiles = {projectRoot / "vix.toml", projectRoot / "vix.lock"};
+      auto documents = native::read_native_project_documents(projectRoot);
+      if (!documents.value)
+      {
+        // Keep watching known inputs while an incomplete edit prevents parsing.
+        // Their declarations never substitute for Engine/provider validation.
+        inputs.declaredFiles.insert(previous.declaredFiles.begin(), previous.declaredFiles.end());
+        inputs.includedPaths = previous.includedPaths;
+        return inputs;
+      }
+      inputs.readable = documents.valid();
+      if (!inputs.readable)
+      {
+        inputs.declaredFiles.insert(previous.declaredFiles.begin(), previous.declaredFiles.end());
+        inputs.includedPaths = previous.includedPaths;
+      }
+      for (const auto &document : *documents.value)
+      {
+        const auto manifest = document.root / "vix.toml";
+        inputs.documents.emplace(manifest, document.manifestIdentity);
+        inputs.declaredFiles.insert(manifest);
+        if (document.member != ".") inputs.includedPaths.insert(document.root);
+        for (const auto &member : document.project.members)
+        {
+          const auto relative = native::normalize_project_relative_path(member.path);
+          if (relative.empty()) continue;
+          const auto logical = (document.root / relative).lexically_normal();
+          std::error_code error;
+          const auto physical = fs::weakly_canonical(logical, error);
+          if (error) continue;
+          const auto inside = physical.lexically_relative(projectRoot);
+          if (inside.empty() || inside.is_absolute() || *inside.begin() == "..") continue;
+          inputs.includedPaths.insert(logical);
+          inputs.includedPaths.insert(physical);
+          inputs.declaredFiles.insert(logical / "vix.toml");
+          inputs.declaredFiles.insert(physical / "vix.toml");
+        }
+        for (const auto &target : document.project.targets)
+        {
+          if (!target.artifact) continue;
+          const auto relative = native::normalize_project_relative_path(*target.artifact);
+          if (relative.empty()) continue;
+          const auto input = (document.root / relative).lexically_normal();
+          inputs.declaredFiles.insert(input);
+          inputs.includedPaths.insert(input);
+          std::error_code error;
+          const auto physical = fs::weakly_canonical(input, error);
+          if (error) continue;
+          const auto inside = physical.lexically_relative(projectRoot);
+          if (inside.empty() || inside.is_absolute() || *inside.begin() == "..") continue;
+          // Watch both the logical alias and its current target. Validation of
+          // containment, type and ownership still belongs to Engine.
+          inputs.declaredFiles.insert(physical);
+          inputs.includedPaths.insert(physical);
+        }
+      }
+      return inputs;
+    }
+
     static bool native_dev_relevant_path(const fs::path &path)
     {
       const auto name = path.filename().string();
@@ -552,12 +628,24 @@ namespace vix::commands::RunCommand
     }
 
     [[maybe_unused]] static bool native_dev_batch_is_relevant(
-        const vix::engine::watch::Batch &batch)
+        const vix::engine::watch::Batch &batch, const NativeDevInputs &inputs)
     {
       if (batch.overflowed)
         return true;
       for (const auto &event : batch.events)
       {
+        const auto declared = [&](const fs::path &changed)
+        {
+          if (inputs.declaredFiles.contains(changed.lexically_normal())) return true;
+          if (event.directory)
+            for (const auto &input : inputs.declaredFiles)
+            {
+              const auto relative = input.lexically_relative(changed);
+              if (!relative.empty() && !relative.is_absolute() && *relative.begin() != "..") return true;
+            }
+          return false;
+        };
+        if (declared(event.path) || (!event.oldPath.empty() && declared(event.oldPath))) return true;
         if (native_dev_relevant_path(event.path) ||
             (!event.oldPath.empty() && native_dev_relevant_path(event.oldPath)))
           return true;
@@ -586,13 +674,24 @@ namespace vix::commands::RunCommand
           projectRoot / ".vix", projectRoot / ".git", projectRoot / ".hg",
           projectRoot / ".svn", projectRoot / "node_modules", projectRoot / ".cache"};
 
-      watch::FileWatcher watcher(std::move(watchOptions));
-      const auto started = watcher.start();
-      if (!started.ok)
+      std::unique_ptr<watch::FileWatcher> watcher;
+      NativeDevInputs watchedInputs;
+      const auto refreshInputs = [&](NativeDevInputs next)
       {
-        error("unable to watch native project: " + started.error);
-        return 1;
-      }
+        if (watcher && next == watchedInputs) return true;
+        auto options = watchOptions;
+        options.includedPaths.assign(next.includedPaths.begin(), next.includedPaths.end());
+        auto replacement = std::make_unique<watch::FileWatcher>(std::move(options));
+        const auto started = replacement->start();
+        if (!started.ok)
+        { error("unable to watch native project: " + started.error); return false; }
+        // The old watcher remains active until the replacement is ready.
+        if (watcher) watcher->stop();
+        watcher = std::move(replacement);
+        watchedInputs = std::move(next);
+        return true;
+      };
+      if (!refreshInputs(native_dev_inputs(projectRoot, watchedInputs))) return 1;
 
       struct SignalRestore
       {
@@ -613,8 +712,8 @@ namespace vix::commands::RunCommand
       {
         while (!g_native_dev_stop_requested)
         {
-          const auto batch = watcher.wait_for_batch(std::chrono::milliseconds(100));
-          if (batch && native_dev_batch_is_relevant(*batch))
+          const auto batch = watcher->wait_for_batch(std::chrono::milliseconds(100));
+          if (batch && native_dev_batch_is_relevant(*batch, watchedInputs))
             return true;
         }
         return false;
@@ -625,6 +724,7 @@ namespace vix::commands::RunCommand
         if (g_native_dev_stop_requested)
           break;
 
+        if (!refreshInputs(native_dev_inputs(projectRoot, watchedInputs))) return 1;
         vix::cli::project::native::NativeDevelopmentHooks buildHooks;
         buildHooks.showInternalTaskIdentities = false;
         if (opt.verbose)
@@ -652,12 +752,18 @@ namespace vix::commands::RunCommand
         buildProgress.finish();
         if (built.cancelled)
         {
-          watcher.stop();
+          watcher->stop();
           if (!opt.quiet) info(std::cerr, "Cancelled building native project.");
           return built.exitCode;
         }
         if (g_native_dev_stop_requested)
           break;
+        auto observedInputs = native_dev_inputs(projectRoot, watchedInputs);
+        if (observedInputs != watchedInputs)
+        {
+          if (!refreshInputs(std::move(observedInputs))) return 1;
+          continue; // Rebuild with every declared input already being watched.
+        }
         if (!built.success() || !built.artifactPath)
         {
           error("native dev build failed: " +
@@ -673,8 +779,8 @@ namespace vix::commands::RunCommand
             opt.diagnosticMode != vix::engine::SanitizerMode::None,
             [&]()
             {
-              const auto batch = watcher.wait_for_batch(std::chrono::milliseconds(100));
-              if (batch && native_dev_batch_is_relevant(*batch))
+              const auto batch = watcher->wait_for_batch(std::chrono::milliseconds(100));
+              if (batch && native_dev_batch_is_relevant(*batch, watchedInputs))
               {
                 restartRequested = true;
                 return true;
@@ -691,7 +797,7 @@ namespace vix::commands::RunCommand
           break;
       }
 
-      watcher.stop();
+      watcher->stop();
       return 0;
 #endif
     }

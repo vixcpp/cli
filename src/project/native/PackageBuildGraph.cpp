@@ -252,10 +252,12 @@ namespace vix::cli::project::native
       return result;
     }
     const auto root = std::filesystem::absolute(projectRoot).lexically_normal();
-    if (!validate_native_project_paths(project, root).valid())
+    const auto projectPaths = validate_native_project_paths(project, root);
+    if (!projectPaths.valid())
     {
-      issue(result, PackageBuildGraphIssueCode::invalid_project, root.string(),
-        "native project paths are invalid or missing");
+      const auto &constraint = projectPaths.issues.front();
+      issue(result, PackageBuildGraphIssueCode::invalid_project, constraint.subject,
+        "native project " + constraint.subject + ": " + constraint.message);
       return result;
     }
     const bool hasPackageRequirements = !project.packages.empty();
@@ -575,6 +577,16 @@ namespace vix::cli::project::native
   PackageBuildGraphResult generate_package_build_graph(const NativeProject &project,
     PackageBuildGraphResult result, vix::engine::SanitizerMode diagnosticMode)
   {
+    if (!result.valid()) return result;
+    result.cmakeLists.reset();
+    for (const auto &entry : result.resolvedTargets)
+      if (entry.target.artifact)
+      {
+        // The CMake bridge does not yet own content-based publication receipts
+        // for prebuilt native inputs. Never silently discard their declaration.
+        issue(result, PackageBuildGraphIssueCode::invalid_project, entry.buildName,
+            "prebuilt native libraries require the native Engine backend; the CMake bridge is not qualified for imported inputs");
+      }
     if (!result.valid()) return result;
 
     std::ostringstream out;

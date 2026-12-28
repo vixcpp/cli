@@ -236,6 +236,14 @@ namespace vix::cli::project::native
         out << ")\nendif()\n";
       }
 
+      if (target.outputName)
+        out << "set_target_properties(" << generatedName << " PROPERTIES OUTPUT_NAME " << bracket(*target.outputName) << ")\n";
+      if (target.libraryPrefix)
+        out << "set_target_properties(" << generatedName << " PROPERTIES PREFIX " << bracket(*target.libraryPrefix) << ")\n";
+      if (target.sharedVersion)
+        out << "set_target_properties(" << generatedName << " PROPERTIES VERSION " << bracket(target.sharedVersion->version)
+            << " SOVERSION " << bracket(target.sharedVersion->abi) << ")\n";
+
       for (const auto &group : target.includes)
         for (const auto &path : group.paths)
           out << "target_include_directories(" << generatedName << " " << visibility_name(group.visibility)

@@ -470,6 +470,15 @@ namespace
     rejected(cSource, "C sources");
     auto selected = project; selected.targets.front().defaultBuild = false;
     rejected(selected, "default-build");
+    auto naming = project;
+    naming.targets.front().kind = TargetKind::shared_library;
+    naming.targets.front().outputName = "public-api"; naming.targets.front().libraryPrefix = "";
+    naming.targets.front().sharedVersion = vix::engine::native::NativeSharedVersion{"1.2.3", "1"};
+    const auto namedProjection = generate_package_build_graph(naming, root, lock, {});
+    assert(namedProjection.valid() && namedProjection.cmakeLists);
+    assert(namedProjection.cmakeLists->find("PROPERTIES OUTPUT_NAME") != std::string::npos);
+    assert(namedProjection.cmakeLists->find("PROPERTIES PREFIX") != std::string::npos);
+    assert(namedProjection.cmakeLists->find("PROPERTIES VERSION") != std::string::npos && namedProjection.cmakeLists->find("SOVERSION") != std::string::npos);
     const auto compatible = generate_package_build_graph(project, root, lock, {});
     assert(compatible.valid() && compatible.cmakeLists);
   }

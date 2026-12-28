@@ -350,6 +350,13 @@ namespace vix::cli::project::native
           }
           item.insert("platform-requirements", std::move(groups));
         }
+        if (target.outputName) item.insert("output-name", *target.outputName);
+        if (target.libraryPrefix) item.insert("library-prefix", *target.libraryPrefix);
+        if (target.sharedVersion)
+        {
+          toml::table version; version.insert("version", target.sharedVersion->version); version.insert("abi", target.sharedVersion->abi);
+          item.insert("shared-version", std::move(version));
+        }
         if (target.cxxStandard) item.insert("cxx-standard", standard_name(*target.cxxStandard));
         if (target.interproceduralOptimization) item.insert("interprocedural-optimization", *target.interproceduralOptimization);
         else if (!target.interproceduralOptimizationProfiles.empty())

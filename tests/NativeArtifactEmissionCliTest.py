@@ -93,6 +93,26 @@ class NativeArtifactEmission(unittest.TestCase):
         self.env["VIX_SELECTED_SDK_PREFIX"] = str(self.fixture / "invalid-sdk")
         self.assertIn("Selected native SDK metadata is unavailable", self.invoke("build", self.source.name, "-e=object", expected=1))
 
+    def test_explicit_native_names_and_shared_versions(self):
+        self.source.write_text('int answer();int main(){return answer();}\n')
+        (self.root / "library.cpp").write_text('int answer(){return 41;}\n')
+        (self.root / "vix.toml").write_text('format=2\n[project]\nname="named"\n'
+            '[[targets]]\nname="core"\nkind="shared"\nsources=["library.cpp"]\n'
+            'output-name="core_api"\nlibrary-prefix=""\nshared-version={version="1.2.3",abi="1"}\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main file.cpp"]\n'
+            'output-name="selected app"\nuses={private=["core"]}\n')
+        outputs = self.outputs(self.invoke("build", "app", "-e", "artifact"))
+        self.assertEqual(len(outputs), 1)
+        executable = outputs[0][1]
+        self.assertEqual(executable.name, "selected app")
+        self.assertEqual(subprocess.run([str(executable)], cwd=self.root).returncode, 41)
+        for name in ("core_api.so", "core_api.so.1"):
+            self.assertTrue((executable.parent / name).is_symlink())
+            self.assertEqual(os.readlink(executable.parent / name), "core_api.so.1.2.3")
+        before = len(self.actual_commands())
+        self.invoke("build", "app", "-e", "artifact")
+        self.assertEqual(len(self.actual_commands()), before)
+
     def test_native_platform_requirements_reach_the_selected_compiler(self):
         self.source.write_text('#ifndef LOCAL_PLATFORM\n#error missing_platform\n#endif\n'
             '#ifdef WINDOWS_ONLY\n#error wrong_platform\n#endif\nint main(){return LOCAL_PLATFORM;}\n')

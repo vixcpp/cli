@@ -244,6 +244,10 @@ namespace vix::cli::project::native
         for (const auto &value : group.values)
           out << "target_compile_definitions(" << generatedName << " " << visibility_name(group.visibility)
               << " " << bracket(value) << ")\n";
+      for (const auto &requirement : target.systemRequirements)
+        if (requirement.kind == SystemRequirementKind::threads)
+          out << "target_link_libraries(" << generatedName << " " << visibility_name(requirement.visibility)
+              << " Threads::Threads)\n";
 
       if (diagnosticMode != vix::engine::SanitizerMode::None)
       {
@@ -631,6 +635,11 @@ namespace vix::cli::project::native
     std::ostringstream out;
     out << "cmake_minimum_required(VERSION 3.20)\nproject(" << bracket(project.name)
         << " LANGUAGES CXX)\nset(CMAKE_EXPORT_COMPILE_COMMANDS ON)\n";
+    if (std::any_of(result.resolvedTargets.begin(), result.resolvedTargets.end(), [](const auto &entry) {
+        return std::any_of(entry.target.systemRequirements.begin(), entry.target.systemRequirements.end(),
+            [](const auto &requirement) { return requirement.kind == SystemRequirementKind::threads; });
+      }))
+      out << "set(THREADS_PREFER_PTHREAD_FLAG TRUE)\nfind_package(Threads REQUIRED)\n";
     if (diagnosticMode != vix::engine::SanitizerMode::None)
       out << "if(NOT CMAKE_CXX_COMPILER_ID MATCHES \"GNU|Clang|AppleClang\")\n"
           << "  message(FATAL_ERROR \"Vix diagnostic modes require GCC or Clang\")\n"

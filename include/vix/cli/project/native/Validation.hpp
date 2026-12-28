@@ -56,7 +56,8 @@ namespace vix::cli::project::native
     malformed_digest,
     lock_cycle,
     noncanonical_empty_lock,
-    invalid_imported_target
+    invalid_imported_target,
+    invalid_system_requirement
   };
 
   using vix::engine::native::ManifestLocation;

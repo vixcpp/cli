@@ -456,6 +456,7 @@ visibility="private"
       {{"VIX_TEST_EMPTY", ""}, {"VIX_TEST_VALUE", "\nliteral;$<CONFIG>"}}}};
   testProject.tests.front().timeout = std::chrono::milliseconds{1500};
   testProject.tests.front().expectedExitCode = 17;
+  testProject.targets.front().systemRequirements = {{UsageVisibility::private_, SystemRequirementKind::threads}};
   const auto testSerialized = serialize_native_manifest(testProject);
   assert(testSerialized.valid());
   const auto testRoundTrip = parse_native_manifest_text(*testSerialized.text);
@@ -466,6 +467,9 @@ visibility="private"
   assert(testRoundTrip.value->tests.front().environment == testProject.tests.front().environment);
   assert(testRoundTrip.value->tests.front().timeout == testProject.tests.front().timeout);
   assert(testRoundTrip.value->tests.front().expectedExitCode == 17);
+  assert(testRoundTrip.value->targets.front().systemRequirements.size() == 1);
+  assert(testRoundTrip.value->targets.front().systemRequirements.front().visibility == UsageVisibility::private_);
+  assert(testRoundTrip.value->targets.front().systemRequirements.front().kind == SystemRequirementKind::threads);
   const auto testSecond = serialize_native_manifest(*testRoundTrip.value);
   assert(testSecond.valid() && testSecond.text == testSerialized.text);
   manifest_tests();

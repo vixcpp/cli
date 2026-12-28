@@ -301,6 +301,7 @@ namespace
     project.format = 2; project.name = "literal-tests";
     NativeTarget app;
     app.name = "app"; app.sources = {"main.cpp"};
+    app.systemRequirements = {{UsageVisibility::private_, SystemRequirementKind::threads}};
     project.targets = {app};
     const auto marker = temporary.path / "observation";
     project.tests = {{"literal", "app", {"with space", "", "$<CONFIG>;literal", "\nleading", "quote\"backslash\\]]", "${VIX_TEST_PROGRAM}", "\\${VIX_TEST_PROGRAM}"},
@@ -309,6 +310,8 @@ namespace
     lock.rootRequirementsDigest = project_requirements_digest(project);
     const auto graph = generate_package_build_graph(project, root, lock, {});
     assert(graph.valid() && graph.cmakeLists);
+    assert(graph.cmakeLists->find("find_package(Threads REQUIRED)") != std::string::npos);
+    assert(graph.cmakeLists->find("target_link_libraries(app PRIVATE Threads::Threads)") != std::string::npos);
     write(root / "CMakeLists.txt", *graph.cmakeLists);
     const auto build = temporary.path / "build";
     const auto run = [&](std::vector<std::string> arguments) {

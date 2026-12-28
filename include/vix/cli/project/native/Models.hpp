@@ -44,6 +44,8 @@ namespace vix::cli::project::native
   using vix::engine::native::InternalTargetUse;
   using vix::engine::native::PackageTargetUse;
   using vix::engine::native::SdkRequirement;
+  using vix::engine::native::SystemRequirementKind;
+  using vix::engine::native::SystemRequirement;
   using vix::engine::native::NativeTarget;
   using vix::engine::native::TestRegistration;
 

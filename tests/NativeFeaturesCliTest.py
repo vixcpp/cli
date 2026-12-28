@@ -12,6 +12,52 @@ VIX = str(Path(sys.argv.pop(1)).resolve())
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "native execution currently supports Linux")
 class NativeFeatures(unittest.TestCase):
+    def test_workspace_member_feature_selection(self):
+        compiler = shutil.which("g++") or shutil.which("clang++")
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory(prefix="vix-member-features-cli-") as temporary:
+            root = Path(temporary)
+            env = dict(os.environ, CXX=compiler, CXXFLAGS="", CPPFLAGS="", LDFLAGS="",
+                HOME=str(root / "home"), XDG_CACHE_HOME=str(root / "cache"),
+                VIX_SELECTED_SDK_PREFIX=str(root / "no-sdk"), DEBUGINFOD_URLS="", NO_COLOR="1")
+            env.pop("VIX_NATIVE_ENGINE_PLANNER", None)
+            member = root / "member"
+            member.mkdir()
+            member_manifest = ('format=2\n[project]\nname="member-options"\nfeatures=["slow"]\n'
+                '[[features]]\nname="slow"\n[[features]]\nname="fast"\nconflicts=["slow"]\n'
+                '[[targets]]\nname="slow-config"\nkind="interface"\nrequires-features=["slow"]\ndefinitions={interface=["VALUE=42"]}\n'
+                '[[targets]]\nname="fast-config"\nkind="interface"\nrequires-features=["fast"]\ndefinitions={interface=["VALUE=41"]}\n'
+                '[[targets]]\nname="config"\nkind="interface"\n'
+                '[[targets.feature-uses]]\ntarget="slow-config"\nvisibility="interface"\nrequires-features=["slow"]\n'
+                '[[targets.feature-uses]]\ntarget="fast-config"\nvisibility="interface"\nrequires-features=["fast"]\n'
+                '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\nuses={private=["config"]}\n'
+                '[[tests]]\nname="consumer"\ntarget="app"\n')
+            (member / "vix.toml").write_text(member_manifest)
+            (member / "main.cpp").write_text('#include <cstdio>\n#ifndef VALUE\n#define VALUE 0\n#endif\nint main(){std::printf("%d\\n",VALUE);}\n')
+            def selection(field):
+                (root / "vix.toml").write_text('format=2\n[project]\nname="workspace-options"\nfeatures=["root-only"]\n'
+                    '[[features]]\nname="root-only"\n[[workspace.members]]\nname="member"\npath="member"\n' + field)
+            def command(*arguments, cwd=root, expected=0):
+                result = subprocess.run([VIX, *arguments], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                return result.stdout + result.stderr
+            for index, (field, value) in enumerate((("", 42), ('features=["fast"]\n', 41), ('features=[]\n', 0), ('features=["fast"]\n', 41))):
+                selection(field)
+                build = command("build", "-r", "--verbose")
+                if index == 3:
+                    self.assertNotIn("Compiling ", build)
+                    self.assertIn("Linking ", build)
+                self.assertIn(str(value) + "\n", command("run", "member::app", "-r", "--diagnostics=off"))
+                self.assertIn("1 passed, 0 failed", command("test", "-r", "--diagnostics=off"))
+                self.assertIn("Up to date", command("build", "-r"))
+                self.assertEqual((member / "vix.toml").read_text(), member_manifest)
+            selection('features=["unknown"]\n')
+            error = command("build", "-r", expected=2)
+            self.assertIn("workspace.members.member.features", error)
+            self.assertIn("unknown native feature", error)
+            self.assertIn("42\n", command("run", "app", "-r", "--diagnostics=off", cwd=member))
+            self.assertEqual((member / "vix.toml").read_text(), member_manifest)
+
     def test_conditional_local_edge(self):
         compiler = shutil.which("g++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)

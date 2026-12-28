@@ -163,6 +163,7 @@ namespace vix::cli::project::native
         {
           toml::table item;
           item.insert("name", member.name); item.insert("path", member.path);
+          if (member.features) item.insert("features", string_array(*member.features));
           members.push_back(std::move(item));
         }
         toml::table workspace;

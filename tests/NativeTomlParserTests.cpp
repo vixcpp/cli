@@ -468,7 +468,7 @@ visibility="private"
   testProject.enabledFeatures = {"network"};
   testProject.targets.front().requiresFeatures = {"network"};
   testProject.targets.front().featureUses = {{UsageVisibility::private_, "app", {"offline"}}};
-  testProject.members = {{"lib", "lib"}};
+  testProject.members = {{"lib", "lib", std::vector<std::string>{"child-feature"}}};
   testProject.targets.front().localUses = {{UsageVisibility::private_, "lib", "optional", {"network"}}};
   const auto testSerialized = serialize_native_manifest(testProject);
   assert(testSerialized.valid());
@@ -497,6 +497,7 @@ visibility="private"
   assert(sourceRoundTrip.operatingSystems == std::vector<NativeOperatingSystem>{NativeOperatingSystem::windows});
   assert(sourceRoundTrip.architectures == std::vector<NativeArchitecture>{NativeArchitecture::aarch64});
   assert(testRoundTrip.value->enabledFeatures == testProject.enabledFeatures);
+  assert(testRoundTrip.value->members.front().features == testProject.members.front().features);
   assert(testRoundTrip.value->targets.front().localUses.front().requiresFeatures == std::vector<std::string>{"network"});
   assert(testRoundTrip.value->features.size() == 2);
   assert(testRoundTrip.value->features.front().conflicts == testProject.features.front().conflicts);
@@ -504,6 +505,17 @@ visibility="private"
   assert(testRoundTrip.value->targets.front().featureUses.front().requiresFeatures == std::vector<std::string>{"offline"});
   const auto testSecond = serialize_native_manifest(*testRoundTrip.value);
   assert(testSecond.valid() && testSecond.text == testSerialized.text);
+  auto emptyMemberChoice = testProject;
+  emptyMemberChoice.members.front().features = std::vector<std::string>{};
+  const auto emptyMemberText = serialize_native_manifest(emptyMemberChoice);
+  assert(emptyMemberText.valid());
+  const auto emptyMemberParsed = parse_native_manifest_text(*emptyMemberText.text);
+  assert(emptyMemberParsed.valid() && emptyMemberParsed.value->members.front().features && emptyMemberParsed.value->members.front().features->empty());
+  emptyMemberChoice.members.front().features.reset();
+  const auto absentMemberText = serialize_native_manifest(emptyMemberChoice);
+  assert(absentMemberText.valid());
+  const auto absentMemberParsed = parse_native_manifest_text(*absentMemberText.text);
+  assert(absentMemberParsed.valid() && !absentMemberParsed.value->members.front().features);
   auto negativeProject = testProject;
   negativeProject.targets.front().defaultBuild = false;
   negativeProject.targets.front().sourceGroups.clear(); // This registration checks one unconditional source.

@@ -354,6 +354,7 @@ namespace vix::cli::project::native
         case vix::engine::native::ProjectValidationCode::invalid_configured_header: code = ValidationCode::invalid_configured_header; break;
         case vix::engine::native::ProjectValidationCode::invalid_configured_source: code = ValidationCode::invalid_target_sources; break;
         case vix::engine::native::ProjectValidationCode::invalid_source_condition: code = ValidationCode::invalid_source_condition; break;
+        case vix::engine::native::ProjectValidationCode::invalid_generator: code = ValidationCode::invalid_generator; break;
         case vix::engine::native::ProjectValidationCode::invalid_feature: code = ValidationCode::invalid_feature; break;
         }
         add(result, code, issue.subject, issue.message);
@@ -407,6 +408,7 @@ namespace vix::cli::project::native
     case ValidationCode::invalid_compile_requirement: return "invalid_compile_requirement";
     case ValidationCode::invalid_configured_header: return "invalid_configured_header";
     case ValidationCode::invalid_source_condition: return "invalid_source_condition";
+    case ValidationCode::invalid_generator: return "invalid_generator";
     case ValidationCode::invalid_feature: return "invalid_feature";
     }
     return "unknown_validation_error";

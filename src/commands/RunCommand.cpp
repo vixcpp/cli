@@ -612,6 +612,12 @@ namespace vix::commands::RunCommand
           inputs.declaredFiles.insert(physical);
           inputs.includedPaths.insert(physical);
         };
+        for (const auto &generator : document.project.generators)
+        {
+          for (const auto &input : generator.inputs) if (!input.path.empty()) declare(input.path);
+          const fs::path tool{generator.executable};
+          if (!tool.is_absolute() && tool.has_parent_path()) declare(generator.executable);
+        }
         for (const auto &target : document.project.targets)
         {
           if (target.artifact) declare(*target.artifact);

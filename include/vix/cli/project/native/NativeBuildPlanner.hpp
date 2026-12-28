@@ -49,7 +49,8 @@ namespace vix::cli::project::native
       const NativeToolchainIdentity *cToolchain = nullptr,
       const std::set<std::string> &defaultTargets = {},
       const vix::engine::process::ObservationOptions *observation = nullptr,
-      const TestRegistration *compileTest = nullptr);
+      const TestRegistration *compileTest = nullptr,
+      const vix::engine::native::NativeGeneratedInputs *generated = nullptr);
 
  } // namespace vix::cli::project::native
 #endif

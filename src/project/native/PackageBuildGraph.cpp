@@ -561,6 +561,19 @@ namespace vix::cli::project::native
     auto append_uses = [&](const NativeProject &nativeProject, const std::string &nodeId,
       bool rootProject, const std::filesystem::path &packageRoot)
     {
+      auto generation = std::make_shared<vix::engine::native::NativeGenerationCatalog>();
+      generation->generators = nativeProject.generators;
+      for (const auto &generator : nativeProject.generators)
+        if (!generator.hostTarget.empty())
+        {
+          if (!generator.hostMember.empty() && generator.hostMember != ".")
+          {
+            issue(result, PackageBuildGraphIssueCode::invalid_native_package, generator.name,
+                "workspace host tools require a resolved local workspace");
+            return;
+          }
+          generation->hostTargets.emplace(generator.name, rootProject ? generator.hostTarget : scoped_target(nodeId, generator.hostTarget));
+        }
       for (const auto &target : nativeProject.targets)
       {
         const auto from = rootProject ? target.name : scoped_target(nodeId, target.name);
@@ -573,6 +586,7 @@ namespace vix::cli::project::native
         resolved.projectFormat = nativeProject.format;
         resolved.projectCStandard = nativeProject.cStandard;
         resolved.target = target;
+        if (!generation->generators.empty()) resolved.generation = generation;
         for (const auto &use : target.uses)
         {
           const auto to = rootProject ? use.target : scoped_target(nodeId, use.target);
@@ -697,6 +711,8 @@ namespace vix::cli::project::native
     {
       const auto unsupported = [&]() -> std::string_view {
         const auto &target = entry.target;
+        if (target.hostTool || !target.generatedSources.empty() || !target.generatedIncludes.empty() ||
+            !target.generatorUses.empty() || (entry.generation && !entry.generation->generators.empty())) return "native generators and host tools";
         if (!target.sourceGroups.empty()) return "platform source groups";
         if (!target.configuredHeaders.empty()) return "configured headers";
         if (!target.configuredSources.empty()) return "configured sources";

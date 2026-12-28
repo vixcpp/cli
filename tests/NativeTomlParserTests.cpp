@@ -566,6 +566,44 @@ visibility="private"
   assert(noIpoText.valid());
   const auto noIpoRoundTrip = parse_native_manifest_text(*noIpoText.text);
   assert(noIpoRoundTrip.valid() && noIpoRoundTrip.value->targets.front().interproceduralOptimization == false);
+  constexpr auto generatedManifest = R"toml(format=2
+[project]
+name="generated"
+[[generators]]
+name="schema"
+tool={host-target="codegen"}
+arguments=["{input:0}","{output:0}","literal argument with spaces"]
+inputs=["schema.data"]
+outputs=["include/generated.hpp"]
+environment={EMPTY="", MODE="test"}
+inherit-environment=["PATH"]
+working-directory="private work"
+timeout-ms=500
+[[targets]]
+name="codegen"
+kind="executable"
+host-tool=true
+sources=["codegen.cpp"]
+[[targets]]
+name="app"
+kind="executable"
+sources=["main.cpp"]
+generators=["schema"]
+generated-includes=[{generator="schema",path="include",visibility="private"}]
+)toml";
+  const auto generated = parse_native_manifest_text(generatedManifest);
+  assert(generated.valid());
+  const auto generatedText = serialize_native_manifest(*generated.value);
+  assert(generatedText.valid());
+  const auto generatedAgain = parse_native_manifest_text(*generatedText.text);
+  assert(generatedAgain.valid() && generatedAgain.value->generators.size() == 1 && generatedAgain.value->targets.front().hostTool);
+  const auto &generator = generatedAgain.value->generators.front();
+  assert(generator.hostTarget == "codegen" && generator.arguments.back() == "literal argument with spaces" &&
+      generator.environment.front().second.empty() && generator.timeout.count() == 500 && generator.workingDirectory == "private work");
+  assert(generatedAgain.value->targets.back().generatedIncludes.front().path == "include" &&
+      generatedAgain.value->targets.back().generatorUses.front() == "schema");
+  const auto generatedStable = serialize_native_manifest(*generatedAgain.value);
+  assert(generatedStable.valid() && generatedStable.text == generatedText.text);
   manifest_tests();
   contract_tests();
   lock_tests();

@@ -45,7 +45,7 @@ namespace vix::cli::project::native
       std::string abi, const NativeToolchainIdentity *cToolchain,
       const std::set<std::string> &defaultTargets,
       const vix::engine::process::ObservationOptions *observation,
-      const TestRegistration *compileTest)
+      const TestRegistration *compileTest, const vix::engine::native::NativeGeneratedInputs *generated)
   {
     if (!graph.valid()) { NativeBuildPlan failed; failed.issues.push_back(
         "verified native package graph is unavailable"); return failed; }
@@ -61,6 +61,6 @@ namespace vix::cli::project::native
         "native SDK usage metadata is unavailable: " + error); return failed; }
     return vix::engine::native::plan_resolved_native_graph(project, graph.resolvedTargets,
         root, build, std::move(compiler), std::move(identity), profile, diagnostics,
-        target, sdk, std::move(abi), usage, observation, cToolchain, defaultTargets, compileTest);
+        target, sdk, std::move(abi), usage, observation, cToolchain, defaultTargets, compileTest, generated);
   }
 }

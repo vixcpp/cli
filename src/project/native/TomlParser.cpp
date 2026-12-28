@@ -156,6 +156,52 @@ namespace vix::cli::project::native
         }
         root.insert("features", std::move(features));
       }
+      if (!project.generators.empty())
+      {
+        toml::array generators;
+        for (const auto &generator : project.generators)
+        {
+          toml::table item, tool;
+          item.insert("name", generator.name);
+          if (!generator.executable.empty()) tool.insert("executable", generator.executable);
+          else
+          {
+            tool.insert("host-target", generator.hostTarget);
+            if (!generator.hostMember.empty()) tool.insert("member", generator.hostMember);
+          }
+          item.insert("tool", std::move(tool));
+          item.insert("arguments", string_array(generator.arguments));
+          item.insert("outputs", string_array(generator.outputs));
+          toml::array inputs;
+          for (const auto &input : generator.inputs)
+            if (!input.path.empty()) inputs.push_back(input.path);
+            else
+            {
+              toml::table value; value.insert("generator", input.generator); value.insert("output", input.output);
+              inputs.push_back(std::move(value));
+            }
+          item.insert("inputs", std::move(inputs));
+          if (!generator.dependencies.empty()) item.insert("depends-on", string_array(generator.dependencies));
+          if (!generator.inheritedEnvironment.empty()) item.insert("inherit-environment", string_array(generator.inheritedEnvironment));
+          toml::table environment;
+          for (const auto &[name, value] : generator.environment) environment.insert(name, value);
+          if (!generator.environment.empty()) item.insert("environment", std::move(environment));
+          if (generator.workingDirectory != ".") item.insert("working-directory", generator.workingDirectory);
+          if (generator.timeout.count() != 0) item.insert("timeout-ms", generator.timeout.count());
+          if (!generator.requiresFeatures.empty()) item.insert("requires-features", string_array(generator.requiresFeatures));
+          if (!generator.operatingSystems.empty() || !generator.architectures.empty())
+          {
+            toml::table when; std::vector<std::string> systems, architectures;
+            for (const auto value : generator.operatingSystems) systems.emplace_back(vix::engine::native::to_string(value));
+            for (const auto value : generator.architectures) architectures.emplace_back(vix::engine::native::to_string(value));
+            if (!systems.empty()) when.insert("os", string_array(systems));
+            if (!architectures.empty()) when.insert("architecture", string_array(architectures));
+            item.insert("when", std::move(when));
+          }
+          generators.push_back(std::move(item));
+        }
+        root.insert("generators", std::move(generators));
+      }
       if (!project.members.empty())
       {
         toml::array members;
@@ -218,6 +264,29 @@ namespace vix::cli::project::native
         }
         if (target.cxxStandard) item.insert("cxx-standard", standard_name(*target.cxxStandard));
         if (target.interproceduralOptimization) item.insert("interprocedural-optimization", *target.interproceduralOptimization);
+        if (target.hostTool) item.insert("host-tool", true);
+        if (target.artifactRole == vix::engine::native::NativeBuildRole::host) item.insert("artifact-role", "host");
+        if (!target.generatorUses.empty()) item.insert("generators", string_array(target.generatorUses));
+        if (!target.generatedSources.empty())
+        {
+          toml::array sources;
+          for (const auto &source : target.generatedSources)
+          {
+            toml::table value; value.insert("generator", source.generator); value.insert("output", source.output);
+            sources.push_back(std::move(value));
+          }
+          item.insert("generated-sources", std::move(sources));
+        }
+        if (!target.generatedIncludes.empty())
+        {
+          toml::array includes;
+          for (const auto &include : target.generatedIncludes)
+          {
+            toml::table value; value.insert("generator", include.generator); value.insert("path", include.path);
+            value.insert("visibility", visibility_name(include.visibility)); includes.push_back(std::move(value));
+          }
+          item.insert("generated-includes", std::move(includes));
+        }
         if (target.cStandard) item.insert("c-standard", c_standard_name(*target.cStandard));
         if (target.language) item.insert("language", *target.language == NativeLanguage::c ? "c" : "c++");
         if (!target.configuredHeaders.empty())

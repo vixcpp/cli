@@ -1291,9 +1291,7 @@ namespace vix::cli::project::native
                        "; native Engine supports GCC and Clang targeting this Linux host", 2,
                        NativeDevelopmentErrorCode::build_failure);
       const auto hostIdentity = native_platform_identity();
-      const auto hostArch = hostIdentity.substr(0, hostIdentity.find('-'));
-      if (toolchain.compilerTarget.find("linux") == std::string::npos ||
-          !toolchain.compilerTarget.starts_with(hostArch))
+      if (!vix::engine::native::native_linux_host_toolchain_compatible(toolchain))
         return failure("native Engine planner currently requires a Linux compiler targeting the host architecture", 2,
                        NativeDevelopmentErrorCode::build_failure);
       std::optional<NativeToolchainIdentity> cTools;
@@ -1317,12 +1315,41 @@ namespace vix::cli::project::native
           root, profile, native_platform_identity(), contextToolchain, "native-engine", diagnosticMode);
       if (clean && !reset_native_build_state_context(context, diagnostic))
         return failure(std::move(diagnostic), 1, NativeDevelopmentErrorCode::build_failure);
+      vix::engine::NativePreparationResult preparation;
+      const bool needsPreparation = vix::engine::native::has_native_generation(backend.verified->project) ||
+          std::any_of(backend.verified->graph.resolvedTargets.begin(), backend.verified->graph.resolvedTargets.end(), [](const auto &entry) {
+            return entry.generation || entry.target.hostTool || !entry.target.generatedSources.empty() ||
+                !entry.target.generatedIncludes.empty() || !entry.target.generatorUses.empty();
+          });
+      if (needsPreparation)
+      {
+        vix::engine::NativePreparationRequest request;
+        request.plan = vix::engine::native::plan_native_generation(backend.verified->project,
+            backend.verified->graph.resolvedTargets, root, requestedTarget, defaultTargets);
+        request.projectRoot = root; request.stateRoot = context.backendDir / ".vix-generators";
+        request.configurationIdentity = context.id;
+        request.targetPlatform = vix::engine::native::native_source_platform_from_identity(hostIdentity);
+        request.configurationInputs = backend.verified->configurationInputs;
+        vix::engine::Options options; options.jobs = jobs; options.stopRequested = observation.stopRequested;
+        preparation = vix::engine::Engine{}.prepare_native_inputs(request, options, signals);
+        if (!preparation.success())
+        {
+          std::string stdoutEvidence, stderrEvidence;
+          for (const auto &task : preparation.execution.taskResults)
+          { stdoutEvidence += task.stdoutEvidence; stderrEvidence += task.stderrEvidence; }
+          auto failed = failure(preparation.diagnostic, preparation.execution.exitCode == 0 ? 1 : preparation.execution.exitCode,
+              NativeDevelopmentErrorCode::build_failure, std::nullopt, std::move(stdoutEvidence));
+          failed.stderrOutput = std::move(stderrEvidence);
+          failed.cancelled = preparation.execution.status == vix::engine::ExecutionStatus::Cancelled;
+          return failed;
+        }
+      }
       const char *sdk = vix::env::legacy::getenv("VIX_SELECTED_SDK_PREFIX");
       auto plan = plan_resolved_native_graph(backend.verified->project, backend.verified->graph,
           root, context.backendDir,
           compiler, identity, profile, diagnosticMode, requestedTarget,
           sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr, defaultTargets, &observation,
-          mappedCompileTest ? &*mappedCompileTest : nullptr);
+          mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr);
       plan.configurationInputs.insert(plan.configurationInputs.end(),
           backend.verified->configurationInputs.begin(), backend.verified->configurationInputs.end());
       if (backend.verified->workspace)
@@ -1384,7 +1411,7 @@ namespace vix::cli::project::native
         const auto description = configuration.str();
         hooks->buildConfiguration(description);
       }
-      if (hooks && hooks->planReady) hooks->planReady(plan.tasks.size());
+      if (hooks && hooks->planReady) hooks->planReady(plan.tasks.size() + preparation.plan.tasks.size());
 
       vix::engine::Options options;
       options.projectDir = root;
@@ -1441,8 +1468,16 @@ namespace vix::cli::project::native
           };
         }
       }
+      if (options.onEvent)
+        for (const auto &event : preparation.execution.events) options.onEvent(event);
       auto completed = vix::engine::Engine{}.execute_native_plan(plan, options, signals);
       auto executed = std::move(completed.execution);
+      if (needsPreparation)
+      {
+        executed.taskResults.insert(executed.taskResults.begin(), preparation.execution.taskResults.begin(), preparation.execution.taskResults.end());
+        executed.diagnostics.insert(executed.diagnostics.begin(), preparation.execution.diagnostics.begin(), preparation.execution.diagnostics.end());
+        executed.tasksRun += preparation.execution.tasksRun; executed.tasksSkipped += preparation.execution.tasksSkipped;
+      }
       std::vector<NativeTestObservation> compileObservations;
       if (compileTest)
         for (const auto &item : executed.taskResults)
@@ -1508,7 +1543,7 @@ namespace vix::cli::project::native
         if (!taskResult.stderrEvidence.empty()) output << taskResult.stderrEvidence;
       }
       auto result = success(output.str());
-      if (plan.tasks.empty() && std::none_of(plan.configuredHeaders.begin(), plan.configuredHeaders.end(),
+      if (plan.tasks.empty() && preparation.execution.tasksRun == 0 && std::none_of(plan.configuredHeaders.begin(), plan.configuredHeaders.end(),
           [](const auto &header) { return header.written; }) &&
           std::none_of(plan.configuredSources.begin(), plan.configuredSources.end(), [](const auto &source) { return source.written; }))
         result.upToDateTarget = target.value_or(std::string{});

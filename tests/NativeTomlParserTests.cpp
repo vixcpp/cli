@@ -546,6 +546,15 @@ visibility="private"
   assert(positiveRoundTrip.valid());
   assert(positiveRoundTrip.value->tests.front().kind == NativeTestKind::compile_pass);
   assert(positiveRoundTrip.value->tests.front().expectedDiagnostic.empty());
+  auto configuredSourceProject = testProject;
+  configuredSourceProject.targets.front().configuredSources = {{"implementation.in", "generated.cpp", {{"VALUE", "41"}}}};
+  const auto configuredSourceText = serialize_native_manifest(configuredSourceProject);
+  assert(configuredSourceText.valid());
+  const auto configuredSourceRoundTrip = parse_native_manifest_text(*configuredSourceText.text);
+  assert(configuredSourceRoundTrip.valid());
+  const auto &configuredSource = configuredSourceRoundTrip.value->targets.front().configuredSources.front();
+  assert(configuredSource.input == "implementation.in" && configuredSource.output == "generated.cpp");
+  assert(configuredSource.values.front().first == "VALUE" && configuredSource.values.front().second == "41");
   manifest_tests();
   contract_tests();
   lock_tests();

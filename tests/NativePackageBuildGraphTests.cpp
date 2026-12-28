@@ -429,6 +429,9 @@ namespace
     auto configured = project;
     configured.targets.front().configuredHeaders = {{UsageVisibility::private_, "config.in", "config.hpp", {{"VALUE", "41"}}}};
     rejected(configured, "configured headers");
+    configured = project;
+    configured.targets.front().configuredSources = {{"config.in", "generated.cpp", {{"VALUE", "41"}}}};
+    rejected(configured, "configured sources");
     auto policy = project;
     NativeCompileOptions options; options.exceptions = false;
     policy.targets.front().compileRequirements = {{UsageVisibility::private_, options}};

@@ -699,6 +699,7 @@ namespace vix::cli::project::native
         const auto &target = entry.target;
         if (!target.sourceGroups.empty()) return "platform source groups";
         if (!target.configuredHeaders.empty()) return "configured headers";
+        if (!target.configuredSources.empty()) return "configured sources";
         if (!target.compileRequirements.empty()) return "typed compilation requirements";
         if (target.language) return "explicit compilation language";
         if (target.cStandard || entry.projectCStandard) return "C standard requirements";

@@ -352,6 +352,7 @@ namespace vix::cli::project::native
         case vix::engine::native::ProjectValidationCode::invalid_system_requirement: code = ValidationCode::invalid_system_requirement; break;
         case vix::engine::native::ProjectValidationCode::invalid_compile_requirement: code = ValidationCode::invalid_compile_requirement; break;
         case vix::engine::native::ProjectValidationCode::invalid_configured_header: code = ValidationCode::invalid_configured_header; break;
+        case vix::engine::native::ProjectValidationCode::invalid_configured_source: code = ValidationCode::invalid_target_sources; break;
         case vix::engine::native::ProjectValidationCode::invalid_source_condition: code = ValidationCode::invalid_source_condition; break;
         case vix::engine::native::ProjectValidationCode::invalid_feature: code = ValidationCode::invalid_feature; break;
         }

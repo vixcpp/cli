@@ -619,6 +619,7 @@ namespace vix::commands::RunCommand
           for (const auto &group : target.sourceGroups)
             for (const auto &source : group.sources) declare(source);
           for (const auto &header : target.configuredHeaders) declare(header.input);
+          for (const auto &source : target.configuredSources) declare(source.input);
         }
       }
       return inputs;

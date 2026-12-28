@@ -235,6 +235,21 @@ namespace vix::cli::project::native
           }
           item.insert("configured-headers", std::move(headers));
         }
+        if (!target.configuredSources.empty())
+        {
+          toml::array sources;
+          for (const auto &source : target.configuredSources)
+          {
+            toml::table configured;
+            configured.insert("input", source.input);
+            configured.insert("output", source.output);
+            toml::table values;
+            for (const auto &[key, value] : source.values) values.insert(key, value);
+            configured.insert("values", std::move(values));
+            sources.push_back(std::move(configured));
+          }
+          item.insert("configured-sources", std::move(sources));
+        }
         if (!target.compileRequirements.empty())
         {
           toml::table compile;

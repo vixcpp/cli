@@ -625,4 +625,12 @@ generated-includes=[{generator="schema",path="include",visibility="private"}]
   lock_tests();
   location_tests();
   native_manifest_mutation_tests();
+  auto stdoutProject = *generated.value;
+  stdoutProject.generators.front().arguments = {"{input:0}"};
+  stdoutProject.generators.front().stdoutOutput = stdoutProject.generators.front().outputs.front();
+  const auto stdoutText = serialize_native_manifest(stdoutProject);
+  assert(stdoutText.valid());
+  const auto stdoutRoundTrip = parse_native_manifest_text(*stdoutText.text);
+  assert(stdoutRoundTrip.valid() && stdoutRoundTrip.value->generators.front().stdoutOutput == stdoutProject.generators.front().stdoutOutput);
+
 }

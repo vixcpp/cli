@@ -181,6 +181,7 @@ namespace vix::cli::project::native
               inputs.push_back(std::move(value));
             }
           item.insert("inputs", std::move(inputs));
+          if (!generator.stdoutOutput.empty()) item.insert("stdout-output", generator.stdoutOutput);
           if (!generator.dependencies.empty()) item.insert("depends-on", string_array(generator.dependencies));
           if (!generator.inheritedEnvironment.empty()) item.insert("inherit-environment", string_array(generator.inheritedEnvironment));
           toml::table environment;

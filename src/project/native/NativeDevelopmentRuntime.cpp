@@ -7,6 +7,8 @@
 #include <vix/cli/project/native/NativeBuildState.hpp>
 #include <vix/cli/project/native/NativeBuildPlanner.hpp>
 #include <vix/cli/build/CompilationPolicy.hpp>
+#include <vix/engine/NativeLinkOptions.hpp>
+#include <vix/engine/CompileCommands.hpp>
 #include <vix/cli/project/native/CanonicalHash.hpp>
 
 #include <vix/cli/project/ProjectDiscovery.hpp>
@@ -123,6 +125,16 @@ namespace vix::cli::project::native
       result.code = error;
       result.projectError = projectError;
       return result;
+    }
+
+    std::optional<NativeDevelopmentResult> native_link_environment_error()
+    {
+#if defined(__linux__)
+      if (const auto issue = vix::engine::validate_gnu_native_link_options(
+          vix::engine::split_compile_command(vix::env::get_or("LDFLAGS"))))
+        return failure("LDFLAGS: " + issue->message, 2);
+#endif
+      return std::nullopt;
     }
 
     NativeDevelopmentResult success(std::string output = {})
@@ -1447,6 +1459,7 @@ namespace vix::cli::project::native
                                                AcquisitionMode mode, const NativeDevelopmentHooks *hooks,
                                                vix::engine::SanitizerMode diagnosticMode, bool clean)
   {
+    if (const auto error = native_link_environment_error()) return *error;
     const auto backend = select_native_backend(root, mode, hooks);
     if (backend.error) return *backend.error;
     if (backend.engine)
@@ -1472,6 +1485,7 @@ namespace vix::cli::project::native
                                                         const NativeDevelopmentHooks *hooks,
                                                         vix::engine::SanitizerMode diagnosticMode)
   {
+    if (const auto error = native_link_environment_error()) return *error;
     const auto backend = select_native_backend(root, mode, hooks);
     if (backend.error) return *backend.error;
     std::optional<std::string> selectedName = target;
@@ -1747,6 +1761,8 @@ namespace vix::cli::project::native
     }
     if (selected.empty())
       return success("No tests matched the selected filter.\n");
+
+    if (const auto error = native_link_environment_error()) return *error;
 
     if (hooks && hooks->execute && !hooks->executeCommand &&
         std::any_of(selected.begin(), selected.end(), [](const auto *test) { return !test->environment.empty(); }))

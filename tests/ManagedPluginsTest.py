@@ -335,8 +335,8 @@ if os.name != "nt":
     run("plugin", "update", "atlas")
     assert run("atlas").stdout == b"v2:84\n"
 
-# A declared shared target and an actual non-system dynamic dependency must
-# both fail before activation, with the prior generation intact.
+# Unobserved link flags, an actual non-system dynamic dependency, and a
+# declared shared target must fail before activation, preserving the record.
 if os.name == "posix" and sys.platform.startswith("linux"):
     saved_record = record_path.read_bytes()
     selected_commit = tomllib.loads(saved_record.decode())["commit"]
@@ -346,7 +346,30 @@ if os.name == "posix" and sys.platform.startswith("linux"):
     env["LDFLAGS"] = "-L" + str(base) + " -Wl,-rpath," + str(base) + " -Wl,--no-as-needed -lplugin_fixture"
     rejected = run("plugin", "install", repo.as_uri(), "--commit", selected_commit, status=2)
     env.pop("LDFLAGS")
-    assert b"non-system shared library" in rejected.stderr
+    assert b"LDFLAGS: unsupported or untracked native link option" in rejected.stderr
+    assert record_path.read_bytes() == saved_record
+
+    # A compiler can supply its own runtime (for example through its specs).
+    # Inspect the produced executable independently of raw-option validation.
+    real_compiler = shutil.which("c++")
+    assert real_compiler
+    runtime_compiler = base / "runtime-compiler"
+    runtime_compiler.write_text("#!" + sys.executable + "\n" +
+        "import os,sys\nargs=sys.argv[1:]\n" +
+        "if '-o' in args and '-c' not in args:\n" +
+        " args += " + repr(["-L" + str(base), "-Wl,-rpath," + str(base), "-Wl,--no-as-needed", "-lplugin_fixture"]) + "\n" +
+        "os.execv(" + repr(real_compiler) + ",[" + repr(real_compiler) + "]+args)\n")
+    runtime_compiler.chmod(0o700)
+    previous_compiler = env.get("CXX")
+    env["CXX"] = str(runtime_compiler)
+    try:
+        rejected = run("plugin", "install", repo.as_uri(), "--commit", selected_commit, status=2)
+    finally:
+        if previous_compiler is None:
+            env.pop("CXX")
+        else:
+            env["CXX"] = previous_compiler
+    assert b"non-system shared library" in rejected.stderr, rejected.stderr
     assert record_path.read_bytes() == saved_record
 
 saved_manifest = (repo / "vix.toml").read_text()

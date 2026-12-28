@@ -501,6 +501,12 @@ namespace vix::cli::project::native
         project, projectRoot, requireExistingSources));
   }
 
+  ValidationResult validate_native_build_paths(const NativeProject &project,
+                                               const std::filesystem::path &projectRoot)
+  {
+    return adapt_native_validation(vix::engine::native::validate_native_build_paths(project, projectRoot));
+  }
+
   ValidationResult validate_package_contract(const PackageContract &contract)
   {
     ValidationResult result;

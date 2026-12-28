@@ -96,6 +96,9 @@ namespace vix::cli::project::native
       const std::filesystem::path &projectRoot,
       bool requireExistingSources = true);
 
+  [[nodiscard]] ValidationResult validate_native_build_paths(
+      const NativeProject &project, const std::filesystem::path &projectRoot);
+
   [[nodiscard]] ValidationResult validate_package_contract(const PackageContract &contract);
   [[nodiscard]] ValidationResult validate_package_contract_paths(
       const PackageContract &contract,

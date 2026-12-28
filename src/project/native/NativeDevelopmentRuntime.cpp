@@ -1124,7 +1124,8 @@ namespace vix::cli::project::native
       }
       PackageBuildGraphResult graph;
       if (workspace) graph.resolvedTargets = workspace->targets;
-      else graph = resolve_package_build_graph(parsed, root, *lock, *packages);
+      else graph = resolve_package_build_graph(parsed, root, *lock, *packages,
+          RootImportAvailability::deferred_to_native_plan);
       if (!graph.valid())
       {
         decision.error = failure(graph.issues.empty() ? "verified native package graph is invalid" :

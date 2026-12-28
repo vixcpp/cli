@@ -65,6 +65,58 @@ class NativeImportedLibraryCommands(unittest.TestCase):
         temporary.write_bytes(self.archives[value])
         os.replace(temporary, destination)
 
+    def test_unselected_imports_and_conditional_workspace_inputs(self):
+        missing = self.root / "unavailable.data"
+        (self.root / "main.cpp").write_text('#include <cstdio>\n#ifdef HAS_IMPORTED\n'
+            'int value();int main(){std::printf("OPTIONAL=%d\\n",value());}\n'
+            '#else\nint main(){std::puts("OPTIONAL=0");}\n#endif\n')
+        manifest = self.root / "vix.toml"
+        app = '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n'
+        manifest.write_text('format=2\n[project]\nname="unused-import"\n'
+            '[[targets]]\nname="vendor"\nkind="static"\nartifact="unavailable.data"\n' + app)
+        self.assertIn("OPTIONAL=0", self.command("run", "app", "-r", "--diagnostics=off"))
+        self.assertIn("Up to date", self.command("build", "app", "-r"))
+        self.assertFalse(missing.exists())
+        self.assertIn("imported artifact file does not exist", self.command("build", "vendor", "-r", expected=1))
+        outside = self.base / "outside.a"
+        outside.write_bytes(self.archives[41])
+        missing.symlink_to(outside)
+        self.assertIn("resolves outside project root", self.command("build", "app", "-r", expected=1))
+        missing.unlink()
+        member = self.root / "member"
+        member.mkdir()
+        (member / "vix.toml").write_text('format=2\n[project]\nname="optional-member"\n'
+            '[[targets]]\nname="vendor"\nkind="static"\nartifact="library.data"\n'
+            'definitions={public=["HAS_IMPORTED"]}\n')
+        def selection(enabled):
+            manifest.write_text('format=2\n[project]\nname="optional-workspace"\nfeatures=' +
+                ('["vendor"]' if enabled else '[]') + '\n[[features]]\nname="vendor"\n'
+                '[[workspace.members]]\nname="member"\npath="member"\n' + app +
+                '[[targets.local-uses]]\nmember="member"\ntarget="vendor"\nvisibility="private"\nrequires-features=["vendor"]\n'
+                '[[tests]]\nname="consumer"\ntarget="app"\n')
+        selection(False)
+        self.assertIn("OPTIONAL=0", self.command("run", "app", "-r", "--diagnostics=off"))
+        selection(True)
+        self.assertIn("imported artifact file does not exist", self.command("build", "app", "-r", expected=1))
+        (member / "library.data").write_bytes(self.archives[41])
+        self.assertIn("OPTIONAL=41", self.command("run", "app", "-r", "--diagnostics=off"))
+        self.assertIn("1 passed, 0 failed", self.command("test", "-r", "--diagnostics=off"))
+        self.assertIn("Up to date", self.command("build", "app", "-r"))
+        (member / "library.data").unlink()
+        failed = self.command("run", "app", "-r", "--diagnostics=off", expected=1)
+        self.assertIn("imported artifact file does not exist", failed)
+        self.assertNotIn("OPTIONAL=41", failed)
+        selection(False)
+        self.assertIn("OPTIONAL=0", self.command("run", "app", "-r", "--diagnostics=off"))
+        self.assertIn("Up to date", self.command("build", "app", "-r"))
+        manifest.write_text('format=2\n[project]\nname="c-with-unused-cxx-import"\n'
+            '[[targets]]\nname="vendor"\nkind="static"\nartifact="unavailable.data"\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main.c"]\n')
+        (self.root / "main.c").write_text('#include <stdio.h>\nint main(void){puts("C_ONLY");}\n')
+        self.environment["CXX"] = "/missing-unused-cxx"
+        self.assertIn("C_ONLY", self.command("run", "app", "-r", "--diagnostics=off"))
+        self.assertIn("Up to date", self.command("build", "app", "-r"))
+
     def test_restore_imported_bytes_relinks_without_recompilation(self):
         self.command("build", "app", "-r")
         self.assertIn("LIB_VALUE=41", self.command("run", "app", "-r", "--diagnostics=off"))

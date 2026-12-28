@@ -62,6 +62,14 @@ namespace vix::cli::project::native
     [[nodiscard]] bool valid() const noexcept { return issues.empty(); }
   };
 
+  enum class RootImportAvailability { required, deferred_to_native_plan };
+  // Deferring applies only to the local root, never locked package contents.
+  // The native planner must verify every selected imported artifact before use.
+  [[nodiscard]] PackageBuildGraphResult resolve_package_build_graph(
+    const NativeProject &project, const std::filesystem::path &projectRoot,
+    const Lockfile &lockfile, const std::vector<MaterializedLockedPackage> &packages,
+    RootImportAvailability imports);
+
   // Validates the exact locked, materialized graph and resolves package-scoped
   // target edges without emitting backend configuration or running a build.
   [[nodiscard]] PackageBuildGraphResult resolve_package_build_graph(

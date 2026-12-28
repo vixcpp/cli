@@ -229,6 +229,22 @@ namespace
     assert(missingImportedGraph.issues.front().code == PackageBuildGraphIssueCode::invalid_project);
     assert(missingImportedGraph.issues.front().subject == "missing-import.artifact");
     assert(missingImportedGraph.issues.front().message.find("imported artifact file does not exist") != std::string::npos);
+    const auto deferred = resolve_package_build_graph(missingImportedProject, projectRoot, lock, materialized,
+        RootImportAvailability::deferred_to_native_plan);
+    assert(deferred.valid());
+    const auto invalidPolicy = resolve_package_build_graph(missingImportedProject, projectRoot, lock, materialized,
+        static_cast<RootImportAvailability>(999));
+    assert(!invalidPolicy.valid() && invalidPolicy.issues.front().message.find("unknown root import availability policy") != std::string::npos);
+    auto strictPackageText = read(packageB / "vix.toml");
+    auto optionalPackageText = strictPackageText;
+    optionalPackageText.replace(optionalPackageText.find("format = 1"), 10, "format = 2");
+    write(packageB / "vix.toml", optionalPackageText + "\n[[targets]]\nname=\"missing-package-import\"\nkind=\"static\"\nartifact=\"missing-package.a\"\n");
+    const auto incompletePackage = resolve_package_build_graph(*appManifest.value, projectRoot, lock, materialized,
+        RootImportAvailability::deferred_to_native_plan);
+    assert(!incompletePackage.valid() && std::any_of(incompletePackage.issues.begin(), incompletePackage.issues.end(), [](const auto &entry) {
+      return entry.code == PackageBuildGraphIssueCode::invalid_native_package && entry.message.find("imported artifact file does not exist") != std::string::npos;
+    }));
+    write(packageB / "vix.toml", strictPackageText);
     missingImportedProject.format = 1;
     const auto invalidImportedModel = validate_native_project(missingImportedProject);
     assert(!invalidImportedModel.valid());

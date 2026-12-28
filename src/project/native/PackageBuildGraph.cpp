@@ -282,7 +282,7 @@ namespace vix::cli::project::native
 
   static PackageBuildGraphResult resolve_package_build_graph_impl(const NativeProject &project,
     const std::filesystem::path &projectRoot, const Lockfile &lockfile,
-    const std::vector<MaterializedLockedPackage> &packages)
+    const std::vector<MaterializedLockedPackage> &packages, RootImportAvailability imports)
   {
     PackageBuildGraphResult result;
     try
@@ -295,7 +295,8 @@ namespace vix::cli::project::native
       return result;
     }
     const auto root = std::filesystem::absolute(projectRoot).lexically_normal();
-    const auto projectPaths = validate_native_project_paths(project, root);
+    const auto projectPaths = imports == RootImportAvailability::deferred_to_native_plan
+        ? validate_native_build_paths(project, root) : validate_native_project_paths(project, root);
     if (!projectPaths.valid())
     {
       const auto &constraint = projectPaths.issues.front();
@@ -627,10 +628,16 @@ namespace vix::cli::project::native
 
   PackageBuildGraphResult resolve_package_build_graph(const NativeProject &project,
     const std::filesystem::path &projectRoot, const Lockfile &lockfile,
-    const std::vector<MaterializedLockedPackage> &packages)
+    const std::vector<MaterializedLockedPackage> &packages, RootImportAvailability imports)
   {
+    if (imports != RootImportAvailability::required && imports != RootImportAvailability::deferred_to_native_plan)
+    {
+      PackageBuildGraphResult result;
+      issue(result, PackageBuildGraphIssueCode::invalid_project, project.name, "unknown root import availability policy");
+      return result;
+    }
     if (!vix::engine::native::has_native_feature_configuration(project))
-      return resolve_package_build_graph_impl(project, projectRoot, lockfile, packages);
+      return resolve_package_build_graph_impl(project, projectRoot, lockfile, packages, imports);
     const auto declarations = validate_native_project(project);
     if (!declarations.valid())
     {
@@ -647,8 +654,13 @@ namespace vix::cli::project::native
           "native feature configuration: " + configured.validation.issues.front().message);
       return result;
     }
-    return resolve_package_build_graph_impl(NativeProject{std::move(*configured.project)}, projectRoot, lockfile, packages);
+    return resolve_package_build_graph_impl(NativeProject{std::move(*configured.project)}, projectRoot, lockfile, packages, imports);
   }
+
+  PackageBuildGraphResult resolve_package_build_graph(const NativeProject &project,
+    const std::filesystem::path &projectRoot, const Lockfile &lockfile,
+    const std::vector<MaterializedLockedPackage> &packages)
+  { return resolve_package_build_graph(project, projectRoot, lockfile, packages, RootImportAvailability::required); }
 
   PackageBuildGraphResult generate_package_build_graph(const NativeProject &project,
     const std::filesystem::path &projectRoot, const Lockfile &lockfile,

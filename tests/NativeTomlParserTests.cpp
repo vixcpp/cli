@@ -469,7 +469,7 @@ visibility="private"
   testProject.enabledFeatures = {"network"};
   testProject.targets.front().requiresFeatures = {"network"};
   testProject.targets.front().featureUses = {{UsageVisibility::private_, "app", {"offline"}}};
-  testProject.members = {{"lib", "lib", std::vector<std::string>{"child-feature"}}};
+  testProject.members = {{"lib", "lib", std::vector<std::string>{"child-feature"}, {"network"}}};
   testProject.targets.front().localUses = {{UsageVisibility::private_, "lib", "optional", {"network"}}};
   const auto testSerialized = serialize_native_manifest(testProject);
   assert(testSerialized.valid());
@@ -500,6 +500,7 @@ visibility="private"
   assert(sourceRoundTrip.architectures == std::vector<NativeArchitecture>{NativeArchitecture::aarch64});
   assert(testRoundTrip.value->enabledFeatures == testProject.enabledFeatures);
   assert(testRoundTrip.value->members.front().features == testProject.members.front().features);
+  assert(testRoundTrip.value->members.front().requiresFeatures == testProject.members.front().requiresFeatures);
   assert(testRoundTrip.value->targets.front().localUses.front().requiresFeatures == std::vector<std::string>{"network"});
   assert(testRoundTrip.value->features.size() == 2);
   assert(testRoundTrip.value->features.front().conflicts == testProject.features.front().conflicts);

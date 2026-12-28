@@ -2,9 +2,11 @@
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 VIX = str(Path(sys.argv.pop(1)).resolve())
@@ -12,6 +14,102 @@ VIX = str(Path(sys.argv.pop(1)).resolve())
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "native execution currently supports Linux")
 class NativeFeatures(unittest.TestCase):
+    def test_dev_tracks_reactivation_and_repair_of_a_conditional_member(self):
+        compiler = shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory(prefix="vix-optional-member-dev-") as temporary:
+            root = Path(temporary)
+            env = dict(os.environ, CC=compiler, CXX=str(root / "missing-unused-cxx"),
+                CFLAGS="", CXXFLAGS="", CPPFLAGS="", LDFLAGS="", HOME=str(root / "home"),
+                XDG_CACHE_HOME=str(root / "cache"), VIX_SELECTED_SDK_PREFIX=str(root / "no-sdk"),
+                NO_COLOR="1", DEBUGINFOD_URLS="")
+            env.pop("VIX_NATIVE_ENGINE_PLANNER", None)
+            (root / "optional").mkdir()
+            member = root / "optional/vix.toml"
+            member.write_text('invalid = [\n')
+            (root / "main.c").write_text('#include <stdio.h>\n#include <unistd.h>\n'
+                '#ifndef VALUE\n#define VALUE 0\n#endif\n'
+                'int main(void){printf("MEMBER_VALUE=%d\\n",VALUE);fflush(stdout);for(;;)sleep(1);}\n')
+            def selection(enabled):
+                (root / "vix.toml").write_text('format=2\n[project]\nname="optional-member-dev"\nfeatures=' +
+                    ('["extra"]\n' if enabled else '[]\n') + '[[features]]\nname="extra"\n'
+                    '[[workspace.members]]\nname="optional"\npath="optional"\nrequires-features=["extra"]\n'
+                    '[[targets]]\nname="app"\nkind="executable"\nsources=["main.c"]\n'
+                    '[[targets.local-uses]]\nmember="optional"\ntarget="api"\nvisibility="private"\nrequires-features=["extra"]\n')
+            selection(False)
+            stdout, stderr = root / "dev.out", root / "dev.err"
+            with stdout.open("w") as out, stderr.open("w") as err:
+                child = subprocess.Popen([VIX, "dev", "app", "--diagnostics=off"], cwd=root, env=env, stdout=out, stderr=err)
+                def observe(text, count=1):
+                    deadline = time.monotonic() + 15
+                    while time.monotonic() < deadline:
+                        output = stdout.read_text() + stderr.read_text()
+                        self.assertIsNone(child.poll(), output)
+                        if output.count(text) >= count:
+                            return
+                        time.sleep(0.025)
+                    self.fail("conditional member dev did not reach expected state: " + output)
+                try:
+                    observe("MEMBER_VALUE=0\n")
+                    selection(True)
+                    observe(str(member))
+                    member.write_text('format=2\n[project]\nname="optional"\n'
+                        '[[targets]]\nname="api"\nkind="interface"\ndefinitions={interface=["VALUE=41"]}\n')
+                    observe("MEMBER_VALUE=41\n")
+                    selection(False)
+                    observe("MEMBER_VALUE=0\n", count=2)
+                    child.send_signal(signal.SIGINT)
+                    self.assertEqual(child.wait(timeout=5), 0)
+                finally:
+                    if child.poll() is None:
+                        child.terminate()
+                        child.wait(timeout=5)
+
+    def test_conditional_workspace_member_is_not_loaded_when_disabled(self):
+        compiler = shutil.which("gcc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory(prefix="vix-optional-member-cli-") as temporary:
+            root = Path(temporary)
+            env = dict(os.environ, CC=compiler, CXX=str(root / "missing-unused-cxx"),
+                CFLAGS="", CXXFLAGS="", CPPFLAGS="", LDFLAGS="", HOME=str(root / "home"),
+                XDG_CACHE_HOME=str(root / "cache"), VIX_SELECTED_SDK_PREFIX=str(root / "no-sdk"),
+                NO_COLOR="1", DEBUGINFOD_URLS="")
+            env.pop("VIX_NATIVE_ENGINE_PLANNER", None)
+            (root / "main.c").write_text('#include <stdio.h>\n#ifndef VALUE\n#define VALUE 0\n#endif\nint main(void){printf("%d\\n",VALUE);}\n')
+            def selection(enabled):
+                (root / "vix.toml").write_text('format=2\n[project]\nname="optional-workspace"\nfeatures=' +
+                    ('["extra"]\n' if enabled else '[]\n') + '[[features]]\nname="extra"\n'
+                    '[[workspace.members]]\nname="optional"\npath="optional"\nrequires-features=["extra"]\n'
+                    '[[targets]]\nname="app"\nkind="executable"\nsources=["main.c"]\n'
+                    '[[targets.local-uses]]\nmember="optional"\ntarget="api"\nvisibility="private"\nrequires-features=["extra"]\n'
+                    '[[tests]]\nname="consumer"\ntarget="app"\n')
+            def command(*arguments, expected=0):
+                result = subprocess.run([VIX, *arguments], cwd=root, env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                return result.stdout + result.stderr
+            selection(False)
+            command("build", "-r")
+            self.assertIn("0\n", command("run", "app", "-r", "--diagnostics=off"))
+            selection(True)
+            self.assertIn("member directory is unavailable", command("build", "-r", expected=2))
+            (root / "optional").mkdir()
+            (root / "optional/vix.toml").write_text('invalid = [\n')
+            selection(False)
+            command("build", "-r")
+            selection(True)
+            self.assertIn("vix.toml", command("build", "-r", expected=2))
+            (root / "optional/vix.toml").write_text('format=2\n[project]\nname="optional"\n'
+                '[[targets]]\nname="api"\nkind="interface"\ndefinitions={interface=["VALUE=41"]}\n')
+            for index, enabled in enumerate((False, True, False, True)):
+                selection(enabled)
+                built = command("build", "-r", "--verbose")
+                if index >= 2:
+                    self.assertNotIn("Compiling ", built)
+                    self.assertIn("Linking ", built)
+                self.assertIn(("41" if enabled else "0") + "\n", command("run", "app", "-r", "--diagnostics=off"))
+                self.assertIn("1 passed, 0 failed", command("test", "-r", "--diagnostics=off"))
+                self.assertIn("Up to date", command("build", "-r"))
+
     def test_workspace_member_feature_selection(self):
         compiler = shutil.which("g++") or shutil.which("clang++")
         self.assertIsNotNone(compiler)

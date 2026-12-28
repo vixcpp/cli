@@ -164,6 +164,7 @@ namespace vix::cli::project::native
           toml::table item;
           item.insert("name", member.name); item.insert("path", member.path);
           if (member.features) item.insert("features", string_array(*member.features));
+          if (!member.requiresFeatures.empty()) item.insert("requires-features", string_array(member.requiresFeatures));
           members.push_back(std::move(item));
         }
         toml::table workspace;

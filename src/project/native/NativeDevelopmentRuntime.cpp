@@ -1338,10 +1338,10 @@ namespace vix::cli::project::native
           for (const auto &artifact : plan.artifacts)
             if (artifact.target == candidate.name)
             {
-              const auto standard = candidate.cxxStandard
-                  ? candidate.cxxStandard : backend.verified->project.cxxStandard;
+              const auto standard = plan.minimumCxxStandards.find(artifact.target);
+              if (standard == plan.minimumCxxStandards.end()) continue;
               configuration << "  target standard: " << candidate.name << " C++"
-                            << (standard == CxxStandard::cxx23 ? "23" : "20") << "\n";
+                            << (standard->second == CxxStandard::cxx23 ? "23" : "20") << "\n";
             }
         const auto description = configuration.str();
         hooks->buildConfiguration(description);

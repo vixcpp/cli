@@ -215,12 +215,11 @@ namespace vix::cli::project::native
         out << "set_property(TARGET " << generatedName
             << " PROPERTY BUILD_RPATH_USE_ORIGIN TRUE)\n";
 
-      const auto standard = target.cxxStandard ? target.cxxStandard : projectStandard;
-      if (standard)
-        out << "target_compile_features(" << generatedName << " " << visibility_name(
+      const auto standard = target.cxxStandard.value_or(projectStandard.value_or(CxxStandard::cxx20));
+      out << "target_compile_features(" << generatedName << " " << visibility_name(
           target.kind == TargetKind::executable ? UsageVisibility::private_ :
             (target.kind == TargetKind::interface_library ? UsageVisibility::interface_ : UsageVisibility::public_))
-          << " cxx_std_" << standard_name(*standard) << ")\n";
+          << " cxx_std_" << standard_name(standard) << ")\n";
 
       if (target.kind != TargetKind::interface_library)
       {

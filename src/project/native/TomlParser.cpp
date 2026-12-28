@@ -358,6 +358,7 @@ namespace vix::cli::project::native
         item.insert("name", test.name);
         item.insert("target", test.target);
         if (test.kind == NativeTestKind::compile_fail) item.insert("kind", "compile-fail");
+        if (test.kind == NativeTestKind::compile_pass) item.insert("kind", "compile-pass");
         if (!test.expectedDiagnostic.empty()) item.insert("expected-diagnostic", test.expectedDiagnostic);
         if (test.timeout) item.insert("timeout-ms", static_cast<std::int64_t>(test.timeout->count()));
         if (test.expectedExitCode != 0) item.insert("expected-exit-code", test.expectedExitCode);

@@ -58,10 +58,11 @@ namespace vix::cli::project::native
     bool timedOut{false};
     int expectedExitCode{0};
     // Compile checks retain the actual compiler status. Acceptance also
-    // requires the Engine-validated source diagnostic, beyond the exit code.
+    // requires the Engine-validated acceptance policy, beyond the exit code.
     bool compileCheck{false};
     bool acceptedCompileCheck{false};
     std::string compileCheckFailure;
+    vix::engine::native::NativeTestKind compileCheckKind{vix::engine::native::NativeTestKind::compile_fail};
   };
 
   struct NativeDevelopmentResult

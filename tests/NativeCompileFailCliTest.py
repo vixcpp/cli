@@ -13,6 +13,93 @@ VIX = str(Path(sys.argv.pop(1)).resolve())
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "native backend currently supports Linux")
 class CompileFail(unittest.TestCase):
+    def test_positive_compilation_and_owned_outputs(self):
+        compiler = shutil.which("g++") or shutil.which("clang++")
+        self.assertIsNotNone(compiler, "qualification requires a native C++ compiler")
+        with tempfile.TemporaryDirectory(prefix="vix-positive-cli-") as temporary:
+            fixture = Path(temporary)
+            root = fixture / "project"
+            root.mkdir()
+            log = fixture / "compiler.log"
+            wrapper = fixture / "compiler"
+            wrapper.write_text("#!" + sys.executable + "\n" +
+                "import os,sys,json\n" +
+                "if '-c' in sys.argv:\n" +
+                " with open(" + repr(str(log)) + ",'a') as stream: stream.write(json.dumps(sys.argv[1:])+'\\n')\n" +
+                " if os.environ.get('VIX_FAKE_COMPILE_PASS')=='1': sys.exit(0)\n" +
+                "os.execv(" + repr(compiler) + ", [" + repr(compiler) + "]+sys.argv[1:])\n")
+            wrapper.chmod(0o700)
+            env = dict(os.environ, CXX=str(wrapper), CXXFLAGS="", CPPFLAGS="", LDFLAGS="",
+                HOME=str(root / "home"), XDG_CACHE_HOME=str(root / "cache"),
+                VIX_SELECTED_SDK_PREFIX=str(root / "no-sdk"), DEBUGINFOD_URLS="", NO_COLOR="1")
+            env.pop("VIX_NATIVE_ENGINE_PLANNER", None)
+            manifest = root / "vix.toml"
+            declaration = ('format=2\n[project]\nname="positive-tests"\n'
+                '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n'
+                '[[targets]]\nname="headers"\nkind="static"\ndefault-build=false\n'
+                'sources=["positive.cpp"]\ncompile={private={exceptions=false,rtti=false}}\n'
+                '[[tests]]\nname="accept"\nkind="compile-pass"\ntarget="headers"\n')
+            runnable = '[[tests]]\nname="run"\ntarget="app"\n'
+            manifest.write_text(declaration + runnable)
+            (root / "main.cpp").write_text('int main(){return 0;}\n')
+            positive = root / "positive.cpp"
+            valid = ('#if defined(__EXCEPTIONS) || defined(__GXX_RTTI)\n#error wrong_compile_context\n#endif\n'
+                '#warning vix_positive_warning\nstatic_assert(41==41,"vix_positive_marker");\n')
+            positive.write_text(valid)
+
+            def command(*arguments, expected=0, environment=None):
+                result = subprocess.run([VIX, *arguments], cwd=root, env=environment or env,
+                    capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                return result.stdout + result.stderr
+
+            command("build", "-r")
+            ordinary_count = len(log.read_text().splitlines())
+            listing_env = dict(env, CXX="missing-compiler-for-listing")
+            self.assertIn("accept", command("test", "--list", environment=listing_env))
+            self.assertEqual(len(log.read_text().splitlines()), ordinary_count)
+            for count in (1, 2):
+                output = command("test", "-r", "--diagnostics=off")
+                self.assertIn("expected compiler acceptance", output)
+                self.assertIn("2 passed, 0 failed", output)
+                self.assertEqual(len(log.read_text().splitlines()), ordinary_count + count)
+                checked = json.loads(log.read_text().splitlines()[-1])
+                self.assertIn("-c", checked)
+                self.assertNotIn("-fsyntax-only", checked)
+                self.assertFalse(Path(checked[checked.index("-o") + 1]).exists())
+                self.assertFalse(Path(checked[checked.index("-MF") + 1]).exists())
+            warm = command("build", "-r")
+            self.assertIn("Up to date", warm)
+            self.assertNotIn("Compiling ", warm)
+            self.assertNotIn("Linking ", warm)
+            self.assertNotIn("Archiving ", warm)
+            self.assertFalse(any("headers" in path.name for path in (root / ".vix/build").rglob("*.a")))
+            timestamp = positive.stat().st_mtime_ns
+            positive.write_text(valid.replace("41==41", "42==41"))
+            os.utime(positive, ns=(timestamp, timestamp))
+            failed = command("test", "-r", "--diagnostics=off", expected=1)
+            self.assertIn("accept ... FAILED", failed)
+            self.assertIn("vix_positive_marker", failed)
+            self.assertIn("1 passed, 1 failed", failed)
+            stopped = command("test", "-r", "--diagnostics=off", "--fail-fast", expected=1)
+            self.assertIn("0 passed, 1 failed", stopped)
+            positive.write_text(valid)
+            manifest.write_text(declaration + 'environment={VIX_FAKE_COMPILE_PASS="1"}\n' + runnable)
+            absent = command("test", "-r", "--diagnostics=off", expected=1)
+            self.assertIn("publishable artifact", absent)
+            self.assertNotIn("expected compiler acceptance", absent)
+            manifest.write_text(declaration + runnable)
+            self.assertIn("2 passed, 0 failed", command("test", "--diagnostics=off"))
+            member = root / "member"
+            member.mkdir()
+            for name in ("vix.toml", "positive.cpp", "main.cpp"):
+                (root / name).replace(member / name)
+            manifest.write_text('format=2\n[project]\nname="positive-workspace"\n'
+                '[[workspace.members]]\nname="member"\npath="member"\n')
+            output = command("test", "-r", "--diagnostics=off")
+            self.assertIn("member::accept ... ok (expected compiler acceptance)", output)
+            self.assertIn("2 passed, 0 failed", output)
+
     def test_compiler_rejection_and_runnable_tests(self):
         tested = 0
         for compiler in (shutil.which("g++"), shutil.which("clang++")):

@@ -515,7 +515,8 @@ namespace
             std::cout << "    " << test.name << " ... "
                       << (succeeded ? "ok" : "FAILED");
             if (succeeded && test.compileCheck)
-              std::cout << " (expected compiler rejection)";
+              std::cout << (test.compileCheckKind == vix::engine::native::NativeTestKind::compile_pass
+                  ? " (expected compiler acceptance)" : " (expected compiler rejection)");
             else if (succeeded && test.expectedExitCode != 0)
               std::cout << " (expected exit " << test.exitCode << ")";
             if (!succeeded)

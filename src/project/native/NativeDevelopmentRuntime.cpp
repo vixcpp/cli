@@ -1446,11 +1446,12 @@ namespace vix::cli::project::native
       std::vector<NativeTestObservation> compileObservations;
       if (compileTest)
         for (const auto &item : executed.taskResults)
-          if (plan.expectedCompilerDiagnostics.contains(item.taskId))
+          if (plan.compilerChecks.contains(item.taskId))
           {
             NativeTestObservation observed;
             observed.name = compileTest->name;
             observed.compileCheck = true;
+            observed.compileCheckKind = compileTest->kind;
             observed.acceptedCompileCheck = completed.published && executed.success();
             observed.exitCode = item.exitCode;
             observed.terminatingSignal = item.terminatingSignal;
@@ -1844,7 +1845,7 @@ namespace vix::cli::project::native
           NativeDevelopmentErrorCode::invalid_test_registration);
     if (hooks && (hooks->execute || hooks->executeCommand) &&
         std::any_of(selected.begin(), selected.end(), [](const auto *test) {
-          return test->kind == NativeTestKind::compile_fail || test->expectedExitCode != 0 || (test->timeout && test->timeout->count() > 0);
+          return test->kind != NativeTestKind::run || test->expectedExitCode != 0 || (test->timeout && test->timeout->count() > 0);
         }))
       return failure("test time limits and expected exit codes require Engine-owned process execution", 2,
           NativeDevelopmentErrorCode::invalid_test_registration);
@@ -1856,18 +1857,18 @@ namespace vix::cli::project::native
     std::vector<NativeTestObservation> compileObservations;
     bool compileFailed = false;
     if (std::any_of(selected.begin(), selected.end(), [](const auto *test) {
-          return test->kind == NativeTestKind::compile_fail;
+          return test->kind != NativeTestKind::run;
         }))
     {
       if (!backend.engine)
-        return failure("compile-fail tests require the native Engine backend", 2,
+        return failure("compiler checks require the native Engine backend", 2,
             NativeDevelopmentErrorCode::invalid_test_registration);
       // Compiler checks are part of test preparation, like building runnable
       // tests. Each uses the same locked native plan and owned Engine process;
       // runnable tests retain their existing parallel execution policy below.
       for (const auto *test : selected)
       {
-        if (test->kind != NativeTestKind::compile_fail) continue;
+        if (test->kind == NativeTestKind::run) continue;
         auto checked = build_native_with_engine(root, test->target, 0, preset, diagnosticMode,
             false, backend, hooks, {}, test);
         if (checked.cancelled || checked.testObservations.empty()) return checked;
@@ -1876,7 +1877,7 @@ namespace vix::cli::project::native
         if (compileFailed && failFast) break;
       }
       selected.erase(std::remove_if(selected.begin(), selected.end(), [](const auto *test) {
-          return test->kind == NativeTestKind::compile_fail;
+          return test->kind != NativeTestKind::run;
         }), selected.end());
       if (selected.empty() || (compileFailed && failFast))
       {

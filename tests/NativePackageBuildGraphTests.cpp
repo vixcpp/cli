@@ -420,6 +420,9 @@ namespace
     negative.tests.front().kind = NativeTestKind::compile_fail;
     negative.tests.front().expectedDiagnostic = "required source error";
     rejected(negative, "compile-fail");
+    negative.tests.front().kind = NativeTestKind::compile_pass;
+    negative.tests.front().expectedDiagnostic.clear();
+    rejected(negative, "compile-pass");
     auto conditional = project;
     conditional.targets.front().sourceGroups = {{{"extra.cpp"}, {NativeOperatingSystem::linux_}, {}}};
     rejected(conditional, "source groups");

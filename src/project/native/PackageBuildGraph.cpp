@@ -689,9 +689,10 @@ namespace vix::cli::project::native
     if (!result.valid()) return result;
     result.cmakeLists.reset();
     for (const auto &test : project.tests)
-      if (test.kind == NativeTestKind::compile_fail)
+      if (test.kind != NativeTestKind::run)
         issue(result, PackageBuildGraphIssueCode::invalid_project, test.name + ".kind",
-            "compile-fail requires native Engine compiler-evidence checks; the CMake compatibility bridge cannot preserve them");
+            (test.kind == NativeTestKind::compile_pass ? "compile-pass" : "compile-fail") +
+            std::string{" requires native Engine compiler-evidence checks; the CMake compatibility bridge cannot preserve them"});
     for (const auto &entry : result.resolvedTargets)
     {
       const auto unsupported = [&]() -> std::string_view {

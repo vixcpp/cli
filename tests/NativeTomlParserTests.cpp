@@ -537,6 +537,15 @@ visibility="private"
   assert(negativeRoundTrip.value->tests.front().kind == NativeTestKind::compile_fail);
   assert(negativeRoundTrip.value->tests.front().expectedDiagnostic == "literal marker");
   assert(negativeRoundTrip.value->tests.front().expectedExitCode == 0);
+  auto positiveProject = negativeProject;
+  positiveProject.tests.front().kind = NativeTestKind::compile_pass;
+  positiveProject.tests.front().expectedDiagnostic.clear();
+  const auto positiveSerialized = serialize_native_manifest(positiveProject);
+  assert(positiveSerialized.valid());
+  const auto positiveRoundTrip = parse_native_manifest_text(*positiveSerialized.text);
+  assert(positiveRoundTrip.valid());
+  assert(positiveRoundTrip.value->tests.front().kind == NativeTestKind::compile_pass);
+  assert(positiveRoundTrip.value->tests.front().expectedDiagnostic.empty());
   manifest_tests();
   contract_tests();
   lock_tests();

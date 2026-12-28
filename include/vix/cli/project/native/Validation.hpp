@@ -60,7 +60,8 @@ namespace vix::cli::project::native
     invalid_system_requirement,
     invalid_compile_requirement,
     invalid_configured_header,
-    invalid_source_condition
+    invalid_source_condition,
+    invalid_feature
   };
 
   using vix::engine::native::ManifestLocation;

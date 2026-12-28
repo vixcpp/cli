@@ -141,7 +141,21 @@ namespace vix::cli::project::native
       projectTable.insert("name", project.name);
       if (project.cxxStandard) projectTable.insert("cxx-standard", standard_name(*project.cxxStandard));
       if (project.cStandard) projectTable.insert("c-standard", c_standard_name(*project.cStandard));
+      if (!project.enabledFeatures.empty()) projectTable.insert("features", string_array(project.enabledFeatures));
       root.insert("project", std::move(projectTable));
+      if (!project.features.empty())
+      {
+        toml::array features;
+        for (const auto &feature : project.features)
+        {
+          toml::table item;
+          item.insert("name", feature.name);
+          if (!feature.requiresFeatures.empty()) item.insert("requires", string_array(feature.requiresFeatures));
+          if (!feature.conflicts.empty()) item.insert("conflicts", string_array(feature.conflicts));
+          features.push_back(std::move(item));
+        }
+        root.insert("features", std::move(features));
+      }
       if (!project.members.empty())
       {
         toml::array members;
@@ -167,6 +181,20 @@ namespace vix::cli::project::native
         item.insert("name", target.name);
         item.insert("kind", target_kind_name(target.kind));
         if (!target.defaultBuild) item.insert("default-build", false);
+        if (!target.requiresFeatures.empty()) item.insert("requires-features", string_array(target.requiresFeatures));
+        if (!target.featureUses.empty())
+        {
+          toml::array uses;
+          for (const auto &use : target.featureUses)
+          {
+            toml::table value;
+            value.insert("target", use.target);
+            value.insert("visibility", visibility_name(use.visibility));
+            value.insert("requires-features", string_array(use.requiresFeatures));
+            uses.push_back(std::move(value));
+          }
+          item.insert("feature-uses", std::move(uses));
+        }
         if (!target.sources.empty()) item.insert("sources", string_array(target.sources));
         if (!target.sourceGroups.empty())
         {

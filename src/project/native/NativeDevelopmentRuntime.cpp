@@ -30,6 +30,7 @@
 #include <vix/engine/Engine.hpp>
 #include <vix/engine/NativeToolchain.hpp>
 #include <vix/engine/NativeWorkspace.hpp>
+#include <vix/engine/NativeFeatures.hpp>
 #include <vix/engine/NativeTargetResolution.hpp>
 #include <vix/engine/ContentHash.hpp>
 #include <vix/engine/NativeBuildLock.hpp>
@@ -1024,9 +1025,30 @@ namespace vix::cli::project::native
       }
       const auto manifestDigest = document.value->manifestIdentity;
       NativeProject parsed{std::move(document.value->project)};
+      const bool workspaceDeclared = !parsed.members.empty() || std::any_of(parsed.targets.begin(), parsed.targets.end(),
+          [](const auto &target) { return !target.localUses.empty(); });
+      if (vix::engine::native::has_native_feature_configuration(parsed))
+      {
+        const auto declarations = validate_native_project(parsed);
+        if (!declarations.valid())
+        {
+          error = failure(declarations.issues.front().subject + ": " + declarations.issues.front().message, 2);
+          return std::nullopt;
+        }
+        if (!workspaceDeclared)
+        {
+          auto configured = vix::engine::native::configure_native_features(parsed);
+          if (!configured.valid())
+          {
+            const auto &issue = configured.validation.issues.front();
+            error = failure("native feature configuration: " + issue.subject + ": " + issue.message, 2);
+            return std::nullopt;
+          }
+          parsed = NativeProject{std::move(*configured.project)};
+        }
+      }
       std::optional<vix::engine::native::NativeWorkspace> workspace;
-      if (!parsed.members.empty() || std::any_of(parsed.targets.begin(), parsed.targets.end(),
-          [](const auto &target) { return !target.localUses.empty(); }))
+      if (workspaceDeclared)
       {
         auto loaded = vix::engine::native::resolve_native_workspace(
             {".", root, parsed, manifestDigest, document.value->manifestBytes}, &observation);
@@ -1042,6 +1064,8 @@ namespace vix::cli::project::native
           return std::nullopt;
         }
         workspace = std::move(*loaded.value);
+        if (vix::engine::native::has_native_feature_configuration(parsed))
+          parsed = NativeProject{workspace->projects.front().project};
       }
       std::vector<vix::engine::native::NativeConfigurationInput> inputs;
       if (workspace) inputs = workspace->configurationInputs;

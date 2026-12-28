@@ -3,6 +3,7 @@
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/project/native/Validation.hpp>
 #include <vix/engine/NativeSourceSelection.hpp>
+#include <vix/engine/NativeFeatures.hpp>
 #include <vix/cli/project/cmake/CMakeFileApi.hpp>
 #include <algorithm>
 #include <array>
@@ -117,7 +118,15 @@ namespace vix::cli::formatting
         if (!parsed.valid() || !project::native::validate_native_project(*parsed.value).valid())
           throw std::runtime_error(
               "Invalid native manifest; cannot establish formatting ownership");
-        for (const auto &target : parsed.value->targets)
+        vix::engine::native::NativeFeatureConfiguration configured;
+        const vix::engine::native::NativeProject *project = &*parsed.value;
+        if (vix::engine::native::has_native_feature_configuration(*project))
+        {
+          configured = vix::engine::native::configure_native_features(*project);
+          if (!configured.valid()) throw std::runtime_error("Invalid native features; cannot establish formatting ownership");
+          project = &*configured.project;
+        }
+        for (const auto &target : project->targets)
         {
           vix::engine::native::NativeSourceSelection conditional;
           const auto *sources = &target.sources;

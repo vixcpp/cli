@@ -109,6 +109,19 @@ class Formatting(unittest.TestCase):
         self.assertNotEqual((header / "h.hpp").read_text(), "int x=1;\n")
         self.assertFalse((self.root / ".vix").exists())
 
+    def test_native_disabled_feature_ownership(self):
+        inactive = self.root / "inactive.cpp"
+        inactive.write_text("int value(){return 1;}\n")
+        (self.root / "vix.toml").write_text(
+            'format=2\n[project]\nname="feature-format"\n'
+            '[[features]]\nname="extra"\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["file with spaces.cpp"]\n'
+            '[[targets]]\nname="inactive"\nkind="static"\nrequires-features=["extra"]\n'
+            'sources=["inactive.cpp","unavailable.cpp"]\n')
+        self.run_fmt()
+        self.assertEqual(inactive.read_text(), "int value(){return 1;}\n")
+        self.assertFalse((self.root / ".vix").exists())
+
     def test_native_platform_sources(self):
         active = self.root / "platform.cpp"
         c_source = self.root / "part.c"

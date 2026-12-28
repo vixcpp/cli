@@ -1,4 +1,5 @@
 #include <vix/engine/NativeValidation.hpp>
+#include <vix/engine/NativeFeatures.hpp>
 #include <vix/cli/project/native/Validation.hpp>
 #include <vix/cli/project/native/SdkComponentContract.hpp>
 
@@ -352,6 +353,7 @@ namespace vix::cli::project::native
         case vix::engine::native::ProjectValidationCode::invalid_compile_requirement: code = ValidationCode::invalid_compile_requirement; break;
         case vix::engine::native::ProjectValidationCode::invalid_configured_header: code = ValidationCode::invalid_configured_header; break;
         case vix::engine::native::ProjectValidationCode::invalid_source_condition: code = ValidationCode::invalid_source_condition; break;
+        case vix::engine::native::ProjectValidationCode::invalid_feature: code = ValidationCode::invalid_feature; break;
         }
         add(result, code, issue.subject, issue.message);
       }
@@ -404,6 +406,7 @@ namespace vix::cli::project::native
     case ValidationCode::invalid_compile_requirement: return "invalid_compile_requirement";
     case ValidationCode::invalid_configured_header: return "invalid_configured_header";
     case ValidationCode::invalid_source_condition: return "invalid_source_condition";
+    case ValidationCode::invalid_feature: return "invalid_feature";
     }
     return "unknown_validation_error";
   }
@@ -636,7 +639,7 @@ namespace vix::cli::project::native
     return result;
   }
 
-  ValidationResult validate_native_export_mappings(const NativeProject &project,
+  static ValidationResult validate_native_export_mappings_impl(const NativeProject &project,
                                                    const PackageContract &contract)
   {
     ValidationResult result;
@@ -667,7 +670,7 @@ namespace vix::cli::project::native
     return result;
   }
 
-  ValidationResult validate_native_package(const NativeProject &project,
+  static ValidationResult validate_native_package_impl(const NativeProject &project,
                                            const PackageContract &contract,
                                            const std::filesystem::path &packageRoot)
   {
@@ -682,7 +685,7 @@ namespace vix::cli::project::native
       add(result, ValidationCode::invalid_package_contract, "integration", "native package validation requires native-vix integration");
       return result;
     }
-    auto exportResult = validate_native_export_mappings(project, contract);
+    auto exportResult = validate_native_export_mappings_impl(project, contract);
     result.issues.insert(result.issues.end(), exportResult.issues.begin(), exportResult.issues.end());
     std::unordered_map<std::string, const NativeTarget *> targets;
     for (const auto &target : project.targets) targets.emplace(target.name, &target);
@@ -728,6 +731,27 @@ namespace vix::cli::project::native
       }
     }
     return result;
+  }
+
+  ValidationResult validate_native_export_mappings(const NativeProject &project, const PackageContract &contract)
+  {
+    if (!vix::engine::native::has_native_feature_configuration(project))
+      return validate_native_export_mappings_impl(project, contract);
+    auto configured = vix::engine::native::configure_native_features(project);
+    if (!configured.valid()) return adapt_native_validation(configured.validation);
+    return validate_native_export_mappings_impl(NativeProject{std::move(*configured.project)}, contract);
+  }
+
+  ValidationResult validate_native_package(const NativeProject &project, const PackageContract &contract,
+                                           const std::filesystem::path &packageRoot)
+  {
+    if (!vix::engine::native::has_native_feature_configuration(project))
+      return validate_native_package_impl(project, contract, packageRoot);
+    const auto declarations = validate_native_project(project);
+    if (!declarations.valid()) return declarations;
+    auto configured = vix::engine::native::configure_native_features(project);
+    if (!configured.valid()) return adapt_native_validation(configured.validation);
+    return validate_native_package_impl(NativeProject{std::move(*configured.project)}, contract, packageRoot);
   }
 
   ValidationResult validate_lockfile(const Lockfile &lockfile)

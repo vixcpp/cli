@@ -291,6 +291,50 @@ namespace
     assert(!executable.empty() && std::system(quote(executable).c_str()) == 0);
   }
 
+  void native_feature_projects_and_exports()
+  {
+    TempRoot temporary;
+    const auto root = temporary.path / "features";
+    write_package(root, "feature", "int feature_value(){return 0;}\n", "#pragma once\n");
+    auto packageProject = parse_native_manifest_file(root / "vix.toml");
+    const auto contract = parse_package_contract_file(root / "vix.package.toml");
+    assert(packageProject.valid() && contract.valid());
+    packageProject.value->format = 2;
+    packageProject.value->features = {{"extra", {}, {}}};
+    packageProject.value->targets.front().requiresFeatures = {"extra"};
+    const auto disabledExport = validate_native_package(*packageProject.value, *contract.value, root);
+    assert(!disabledExport.valid());
+    assert(std::any_of(disabledExport.issues.begin(), disabledExport.issues.end(), [](const auto &issue) {
+      return issue.code == ValidationCode::invalid_export_mapping;
+    }));
+    packageProject.value->enabledFeatures = {"extra"};
+    assert(validate_native_package(*packageProject.value, *contract.value, root).valid());
+
+    NativeProject project; project.format = 2; project.name = "optional-graph";
+    project.features = {{"extra", {}, {}}};
+    NativeTarget optional; optional.name = "optional"; optional.kind = TargetKind::static_library;
+    optional.sources = {"missing-optional.cpp"}; optional.requiresFeatures = {"extra"};
+    NativeTarget app; app.name = "app"; app.sources = {"main.cpp"};
+    app.featureUses = {{UsageVisibility::private_, "optional", {"extra"}}};
+    NativeTarget disabled; disabled.name = "disabled"; disabled.sources = {"missing-disabled.cpp"};
+    disabled.requiresFeatures = {"extra"};
+    project.targets = {app, optional, disabled}; project.tests = {{"consumer", "app"}, {"disabled", "disabled"}};
+    write(root / "main.cpp", "int main(){return 0;}\n");
+    Lockfile lock; lock.rootRequirementsDigest = project_requirements_digest(project);
+    const auto off = resolve_package_build_graph(project, root, lock, {});
+    assert(off.valid() && off.resolvedTargets.size() == 1 && off.resolvedTargets.front().buildName == "app");
+    const auto bridge = generate_package_build_graph(project, off, vix::engine::SanitizerMode::None);
+    assert(bridge.valid() && bridge.cmakeLists && bridge.cmakeLists->find("missing-optional") == std::string::npos &&
+        bridge.cmakeLists->find("missing-disabled") == std::string::npos);
+    write(root / "missing-optional.cpp", "int optional_value(){return 0;}\n");
+    write(root / "missing-disabled.cpp", "int main(){return 0;}\n");
+    project.enabledFeatures = {"extra"};
+    const auto on = resolve_package_build_graph(project, root, lock, {});
+    assert(on.valid() && on.resolvedTargets.size() == 3);
+    const auto consumer = std::find_if(on.resolvedTargets.begin(), on.resolvedTargets.end(), [](const auto &entry) { return entry.buildName == "app"; });
+    assert(consumer != on.resolvedTargets.end() && consumer->resolvedUses.size() == 1 && consumer->resolvedUses.front().target == "optional");
+  }
+
   void literal_test_registration_bridge()
   {
     TempRoot temporary;
@@ -371,4 +415,5 @@ int main()
 {
   integration_and_failure_tests();
   literal_test_registration_bridge();
+  native_feature_projects_and_exports();
 }

@@ -21,6 +21,8 @@ namespace vix::cli::project::native
   using vix::engine::native::NativeOperatingSystem;
   using vix::engine::native::NativeArchitecture;
   using vix::engine::native::WorkspaceMember;
+  using vix::engine::native::NativeFeature;
+  using vix::engine::native::NativeFeatureTargetUse;
   using vix::engine::native::LocalTargetUse;
   using vix::engine::native::UsageVisibility;
   using vix::engine::native::TargetKind;

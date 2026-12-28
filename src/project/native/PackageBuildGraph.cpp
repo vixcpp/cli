@@ -1,4 +1,5 @@
 #include <vix/cli/project/native/PackageBuildGraph.hpp>
+#include <vix/engine/NativeFeatures.hpp>
 #include <vix/cli/build/CompilationPolicy.hpp>
 
 #include <algorithm>
@@ -279,7 +280,7 @@ namespace vix::cli::project::native
     }
   }
 
-  PackageBuildGraphResult resolve_package_build_graph(const NativeProject &project,
+  static PackageBuildGraphResult resolve_package_build_graph_impl(const NativeProject &project,
     const std::filesystem::path &projectRoot, const Lockfile &lockfile,
     const std::vector<MaterializedLockedPackage> &packages)
   {
@@ -423,13 +424,31 @@ namespace vix::cli::project::native
             "native-vix package is missing vix.toml");
           continue;
         }
-        const auto parsedProject = parse_native_manifest_file(nativeManifestPath);
+        auto parsedProject = parse_native_manifest_file(nativeManifestPath);
         if (!parsedProject.valid())
         {
           issue(result, PackageBuildGraphIssueCode::invalid_native_package, id,
             "materialized vix.toml: " + parsedProject.issues.front().fieldPath +
               ": " + parsedProject.issues.front().message);
           continue;
+        }
+        if (vix::engine::native::has_native_feature_configuration(*parsedProject.value))
+        {
+          const auto declarations = validate_native_project(*parsedProject.value);
+          if (!declarations.valid())
+          {
+            issue(result, PackageBuildGraphIssueCode::invalid_native_package, id,
+                "native declarations: " + declarations.issues.front().subject + ": " + declarations.issues.front().message);
+            continue;
+          }
+          auto configured = vix::engine::native::configure_native_features(*parsedProject.value);
+          if (!configured.valid())
+          {
+            issue(result, PackageBuildGraphIssueCode::invalid_native_package, id,
+                "native feature configuration: " + configured.validation.issues.front().message);
+            continue;
+          }
+          parsedProject.value = NativeProject{std::move(*configured.project)};
         }
         const auto pathValidation = validate_native_project_paths(*parsedProject.value, packageRoot);
         if (!pathValidation.valid())
@@ -606,6 +625,31 @@ namespace vix::cli::project::native
     }
   }
 
+  PackageBuildGraphResult resolve_package_build_graph(const NativeProject &project,
+    const std::filesystem::path &projectRoot, const Lockfile &lockfile,
+    const std::vector<MaterializedLockedPackage> &packages)
+  {
+    if (!vix::engine::native::has_native_feature_configuration(project))
+      return resolve_package_build_graph_impl(project, projectRoot, lockfile, packages);
+    const auto declarations = validate_native_project(project);
+    if (!declarations.valid())
+    {
+      PackageBuildGraphResult result;
+      issue(result, PackageBuildGraphIssueCode::invalid_project, project.name,
+          "native declarations: " + declarations.issues.front().subject + ": " + declarations.issues.front().message);
+      return result;
+    }
+    auto configured = vix::engine::native::configure_native_features(project);
+    if (!configured.valid())
+    {
+      PackageBuildGraphResult result;
+      issue(result, PackageBuildGraphIssueCode::invalid_project, project.name,
+          "native feature configuration: " + configured.validation.issues.front().message);
+      return result;
+    }
+    return resolve_package_build_graph_impl(NativeProject{std::move(*configured.project)}, projectRoot, lockfile, packages);
+  }
+
   PackageBuildGraphResult generate_package_build_graph(const NativeProject &project,
     const std::filesystem::path &projectRoot, const Lockfile &lockfile,
     const std::vector<MaterializedLockedPackage> &packages,
@@ -616,7 +660,7 @@ namespace vix::cli::project::native
         diagnosticMode);
   }
 
-  PackageBuildGraphResult generate_package_build_graph(const NativeProject &project,
+  static PackageBuildGraphResult generate_package_build_graph_impl(const NativeProject &project,
     PackageBuildGraphResult result, vix::engine::SanitizerMode diagnosticMode)
   {
     if (!result.valid()) return result;
@@ -786,4 +830,19 @@ namespace vix::cli::project::native
     result.cmakeLists = out.str();
     return result;
   }
+  PackageBuildGraphResult generate_package_build_graph(const NativeProject &project,
+    PackageBuildGraphResult result, vix::engine::SanitizerMode diagnosticMode)
+  {
+    if (!vix::engine::native::has_native_feature_configuration(project))
+      return generate_package_build_graph_impl(project, std::move(result), diagnosticMode);
+    auto configured = vix::engine::native::configure_native_features(project);
+    if (!configured.valid())
+    {
+      issue(result, PackageBuildGraphIssueCode::invalid_project, project.name,
+          "native feature configuration: " + configured.validation.issues.front().message);
+      return result;
+    }
+    return generate_package_build_graph_impl(NativeProject{std::move(*configured.project)}, std::move(result), diagnosticMode);
+  }
+
 } // namespace vix::cli::project::native

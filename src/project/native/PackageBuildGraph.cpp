@@ -294,6 +294,14 @@ namespace vix::cli::project::native
         "native project semantic validation failed");
       return result;
     }
+    if (!project.members.empty())
+      issue(result, PackageBuildGraphIssueCode::invalid_project, "workspace.members",
+          "workspace members require a workspace-aware dependency provider; this package graph resolver cannot compose workspaces");
+    for (const auto &target : project.targets)
+      if (!target.localUses.empty())
+        issue(result, PackageBuildGraphIssueCode::invalid_project, target.name + ".local-uses",
+            "local target uses require a workspace-aware dependency provider; this package graph resolver cannot resolve them");
+    if (!result.issues.empty()) return result;
     const auto root = std::filesystem::absolute(projectRoot).lexically_normal();
     const auto projectPaths = imports == RootImportAvailability::deferred_to_native_plan
         ? validate_native_build_paths(project, root) : validate_native_project_paths(project, root);
@@ -678,6 +686,10 @@ namespace vix::cli::project::native
     if (!result.valid()) return result;
     result.cmakeLists.reset();
     for (const auto &entry : result.resolvedTargets)
+    {
+      if (!entry.target.localUses.empty())
+        issue(result, PackageBuildGraphIssueCode::invalid_project, entry.buildName,
+            "resolved native target retains unresolved local target uses; resolve workspace edges before projecting the graph");
       if (entry.target.artifact)
       {
         // The CMake bridge does not yet own content-based publication receipts
@@ -685,6 +697,7 @@ namespace vix::cli::project::native
         issue(result, PackageBuildGraphIssueCode::invalid_project, entry.buildName,
             "prebuilt native libraries require the native Engine backend; the CMake bridge is not qualified for imported inputs");
       }
+    }
     if (!result.valid()) return result;
 
     std::ostringstream out;

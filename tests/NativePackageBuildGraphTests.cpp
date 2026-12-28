@@ -119,6 +119,25 @@ namespace
     const auto neutral = resolve_package_build_graph(*appManifest.value,
         projectRoot, lock, materialized);
     assert(neutral.valid() && !neutral.cmakeLists);
+    auto unresolvedProjection = neutral;
+    unresolvedProjection.resolvedTargets.front().target.localUses = {{UsageVisibility::private_, "child", "config"}};
+    const auto unprojected = generate_package_build_graph(*appManifest.value, unresolvedProjection, vix::engine::SanitizerMode::None);
+    assert(!unprojected.valid() && !unprojected.cmakeLists &&
+        unprojected.issues.front().message.find("unresolved local target uses") != std::string::npos);
+    const auto originalB = read(packageB / "vix.toml");
+    auto workspacePackage = originalB;
+    workspacePackage.replace(0, std::string{"format = 1"}.size(), "format = 2");
+    for (const auto *declaration : {
+        "\n[[workspace.members]]\nname=\"child\"\npath=\"child\"\n",
+        "\n[[targets.local-uses]]\nmember=\"child\"\ntarget=\"config\"\nvisibility=\"public\"\n"})
+    {
+      write(packageB / "vix.toml", workspacePackage + declaration);
+      const auto unresolved = resolve_package_build_graph(*appManifest.value, projectRoot, lock, materialized);
+      assert(!unresolved.valid() && std::any_of(unresolved.issues.begin(), unresolved.issues.end(), [](const auto &item) {
+        return item.code == PackageBuildGraphIssueCode::invalid_native_package && item.message.find("workspace-aware") != std::string::npos;
+      }));
+    }
+    write(packageB / "vix.toml", originalB);
     const auto graph = generate_package_build_graph(*appManifest.value, projectRoot, lock, materialized);
     assert(graph.valid() && graph.cmakeLists);
     const auto projected = generate_package_build_graph(*appManifest.value, neutral,
@@ -325,6 +344,21 @@ namespace
     }));
     packageProject.value->enabledFeatures = {"extra"};
     assert(validate_native_package(*packageProject.value, *contract.value, root).valid());
+    packageProject.value->members = {{"child", "child"}};
+    const auto unresolvedMembers = validate_native_package(*packageProject.value, *contract.value, root);
+    assert(!unresolvedMembers.valid() && std::any_of(unresolvedMembers.issues.begin(), unresolvedMembers.issues.end(), [](const auto &item) {
+      return item.code == ValidationCode::invalid_workspace_member && item.message.find("workspace-aware") != std::string::npos;
+    }));
+    packageProject.value->members.clear();
+    packageProject.value->targets.front().localUses = {{UsageVisibility::public_, "child", "config"}};
+    const auto unresolvedLocal = validate_native_package(*packageProject.value, *contract.value, root);
+    assert(!unresolvedLocal.valid() && std::any_of(unresolvedLocal.issues.begin(), unresolvedLocal.issues.end(), [](const auto &item) {
+      return item.code == ValidationCode::invalid_local_use && item.message.find("workspace-aware") != std::string::npos;
+    }));
+    packageProject.value->targets.front().localUses.front().requiresFeatures = {"extra"};
+    packageProject.value->enabledFeatures.clear();
+    packageProject.value->targets.front().requiresFeatures.clear();
+    assert(validate_native_package(*packageProject.value, *contract.value, root).valid());
 
     NativeProject project; project.format = 2; project.name = "optional-graph";
     project.features = {{"extra", {}, {}}};
@@ -349,6 +383,15 @@ namespace
     assert(on.valid() && on.resolvedTargets.size() == 3);
     const auto consumer = std::find_if(on.resolvedTargets.begin(), on.resolvedTargets.end(), [](const auto &entry) { return entry.buildName == "app"; });
     assert(consumer != on.resolvedTargets.end() && consumer->resolvedUses.size() == 1 && consumer->resolvedUses.front().target == "optional");
+    project.members = {{"child", "child"}};
+    const auto members = resolve_package_build_graph(project, root, lock, {});
+    assert(!members.valid() && members.issues.front().code == PackageBuildGraphIssueCode::invalid_project &&
+        members.issues.front().message.find("workspace-aware") != std::string::npos);
+    project.members.clear();
+    project.targets.front().localUses = {{UsageVisibility::private_, "child", "config"}};
+    const auto local = resolve_package_build_graph(project, root, lock, {});
+    assert(!local.valid() && local.issues.front().code == PackageBuildGraphIssueCode::invalid_project &&
+        local.issues.front().message.find("workspace-aware") != std::string::npos);
   }
 
   void literal_test_registration_bridge()

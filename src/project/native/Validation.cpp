@@ -691,6 +691,13 @@ namespace vix::cli::project::native
       add(result, ValidationCode::invalid_package_contract, "integration", "native package validation requires native-vix integration");
       return result;
     }
+    if (!project.members.empty())
+      add(result, ValidationCode::invalid_workspace_member, "workspace.members",
+          "native-vix package workspace members require a workspace-aware dependency provider; composition is not supported yet");
+    for (const auto &target : project.targets)
+      if (!target.localUses.empty())
+        add(result, ValidationCode::invalid_local_use, target.name + ".local-uses",
+            "native-vix package local target uses require a workspace-aware dependency provider; composition is not supported yet");
     auto exportResult = validate_native_export_mappings_impl(project, contract);
     result.issues.insert(result.issues.end(), exportResult.issues.begin(), exportResult.issues.end());
     std::unordered_map<std::string, const NativeTarget *> targets;

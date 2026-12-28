@@ -168,6 +168,24 @@ namespace vix::cli::project::native
         item.insert("kind", target_kind_name(target.kind));
         if (!target.defaultBuild) item.insert("default-build", false);
         if (!target.sources.empty()) item.insert("sources", string_array(target.sources));
+        if (!target.sourceGroups.empty())
+        {
+          toml::array groups;
+          for (const auto &group : target.sourceGroups)
+          {
+            toml::table value;
+            value.insert("sources", string_array(group.sources));
+            toml::table when;
+            std::vector<std::string> systems, architectures;
+            for (const auto system : group.operatingSystems) systems.emplace_back(vix::engine::native::to_string(system));
+            for (const auto architecture : group.architectures) architectures.emplace_back(vix::engine::native::to_string(architecture));
+            if (!systems.empty()) when.insert("os", string_array(systems));
+            if (!architectures.empty()) when.insert("architecture", string_array(architectures));
+            value.insert("when", std::move(when));
+            groups.push_back(std::move(value));
+          }
+          item.insert("source-groups", std::move(groups));
+        }
         if (target.cxxStandard) item.insert("cxx-standard", standard_name(*target.cxxStandard));
         if (target.cStandard) item.insert("c-standard", c_standard_name(*target.cStandard));
         if (target.language) item.insert("language", *target.language == NativeLanguage::c ? "c" : "c++");

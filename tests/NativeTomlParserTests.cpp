@@ -463,6 +463,7 @@ visibility="private"
   testProject.targets.front().compileRequirements = {{UsageVisibility::private_, compileOptions}};
   testProject.targets.front().configuredHeaders = {{UsageVisibility::private_, "config.in", "public/config.hpp",
       {{"VALUE", "literal;$<CONFIG> @OTHER@\r\n\"quoted\""}}}};
+  testProject.targets.front().sourceGroups = {{{"platform.cpp"}, {NativeOperatingSystem::windows}, {NativeArchitecture::aarch64}}};
   const auto testSerialized = serialize_native_manifest(testProject);
   assert(testSerialized.valid());
   const auto testRoundTrip = parse_native_manifest_text(*testSerialized.text);
@@ -485,10 +486,15 @@ visibility="private"
   assert(headerRoundTrip.visibility == UsageVisibility::private_);
   assert(headerRoundTrip.input == "config.in" && headerRoundTrip.output == "public/config.hpp");
   assert(headerRoundTrip.values == testProject.targets.front().configuredHeaders.front().values);
+  const auto &sourceRoundTrip = testRoundTrip.value->targets.front().sourceGroups.front();
+  assert(sourceRoundTrip.sources == std::vector<std::string>{"platform.cpp"});
+  assert(sourceRoundTrip.operatingSystems == std::vector<NativeOperatingSystem>{NativeOperatingSystem::windows});
+  assert(sourceRoundTrip.architectures == std::vector<NativeArchitecture>{NativeArchitecture::aarch64});
   const auto testSecond = serialize_native_manifest(*testRoundTrip.value);
   assert(testSecond.valid() && testSecond.text == testSerialized.text);
   auto negativeProject = testProject;
   negativeProject.targets.front().defaultBuild = false;
+  negativeProject.targets.front().sourceGroups.clear(); // This registration checks one unconditional source.
   negativeProject.tests.front().kind = NativeTestKind::compile_fail;
   negativeProject.tests.front().arguments.clear();
   negativeProject.tests.front().expectedDiagnostic = "literal marker";

@@ -18,6 +18,8 @@ namespace vix::cli::project::native
   using vix::engine::native::CxxStandard;
   using vix::engine::native::CStandard;
   using vix::engine::native::NativeLanguage;
+  using vix::engine::native::NativeOperatingSystem;
+  using vix::engine::native::NativeArchitecture;
   using vix::engine::native::WorkspaceMember;
   using vix::engine::native::LocalTargetUse;
   using vix::engine::native::UsageVisibility;

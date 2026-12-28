@@ -566,6 +566,22 @@ visibility="private"
   assert(noIpoText.valid());
   const auto noIpoRoundTrip = parse_native_manifest_text(*noIpoText.text);
   assert(noIpoRoundTrip.valid() && noIpoRoundTrip.value->targets.front().interproceduralOptimization == false);
+  ipoProject.targets.front().interproceduralOptimization.reset();
+  ipoProject.targets.front().interproceduralOptimizationProfiles = {false, true};
+  const auto profileIpoText = serialize_native_manifest(ipoProject);
+  assert(profileIpoText.valid());
+  const auto profileIpoRoundTrip = parse_native_manifest_text(*profileIpoText.text);
+  assert(profileIpoRoundTrip.valid());
+  const auto &profileIpo = profileIpoRoundTrip.value->targets.front();
+  assert(!profileIpo.interproceduralOptimization && profileIpo.interproceduralOptimizationProfiles.debug == false &&
+      profileIpo.interproceduralOptimizationProfiles.release == true);
+  const auto stableProfileIpoText = serialize_native_manifest(*profileIpoRoundTrip.value);
+  assert(stableProfileIpoText.valid() && *stableProfileIpoText.text == *profileIpoText.text);
+  ipoProject.targets.front().interproceduralOptimizationProfiles.debug.reset();
+  const auto releaseOnlyIpoText = serialize_native_manifest(ipoProject);
+  assert(releaseOnlyIpoText.valid());
+  const auto releaseOnlyIpoRoundTrip = parse_native_manifest_text(*releaseOnlyIpoText.text);
+  assert(releaseOnlyIpoRoundTrip.valid() && !releaseOnlyIpoRoundTrip.value->targets.front().interproceduralOptimizationProfiles.debug);
   constexpr auto generatedManifest = R"toml(format=2
 [project]
 name="generated"

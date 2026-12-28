@@ -435,6 +435,9 @@ namespace
     auto ipo = project;
     ipo.targets.front().interproceduralOptimization = true;
     rejected(ipo, "interprocedural optimization");
+    ipo.targets.front().interproceduralOptimization.reset();
+    ipo.targets.front().interproceduralOptimizationProfiles = {false, true};
+    rejected(ipo, "interprocedural optimization");
     auto policy = project;
     NativeCompileOptions options; options.exceptions = false;
     policy.targets.front().compileRequirements = {{UsageVisibility::private_, options}};

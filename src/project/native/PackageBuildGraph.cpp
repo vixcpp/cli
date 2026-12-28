@@ -716,7 +716,7 @@ namespace vix::cli::project::native
         if (!target.sourceGroups.empty()) return "platform source groups";
         if (!target.configuredHeaders.empty()) return "configured headers";
         if (!target.configuredSources.empty()) return "configured sources";
-        if (target.interproceduralOptimization) return "interprocedural optimization";
+        if (target.interproceduralOptimization || !target.interproceduralOptimizationProfiles.empty()) return "interprocedural optimization";
         if (!target.compileRequirements.empty()) return "typed compilation requirements";
         if (target.language) return "explicit compilation language";
         if (target.cStandard || entry.projectCStandard) return "C standard requirements";

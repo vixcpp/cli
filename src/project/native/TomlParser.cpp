@@ -264,6 +264,13 @@ namespace vix::cli::project::native
         }
         if (target.cxxStandard) item.insert("cxx-standard", standard_name(*target.cxxStandard));
         if (target.interproceduralOptimization) item.insert("interprocedural-optimization", *target.interproceduralOptimization);
+        else if (!target.interproceduralOptimizationProfiles.empty())
+        {
+          toml::table profiles;
+          if (target.interproceduralOptimizationProfiles.debug) profiles.insert("debug", *target.interproceduralOptimizationProfiles.debug);
+          if (target.interproceduralOptimizationProfiles.release) profiles.insert("release", *target.interproceduralOptimizationProfiles.release);
+          item.insert("interprocedural-optimization", std::move(profiles));
+        }
         if (target.hostTool) item.insert("host-tool", true);
         if (target.artifactRole == vix::engine::native::NativeBuildRole::host) item.insert("artifact-role", "host");
         if (!target.generatorUses.empty()) item.insert("generators", string_array(target.generatorUses));

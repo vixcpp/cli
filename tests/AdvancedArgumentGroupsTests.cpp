@@ -42,5 +42,11 @@ int main()
     "--compiler-arg", "--help", "--linker-arg=-lm"}));
   CHECK(!normalize_advanced_argument_groups({"-c", "--"}).valid());
   CHECK(!normalize_advanced_argument_groups({"-m", "--quiet"}).valid());
+  const auto emission = normalize_advanced_argument_groups({"app", "-c", "-O2", "--emit=object", "-l", "-pthread", "-e", "artifact"});
+  CHECK(emission.valid());
+  CHECK(emission.arguments == (std::vector<std::string>{"app", "--compiler-arg=-O2", "--emit=object", "--linker-arg=-pthread", "-e", "artifact"}));
+  CHECK(vix::commands::detail::has_native_emission_request({"main.cpp", "--emit=assembly"}));
+  CHECK(!vix::commands::detail::has_native_emission_request({"main.cpp", "--", "-e", "all"}));
+  CHECK(!vix::commands::detail::has_native_emission_request({"main.cpp", "--compiler-arg", "-e"}));
   return 0;
 }

@@ -1281,6 +1281,8 @@ namespace vix::commands::RunCommand
 
   int run(const std::vector<std::string> &args)
   {
+    if (vix::commands::detail::has_native_emission_request(args))
+      return vix::commands::BuildCommand::run(args);
     return run_impl(args, false);
   }
 

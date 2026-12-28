@@ -1188,10 +1188,14 @@ namespace vix::cli::project::native
         vix::engine::SanitizerMode diagnosticMode, bool clean,
         const NativeBackendDecision &backend, const NativeDevelopmentHooks *hooks,
         const std::set<std::string> &selectedRoots = {},
-        const TestRegistration *compileTest = nullptr)
+        const TestRegistration *compileTest = nullptr,
+        const vix::engine::native::NativeBuildControls *controls = nullptr)
     {
       const fs::path root = fs::absolute(inputRoot).lexically_normal();
       std::string diagnostic;
+      if (controls)
+        if (const auto issue = vix::engine::native::native_build_controls_issue(*controls); !issue.empty())
+          return failure(issue, 2, NativeDevelopmentErrorCode::build_failure);
       const auto preset = vix::engine::resolve_builtin_preset(std::string{presetName});
       if (!preset)
         return failure("unknown native build preset", 2);
@@ -1274,7 +1278,8 @@ namespace vix::cli::project::native
           std::any_of(backend.verified->graph.resolvedTargets.begin(), backend.verified->graph.resolvedTargets.end(),
               [](const auto &entry) { return entry.projectFormat >= 2; }))
         languages = vix::engine::native::native_source_languages(
-            backend.verified->project, backend.verified->graph.resolvedTargets, requestedTarget, defaultTargets);
+            backend.verified->project, backend.verified->graph.resolvedTargets, requestedTarget, defaultTargets,
+            controls && controls->emit && !vix::engine::native::requests_native_artifact(*controls, vix::engine::native::NativeArtifactKind::artifact));
       if (!languages.valid()) return failure(languages.issues.front(), 2);
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
       const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage);
@@ -1294,6 +1299,9 @@ namespace vix::cli::project::native
       if (!vix::engine::native::native_linux_host_toolchain_compatible(toolchain))
         return failure("native Engine planner currently requires a Linux compiler targeting the host architecture", 2,
                        NativeDevelopmentErrorCode::build_failure);
+      if (controls)
+        if (const auto issue = vix::engine::native::gnu_native_build_controls_issue(*controls, diagnosticMode); !issue.empty())
+          return failure(issue, 2, NativeDevelopmentErrorCode::build_failure);
       std::optional<NativeToolchainIdentity> cTools;
       if (languages.c)
         cTools = primaryLanguage == NativeLanguage::c ? toolchain :
@@ -1349,7 +1357,7 @@ namespace vix::cli::project::native
           root, context.backendDir,
           compiler, identity, profile, diagnosticMode, requestedTarget,
           sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr, defaultTargets, &observation,
-          mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr);
+          mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr, controls);
       plan.configurationInputs.insert(plan.configurationInputs.end(),
           backend.verified->configurationInputs.begin(), backend.verified->configurationInputs.end());
       if (backend.verified->workspace)
@@ -1555,6 +1563,7 @@ namespace vix::cli::project::native
         if (artifact != plan.artifacts.end()) result.artifactPath = artifact->path;
       }
       result.artifacts = std::move(plan.artifacts);
+      result.emittedArtifacts = std::move(completed.emittedArtifacts);
       result.testObservations = std::move(compileObservations);
       return result;
     }
@@ -1563,13 +1572,17 @@ namespace vix::cli::project::native
   NativeDevelopmentResult build_native_project(const fs::path &root,
                                                const std::optional<std::string> &target, int jobs, std::string_view preset,
                                                AcquisitionMode mode, const NativeDevelopmentHooks *hooks,
-                                               vix::engine::SanitizerMode diagnosticMode, bool clean)
+                                               vix::engine::SanitizerMode diagnosticMode, bool clean,
+                                               const vix::engine::native::NativeBuildControls *controls)
   {
     if (const auto error = native_link_environment_error()) return *error;
     const auto backend = select_native_backend(root, mode, hooks);
     if (backend.error) return *backend.error;
     if (backend.engine)
-      return build_native_with_engine(root, target, jobs, preset, diagnosticMode, clean, backend, hooks);
+      return build_native_with_engine(root, target, jobs, preset, diagnosticMode, clean, backend, hooks, {}, nullptr, controls);
+    if (controls && !controls->empty())
+      return failure("native emission and temporary tool arguments require a compatible native Engine backend; external CMake retains its authority", 2,
+          NativeDevelopmentErrorCode::build_failure);
     std::string diagnostic;
     NativeDevelopmentErrorCode errorCode{NativeDevelopmentErrorCode::project_error};
     auto prepared = prepare(root, mode, preset, diagnosticMode, diagnostic, errorCode, hooks,

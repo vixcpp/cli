@@ -1,0 +1,120 @@
+"""Exercise artifact selection through the actual CLI and native Engine backend."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+VIX = str(Path(sys.argv.pop(1)).resolve())
+
+
+class NativeArtifactEmission(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="vix emission cli ")
+        self.addCleanup(self.temporary.cleanup)
+        self.fixture = Path(self.temporary.name)
+        self.root = self.fixture / "source files"
+        self.root.mkdir()
+        self.log = self.fixture / "compiler.jsonl"
+        compiler = os.environ.get("VIX_EMISSION_TEST_COMPILER") or shutil.which("g++")
+        self.assertIsNotNone(compiler, "the native backend fixture requires a compiler")
+        wrapper = self.fixture / "compiler with spaces"
+        wrapper.write_text("#!" + sys.executable + "\nimport os,sys,json\n" +
+            "with open(" + repr(str(self.log)) + ",'a') as log: log.write(json.dumps(sys.argv[1:])+'\\n')\n" +
+            "os.execv(" + repr(compiler) + ",[" + repr(compiler) + "]+sys.argv[1:])\n")
+        wrapper.chmod(0o700)
+        self.env = dict(os.environ, CXX=str(wrapper), CXXFLAGS="", CPPFLAGS="", CFLAGS="", LDFLAGS="",
+            HOME=str(self.fixture / "home"), XDG_CACHE_HOME=str(self.fixture / "cache"),
+            NO_COLOR="1", DEBUGINFOD_URLS="")
+        for name in ("VIX_NATIVE_ENGINE_PLANNER", "VIX_SELECTED_SDK_PREFIX", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "AR", "VIX_REGISTRY_TOKEN"):
+            self.env.pop(name, None)
+        (self.root / "include space").mkdir()
+        (self.root / "include space/value.hpp").write_text("inline constexpr int value=41;\n")
+        self.source = self.root / "main file.cpp"
+        self.source.write_text('#include <cstdio>\n#include "include space/value.hpp"\n'
+            'int main(){if(auto *file=std::fopen("executed","w")){std::fputs("executed",file);std::fclose(file);}return value-41;}\n')
+
+    def invoke(self, *arguments, expected=0):
+        result = subprocess.run([VIX, *arguments], cwd=self.root, env=self.env,
+            capture_output=True, text=True, timeout=45)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def actual_commands(self):
+        if not self.log.exists():
+            return []
+        return [args for args in map(json.loads, self.log.read_text().splitlines()) if "-o" in args and "-###" not in args]
+
+    def outputs(self, text):
+        categories = {"preprocessed", "assembly", "object", "artifact", "dependencies"}
+        return [(name, Path(path)) for line in text.splitlines() if ": " in line
+            for name, path in [line.split(": ", 1)] if name in categories]
+
+    def test_short_long_forms_output_ownership_and_no_execution(self):
+        for arguments in (("-e", "object"), ("-e=object",), ("--emit", "object"), ("--emit=object",)):
+            outputs = self.outputs(self.invoke("build", self.source.name, *arguments))
+            self.assertEqual([kind for kind, _ in outputs], ["object"])
+            self.assertTrue(outputs[0][1].is_file())
+            self.assertFalse((self.root / "executed").exists())
+        self.assertFalse((self.root / ".vix").exists(), "standalone emission wrote build state beside sources")
+        for args in self.actual_commands():
+            self.assertIn("-c", args, "object-only emission invoked a linker")
+        before = len(self.actual_commands())
+        self.invoke("build", self.source.name, "-e", "object")
+        self.assertEqual(len(self.actual_commands()), before, "warm object emission repeated compiler work")
+        output = self.root / "listing with spaces.s"
+        self.invoke("build", self.source.name, "--emit=assembly", "-o", output.name)
+        self.assertTrue(output.is_file())
+        output.write_text("maintainer data")
+        self.invoke("build", self.source.name, "-e=assembly", "--out=" + output.name, expected=1)
+        self.assertEqual(output.read_text(), "maintainer data")
+        before = len(self.actual_commands())
+        self.invoke("build", self.source.name, "-e=all", "-o", "ambiguous", expected=2)
+        self.assertEqual(len(self.actual_commands()), before)
+        all_outputs = self.outputs(self.invoke(self.source.name, "-e", "all"))
+        self.assertEqual({kind for kind, _ in all_outputs}, {"preprocessed", "assembly", "object", "artifact"})
+        self.assertFalse((self.root / "executed").exists(), "direct source emission executed the program")
+        self.invoke(self.source.name, "--diagnostics=off")
+        self.assertTrue((self.root / "executed").is_file(), "ordinary direct source stopped running its program")
+
+    def test_selection_errors_and_forwarding_boundaries(self):
+        for value in ("", "object,", ",object", "object,,assembly", "unknown", " object"):
+            self.invoke("build", self.source.name, "--emit=" + value, expected=2)
+        result = self.invoke("build", self.source.name, "--compiler", "-DSELECTED=1", "-O2", "--emit=assembly,object", "-e", "object")
+        self.assertEqual([kind for kind, _ in self.outputs(result)], ["assembly", "object"])
+        self.assertFalse((self.root / "executed").exists())
+        self.assertTrue(any("-DSELECTED=1" in args and args.index("-O2") > args.index("-O0") for args in self.actual_commands()))
+        for arguments in (("-c", "-E", "-e", "object"), ("-c", "-o", "escape", "-e", "object"),
+                          ("-l", "-lm", "-e", "object"), ("-e", "disassembly"), ("-e", "link-map")):
+            self.invoke("build", self.source.name, *arguments, expected=2)
+        self.env["VIX_SELECTED_SDK_PREFIX"] = str(self.fixture / "invalid-sdk")
+        self.assertIn("Selected native SDK metadata is unavailable", self.invoke("build", self.source.name, "-e=object", expected=1))
+
+    def test_native_target_scope_and_cmake_authority(self):
+        self.source.write_text('int helper();int main(){return helper()-41;}\n')
+        (self.root / "helper.cpp").write_text('#ifdef SELECTED_ONLY\n#error request_leaked\n#endif\nint helper(){return 41;}\n')
+        (self.root / "vix.toml").write_text('format=2\n[project]\nname="emission-native"\n'
+            '[[targets]]\nname="core"\nkind="static"\nsources=["helper.cpp"]\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main file.cpp"]\nuses={private=["core"]}\n')
+        result = self.invoke("build", "app", "-c", "-DSELECTED_ONLY=1", "-e", "object")
+        self.assertEqual(len(self.outputs(result)), 1)
+        self.assertTrue(all("helper.cpp" not in " ".join(args) and "-c" in args for args in self.actual_commands()))
+        before = len(self.actual_commands())
+        self.invoke("build", "app", "-c=-DSELECTED_ONLY=1", "--emit=object")
+        self.assertEqual(len(self.actual_commands()), before)
+        result = self.invoke("build", "app", "-c", "-DSELECTED_ONLY=1", "-l", "-Wl,--as-needed", "-e", "artifact")
+        executable = self.outputs(result)[0][1]
+        self.assertEqual(subprocess.run([str(executable)], cwd=self.root).returncode, 0)
+        self.invoke("build", "core", "-l", "-Wl,--as-needed", expected=2)
+        (self.root / "vix.toml").unlink()
+        (self.root / "CMakeLists.txt").write_text('cmake_minimum_required(VERSION 3.20)\nproject(external LANGUAGES CXX)\n')
+        before = len(self.actual_commands())
+        self.invoke("build", "--emit=object", expected=2)
+        self.assertEqual(len(self.actual_commands()), before, "external CMake emission executed a native tool")
+
+
+if __name__ == "__main__":
+    unittest.main()

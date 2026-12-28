@@ -29,7 +29,7 @@ namespace vix::commands::detail
       "--clean", "--san", "--asan", "--ubsan", "--tsan", "--diagnostics",
       "--watch", "--check", "--list", "--cmake-verbose", "--linker",
       "--launcher", "--sysroot", "--static", "--fast", "--no-cache",
-      "--linker-mode",
+      "--linker-mode", "-e", "--emit",
       "--explain", "--targets", "--bin", "--compiler-fingerprint"
     };
     return std::any_of(std::begin(options), std::end(options), [&](std::string_view option)
@@ -88,6 +88,20 @@ namespace vix::commands::detail
       result.arguments.push_back(token);
     }
     return result;
+  }
+
+  [[nodiscard]] inline bool has_native_emission_request(const std::vector<std::string> &arguments)
+  {
+    const auto grouped = normalize_advanced_argument_groups(arguments);
+    if (!grouped.valid()) return false; // The owning command reports the parse error.
+    for (std::size_t index = 0; index < grouped.arguments.size(); ++index)
+    {
+      const auto &value = grouped.arguments[index];
+      if (value == "--") break;
+      if (value == "--compiler-arg" || value == "--linker-arg") { ++index; continue; }
+      if (value == "-e" || value == "--emit" || value.starts_with("-e=") || value.starts_with("--emit=")) return true;
+    }
+    return false;
   }
 }
 

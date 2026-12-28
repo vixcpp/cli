@@ -653,6 +653,9 @@ namespace vix::commands::RunCommand::detail
    * @brief Probe a single C++ script and choose the execution strategy.
    */
   ScriptProbeResult probe_single_cpp_script(const Options &opt);
+  // Shared frontend policy for standalone build/run/emission. Package
+  // preparation stays outside Engine; this does not compile or run the source.
+  int prepare_standalone_source_options(Options &opt);
 
   /**
    * @brief Return true when the probed script can use direct compilation.

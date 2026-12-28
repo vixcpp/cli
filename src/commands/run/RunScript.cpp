@@ -1732,6 +1732,9 @@ namespace vix::commands::RunCommand::detail
 
   } // namespace
 
+  int prepare_standalone_source_options(Options &opt)
+  { return prepare_script_options_common(opt); }
+
   CMakeScriptPlan make_cmake_script_plan(
       const Options &opt,
       const ScriptProbeResult &probe)

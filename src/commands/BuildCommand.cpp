@@ -91,6 +91,8 @@
 #include <vix/cli/commands/run/detail/ScriptCMake.hpp>
 #include <vix/cli/commands/run/RunDetail.hpp>
 #include <vix/engine/BuildTools.hpp>
+#include <vix/engine/Engine.hpp>
+#include <vix/engine/ContentHash.hpp>
 #include <vix/engine/CMakeConfiguration.hpp>
 #include <vix/engine/ConfigurationSignature.hpp>
 #include <vix/engine/ConfigureDecision.hpp>
@@ -1700,6 +1702,18 @@ namespace vix::commands::BuildCommand
           continue;
         }
 
+        if (a == "--emit" || a.starts_with("--emit="))
+        {
+          const auto value = a == "--emit" ? take_exact_argument(a) : std::optional<std::string>{a.substr(7)};
+          if (!value) return o;
+          const auto parsed = vix::engine::native::parse_native_artifact_selection(*value);
+          if (!parsed.valid()) { error(parsed.diagnostic); exitCode = 2; return o; }
+          if (!o.emittedKinds) o.emittedKinds.emplace();
+          o.emittedKinds->insert(o.emittedKinds->end(), parsed.kinds.begin(), parsed.kinds.end());
+          std::sort(o.emittedKinds->begin(), o.emittedKinds->end());
+          o.emittedKinds->erase(std::unique(o.emittedKinds->begin(), o.emittedKinds->end()), o.emittedKinds->end());
+          continue;
+        }
         if (a == "--cmake" || a == "--compiler-arg" || a == "--linker-arg")
         {
           const auto value = take_exact_argument(a);
@@ -5525,6 +5539,8 @@ namespace vix::commands::BuildCommand
         if (arg.rfind("--dir=", 0) == 0) { if (arg.size() == 6) { error("Missing value for --dir", vix::cli::diagnostics::Category::arguments); return false; } normalized.push_back(arg); continue; }
         if (take_option_value("--linker-mode")) continue;
         if (arg == "--linker-mode" || arg.rfind("--linker-mode=", 0) == 0) return false;
+        if (take_option_value("-e", "--emit") || take_option_value("--emit")) continue;
+        if (arg == "-e" || arg.starts_with("-e=") || arg == "--emit" || arg.starts_with("--emit=")) return false;
         if (take_option_value("-m", "--cmake", true) ||
             take_option_value("-c", "--compiler-arg", true) ||
             take_option_value("-l", "--linker-arg", true) ||
@@ -5688,11 +5704,15 @@ namespace vix::commands::BuildCommand
       error("--cmake is available only for an external CMake project.");
       return 2;
     }
-    if ((!opt.compilerArgs.empty() || !opt.linkerArgs.empty()) && !opt.singleCpp)
+    if ((!opt.compilerArgs.empty() || !opt.linkerArgs.empty()) && !opt.singleCpp && !nativeProject)
     {
-      error("--compiler-arg and --linker-arg are available only for a single .cpp source file.");
+      error("Compiler and linker arguments require a standalone source or a native target; external CMake retains its configuration authority.");
       return 2;
     }
+    if (opt.emittedKinds && !opt.singleCpp && !nativeProject)
+    { error("Native artifact emission is unavailable for external CMake projects."); return 2; }
+    if (opt.emittedKinds && !opt.singleCpp && !opt.outPath.empty())
+    { error("--out with --emit requires one standalone source and one output category."); return 2; }
     if (!externalCmakeProject &&
         (opt.linker == process::LinkerMode::Mold ||
          opt.linker == process::LinkerMode::Lld))
@@ -5812,7 +5832,8 @@ namespace vix::commands::BuildCommand
       ? std::optional<vix::cli::project::native::NativeDevelopmentResult>{}
       : vix::cli::project::dispatch_native_build(
           projectLocation, requestedBuildTarget, opt.jobs, opt.preset,
-          [diagnosticMode = opt.sanitizerMode, clean = opt.clean, quiet = opt.quiet, verbose = opt.verbose](const vix::cli::project::ProjectLocation &location,
+          [diagnosticMode = opt.sanitizerMode, clean = opt.clean, quiet = opt.quiet, verbose = opt.verbose,
+           controls = vix::engine::native::NativeBuildControls{opt.emittedKinds, opt.compilerArgs, opt.linkerArgs}](const vix::cli::project::ProjectLocation &location,
              const std::optional<std::string> &target, int jobs, std::string_view preset)
           {
             vix::cli::project::native::NativeDevelopmentHooks hooks;
@@ -5849,7 +5870,7 @@ namespace vix::commands::BuildCommand
             return vix::cli::project::native::build_native_project(
               location.root, target, jobs, preset,
               vix::cli::project::native::AcquisitionMode::online, &hooks,
-              diagnosticMode, clean);
+              diagnosticMode, clean, controls.empty() ? nullptr : &controls);
           });
     if (nativeBuild)
     {
@@ -5916,6 +5937,9 @@ namespace vix::commands::BuildCommand
             finding, vix::cli::diagnostics::Category::build, std::cerr);
       }
       buildCode = built.exitCode;
+      if (built.success() && opt.emittedKinds && !opt.quiet)
+        for (const auto &emitted : built.emittedArtifacts)
+          std::cout << vix::engine::native::to_string(emitted.category) << ": " << emitted.path.string() << '\n';
     }
     else
     {
@@ -5982,6 +6006,65 @@ namespace vix::commands::BuildCommand
     runOpt.scriptFlags = opt_.cmakeArgs;
     runOpt.compilerArgs = opt_.compilerArgs;
     runOpt.linkerArgs = opt_.linkerArgs;
+    if (opt_.emittedKinds)
+    {
+      namespace native = vix::engine::native;
+      vix::engine::NativeBuildRequest request;
+      request.controls = {opt_.emittedKinds, opt_.compilerArgs, opt_.linkerArgs};
+      if (const auto issue = native::native_build_controls_issue(request.controls); !issue.empty())
+      { error(issue, vix::cli::diagnostics::Category::arguments); return 2; }
+      if (!opt_.outPath.empty() && opt_.emittedKinds->size() != 1)
+      { error("--out with --emit requires exactly one output category.", vix::cli::diagnostics::Category::arguments); return 2; }
+      if (const auto prepared = run_detail::prepare_standalone_source_options(runOpt); prepared != 0) return prepared;
+      const auto probe = run_detail::probe_single_cpp_script(runOpt);
+      if (!probe.sdkDiagnostic.empty())
+      { error("Selected native SDK metadata is unavailable: " + probe.sdkDiagnostic, vix::cli::diagnostics::Category::toolchain); return 1; }
+      if (!probe.canUseDirectCompile || !probe.systemIncludeDirs.empty() || !probe.compiledDepPaths.empty())
+      {
+        error("Native emission cannot reproduce this source's external CMake or unresolved dependency context.",
+            vix::cli::diagnostics::Category::build);
+        return 2;
+      }
+      native::NativeProject project; project.format = 2; project.name = "standalone-source";
+      native::NativeTarget target; target.name = "source"; target.sources = {sourceForCompilation.filename().string()};
+      if (!probe.defines.empty()) target.definitions.push_back({native::UsageVisibility::private_, probe.defines});
+      if (probe.sdkUsage)
+      {
+        request.usage = probe.sdkUsage;
+        for (const auto &[name, component] : probe.sdkUsage->components)
+        { (void)component; target.sdkRequirements.push_back({native::UsageVisibility::private_, name}); }
+      }
+      std::vector<std::string> includeArguments;
+      for (const auto &include : probe.includeDirs) includeArguments.insert(includeArguments.end(), {"-I", include});
+      request.controls.compilerArguments.insert(request.controls.compilerArguments.begin(), includeArguments.begin(), includeArguments.end());
+      request.controls.compilerArguments.insert(request.controls.compilerArguments.begin(), probe.compileOpts.begin(), probe.compileOpts.end());
+      project.targets.push_back(std::move(target)); request.sourceProject = std::move(project);
+      request.projectRoot = sourceForCompilation.parent_path(); request.target = "source";
+      request.profile = opt_.preset == "release" ? "release" : "debug";
+      request.diagnosticMode = runOpt.diagnosticMode; request.jobs = opt_.jobs;
+      request.forwardInterrupts = true; request.stopRequested = stopRequested_;
+      const auto sourceBytes = sourceForCompilation.generic_u8string();
+      request.stateDirectory = fs::absolute(run_detail::get_direct_scripts_cache_root(false) / "native" /
+          vix::engine::sha256_hex(std::string{sourceBytes.begin(), sourceBytes.end()}));
+      if (!opt_.outPath.empty()) request.outputPath = fs::absolute(fs::path{opt_.outPath});
+      request.clean = opt_.clean;
+      const auto built = vix::engine::Engine{}.build(request);
+      std::string compilerOutput;
+      for (const auto &task : built.execution.taskResults)
+      { compilerOutput += task.stdoutEvidence; compilerOutput += task.stderrEvidence; }
+      if (!built.success())
+      {
+        if (!compilerOutput.empty() && !vix::cli::ErrorHandler::printCompilerOrLinkerErrors(compilerOutput, opt_.verbose, sourceForCompilation.parent_path()))
+          std::cerr << compilerOutput;
+        if (!built.diagnostic.empty()) error(built.diagnostic, vix::cli::diagnostics::Category::build);
+        return built.execution.exitCode ? built.execution.exitCode : 1;
+      }
+      vix::cli::ErrorHandler::printCompilerWarnings(compilerOutput, false);
+      if (!opt_.quiet)
+        for (const auto &emitted : built.emittedArtifacts)
+          std::cout << native::to_string(emitted.category) << ": " << emitted.path.string() << '\n';
+      return 0;
+    }
     fs::path exePath;
     run_detail::ScriptBuildObservation observation;
     const int code = run_detail::build_script_executable(
@@ -6797,8 +6880,10 @@ namespace vix::commands::BuildCommand
     out << "  -h, --help                Show this help\n";
     out << "\nAdvanced:\n";
     out << "  -m, --cmake <args...>    Configure arguments for external CMake projects\n";
-    out << "  -c, --compiler <args...> Compiler arguments for one source file\n";
-    out << "  -l, --linker <args...>   Linker arguments for one source file\n";
+    out << "  -e, --emit <kinds>      Emit preprocessed, assembly, object, artifact, or dependencies\n";
+    out << "                         all selects the four fundamental categories\n";
+    out << "  -c, --compiler <args...> Compiler arguments for a source or selected native target\n";
+    out << "  -l, --linker <args...>   Linker arguments for the selected native link\n";
     out << "  --linker-mode <mode>    Select default, mold, or lld for external CMake builds\n";
     out << "  Groups end at another group or Vix option; use -c=<arg> for collisions.\n";
     out << "\nDiagnostics:\n";

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include <vix/engine/BuildTools.hpp>
+#include <vix/engine/NativeBuildControls.hpp>
 #include <vix/engine/ExecutionPlan.hpp>
 #include <vix/engine/Preset.hpp>
 #include <vix/engine/SanitizerMode.hpp>
@@ -45,6 +46,7 @@ namespace vix::cli::process
     std::vector<std::string> cmakeArgs;
     std::vector<std::string> compilerArgs;
     std::vector<std::string> linkerArgs;
+    std::optional<std::vector<vix::engine::native::NativeArtifactKind>> emittedKinds;
 
     /**
      * @brief Selected embedded preset.

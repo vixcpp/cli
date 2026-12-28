@@ -450,6 +450,20 @@ visibility="private"
   assert(workspaceRoundTrip.value->targets.front().localUses.front().member == "core");
   const auto workspaceSecond = serialize_native_manifest(*workspaceRoundTrip.value);
   assert(workspaceSecond.valid() && workspaceSecond.text == workspaceSerialized.text);
+  auto testProject = *workspaceRoundTrip.value;
+  testProject.tests = {{"literal", "app", {"", "with space", "semi;colon", "$<CONFIG>", "\nleading",
+      "\n\nleading", "trailing\n", "\r\nleading", "\ttab", "'''", "\"\"\"", "\\", "\xc3\xa9"},
+      {{"VIX_TEST_EMPTY", ""}, {"VIX_TEST_VALUE", "\nliteral;$<CONFIG>"}}}};
+  const auto testSerialized = serialize_native_manifest(testProject);
+  assert(testSerialized.valid());
+  const auto testRoundTrip = parse_native_manifest_text(*testSerialized.text);
+  assert(testRoundTrip.valid());
+  if (testRoundTrip.value->tests.front().arguments != testProject.tests.front().arguments)
+    std::cerr << "Test argument round trip changed literal data:\n" << *testSerialized.text;
+  assert(testRoundTrip.value->tests.front().arguments == testProject.tests.front().arguments);
+  assert(testRoundTrip.value->tests.front().environment == testProject.tests.front().environment);
+  const auto testSecond = serialize_native_manifest(*testRoundTrip.value);
+  assert(testSecond.valid() && testSecond.text == testSerialized.text);
   manifest_tests();
   contract_tests();
   lock_tests();

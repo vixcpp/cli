@@ -126,6 +126,10 @@ namespace vix::cli::project::native
     // Opt-in CLI management supervision; existing Run/Test cancellation owners
     // retain their current policy unless explicitly requested.
     bool forwardInterrupts{false};
+    // Test execution with child-only environment overrides. If present this
+    // supersedes the legacy argv-only test hook; it must honor command data.
+    std::function<NativeDevelopmentCallbackResult(
+        const vix::engine::process::Command &, vix::engine::SanitizerMode)> executeCommand;
   };
 
   [[nodiscard]] NativeDevelopmentResult build_native_project(

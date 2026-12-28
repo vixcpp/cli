@@ -655,6 +655,32 @@ namespace
     if (!tested.success()) std::cerr << tested.diagnostic << '\n';
     CHECK(tested.success() && called && tested.testObservations.size() == 1);
     CHECK(tested.testObservations.front().name == "member::check");
+    write(member / "vix.toml", read(member / "vix.toml") +
+        "arguments=[\"literal\",\"\"]\nenvironment={ASAN_OPTIONS=\"\",UBSAN_OPTIONS=\"\",TSAN_OPTIONS=\"\"}\n");
+    const auto unsupportedHook = test_native_project(root.path, std::nullopt, false, {}, {}, "release",
+        AcquisitionMode::offline, &hooks);
+    CHECK(!unsupportedHook.success() && unsupportedHook.code == NativeDevelopmentErrorCode::invalid_test_registration);
+    CHECK(unsupportedHook.diagnostic.find("structured execution hook") != std::string::npos);
+    bool structured = false;
+    hooks.executeCommand = [&](const vix::engine::process::Command &command, vix::engine::SanitizerMode mode)
+    {
+      CHECK(mode == vix::engine::SanitizerMode::AddressUndefined);
+      CHECK(fs::equivalent(command.workingDirectory, member));
+      CHECK(command.argv.size() == 3 && command.argv[1] == "literal" && command.argv[2].empty());
+      CHECK(command.environment.size() == 3);
+      for (const auto &[name, value] : command.environment)
+      {
+        CHECK(name == "ASAN_OPTIONS" || name == "UBSAN_OPTIONS" || name == "TSAN_OPTIONS");
+        CHECK(value.empty()); // Explicitly empty values suppress defaults.
+      }
+      structured = true;
+      NativeDevelopmentCallbackResult result;
+      result.success = true; result.exitCode = 0; return result;
+    };
+    const auto instrumented = test_native_project(root.path, std::nullopt, false, {}, {}, "release",
+        AcquisitionMode::offline, &hooks, vix::engine::SanitizerMode::AddressUndefined);
+    if (!instrumented.success()) std::cerr << instrumented.diagnostic << '\n';
+    CHECK(instrumented.success() && structured && instrumented.testObservations.size() == 1);
   }
 #endif
 

@@ -317,25 +317,39 @@ namespace vix::cli::project::native
 
     vix::engine::process::Command execution_command(std::vector<std::string> argv,
                                                     const fs::path &cwd,
-                                                    vix::engine::SanitizerMode diagnosticMode)
+                                                    vix::engine::SanitizerMode diagnosticMode,
+                                                    std::vector<std::pair<std::string, std::string>> environment = {})
     {
       vix::engine::process::Command command;
       command.argv = std::move(argv);
       command.workingDirectory = cwd;
-      if (diagnosticMode == vix::engine::SanitizerMode::Thread && !vix::env::has("TSAN_OPTIONS"))
+      command.environment = std::move(environment);
+      const auto has = [&](std::string_view name) {
+        return std::any_of(command.environment.begin(), command.environment.end(),
+            [&](const auto &entry) {
+#ifdef _WIN32
+              const auto folded = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+              return entry.first.size() == name.size() && std::equal(entry.first.begin(), entry.first.end(), name.begin(),
+                  [&](char left, char right) { return folded(left) == folded(right); });
+#else
+              return entry.first == name;
+#endif
+            }) || vix::env::has(name);
+      };
+      if (diagnosticMode == vix::engine::SanitizerMode::Thread && !has("TSAN_OPTIONS"))
         command.environment.emplace_back("TSAN_OPTIONS", "halt_on_error=1:second_deadlock_stack=1:history_size=7:color=never");
       else
       {
         if (diagnosticMode == vix::engine::SanitizerMode::Undefined ||
             diagnosticMode == vix::engine::SanitizerMode::AddressUndefined)
         {
-          if (!vix::env::has("UBSAN_OPTIONS"))
+          if (!has("UBSAN_OPTIONS"))
             command.environment.emplace_back("UBSAN_OPTIONS", "halt_on_error=1:print_stacktrace=1:color=never");
         }
         if (diagnosticMode == vix::engine::SanitizerMode::Address ||
             diagnosticMode == vix::engine::SanitizerMode::AddressUndefined)
         {
-          if (!vix::env::has("ASAN_OPTIONS"))
+          if (!has("ASAN_OPTIONS"))
             command.environment.emplace_back("ASAN_OPTIONS", "abort_on_error=1:"
 #ifndef __APPLE__
             "detect_leaks=1:"
@@ -1687,7 +1701,10 @@ namespace vix::cli::project::native
         {
           const auto name = vix::engine::native::workspace_qualified_name(member.member, test.name);
           const auto targetName = vix::engine::native::workspace_qualified_name(member.member, test.target);
-          registrations.push_back({name, targetName});
+          auto registration = test;
+          registration.name = name;
+          registration.target = targetName;
+          registrations.push_back(std::move(registration));
           workingDirectories.emplace(targetName, member.root);
         }
     else
@@ -1730,6 +1747,11 @@ namespace vix::cli::project::native
     }
     if (selected.empty())
       return success("No tests matched the selected filter.\n");
+
+    if (hooks && hooks->execute && !hooks->executeCommand &&
+        std::any_of(selected.begin(), selected.end(), [](const auto *test) { return !test->environment.empty(); }))
+      return failure("test environment overrides require a structured execution hook", 2,
+          NativeDevelopmentErrorCode::invalid_test_registration);
 
     std::map<std::string, fs::path> artifacts;
     std::string compatibilityReason;
@@ -1792,8 +1814,11 @@ namespace vix::cli::project::native
       taskIds.push_back(id.str());
       vix::engine::BuildTask task;
       task.id = taskIds.back();
-      auto command = execution_command({artifacts.at(selected[index]->target).string()},
-                                       workingDirectories.at(selected[index]->target), diagnosticMode);
+      std::vector<std::string> argv{artifacts.at(selected[index]->target).string()};
+      argv.insert(argv.end(), selected[index]->arguments.begin(), selected[index]->arguments.end());
+      auto command = execution_command(std::move(argv),
+                                       workingDirectories.at(selected[index]->target), diagnosticMode,
+                                       selected[index]->environment);
       task.command = std::move(command.argv);
       task.environment = std::move(command.environment);
       task.workingDirectory = workingDirectories.at(selected[index]->target);
@@ -1815,12 +1840,18 @@ namespace vix::cli::project::native
         callback(shown);
       };
     }
-    if (hooks && hooks->execute)
+    if (hooks && (hooks->execute || hooks->executeCommand))
     {
       options.jobs = 1; // Injected test hooks are not assumed thread-safe.
       options.taskExecutor = [hooks, diagnosticMode](vix::engine::BuildTask &task)
       {
-        const auto observed = hooks->execute(task.command, task.workingDirectory, diagnosticMode);
+        vix::engine::process::Command command;
+        command.argv = task.command;
+        command.workingDirectory = task.workingDirectory;
+        command.environment = task.environment;
+        command.inheritEnvironment = task.inheritEnvironment;
+        const auto observed = hooks->executeCommand ? hooks->executeCommand(command, diagnosticMode) :
+            hooks->execute(task.command, task.workingDirectory, diagnosticMode);
         vix::engine::BuildTaskResult result;
         result.taskId = task.id;
         result.started = true;

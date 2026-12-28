@@ -3,6 +3,8 @@
 #include <vix/cli/project/native/ProjectLockState.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/project/native/Validation.hpp>
+#include <vix/engine/Process.hpp>
+#include <iostream>
 
 #include <algorithm>
 #include <cassert>
@@ -282,9 +284,43 @@ namespace
     const auto executable = fs::path{read(buildRoot / "vix-test-app-path.txt")};
     assert(!executable.empty() && std::system(quote(executable).c_str()) == 0);
   }
+
+  void literal_test_registration_bridge()
+  {
+    TempRoot temporary;
+    const auto root = temporary.path / "literal-tests";
+    fs::create_directories(root);
+    fs::copy_file(VIX_PACKAGE_BUILD_TEST_ARGUMENTS_SOURCE, root / "main.cpp");
+    NativeProject project;
+    project.format = 2; project.name = "literal-tests";
+    NativeTarget app;
+    app.name = "app"; app.sources = {"main.cpp"};
+    project.targets = {app};
+    const auto marker = temporary.path / "observation";
+    project.tests = {{"literal", "app", {"with space", "", "$<CONFIG>;literal", "\nleading", "quote\"backslash\\]]"},
+        {{"VIX_TEST_VALUE", "\n; $<CONFIG> [[ ]] \" \\"}, {"VIX_TEST_EMPTY", ""}, {"VIX_TEST_MARKER", marker.string()}}}};
+    Lockfile lock;
+    lock.rootRequirementsDigest = project_requirements_digest(project);
+    const auto graph = generate_package_build_graph(project, root, lock, {});
+    assert(graph.valid() && graph.cmakeLists);
+    write(root / "CMakeLists.txt", *graph.cmakeLists);
+    const auto build = temporary.path / "build";
+    const auto run = [&](std::vector<std::string> arguments) {
+      vix::engine::process::Command command;
+      command.argv = std::move(arguments);
+      const auto result = vix::engine::process::execute(command);
+      if (!result.success()) std::cerr << result.errorMessage << '\n' << result.output;
+      assert(result.success());
+    };
+    run({VIX_PACKAGE_BUILD_CMAKE_COMMAND, "-S", root.string(), "-B", build.string()});
+    run({VIX_PACKAGE_BUILD_CMAKE_COMMAND, "--build", build.string(), "--config", "Release"});
+    run({VIX_PACKAGE_BUILD_CTEST_COMMAND, "--test-dir", build.string(), "-C", "Release", "--output-on-failure"});
+    assert(read(marker) == "observed all test arguments and environment\n");
+  }
 }
 
 int main()
 {
   integration_and_failure_tests();
+  literal_test_registration_bridge();
 }

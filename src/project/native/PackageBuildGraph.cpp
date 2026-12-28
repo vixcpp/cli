@@ -47,6 +47,18 @@ namespace vix::cli::project::native
       return "[" + equals + "[" + std::string{value} + "]" + equals + "]";
     }
 
+    std::string literal_test_argument(std::string_view value)
+    {
+      // Delay literal '$' until generation, so user arguments cannot become
+      // CMake generator expressions. The empty prefix also preserves a leading
+      // newline, which CMake would otherwise discard in a bracket argument.
+      std::string literal{"$<1:>"};
+      for (const char ch : value)
+        if (ch == '$') literal += "$<1:$>";
+        else literal.push_back(ch);
+      return bracket(literal);
+    }
+
     void issue(PackageBuildGraphResult &result, PackageBuildGraphIssueCode code,
       std::string subject, std::string message)
     { result.issues.push_back({code, std::move(subject), std::move(message)}); }
@@ -690,8 +702,20 @@ namespace vix::cli::project::native
     {
       out << "enable_testing()\n";
       for (const auto &test : project.tests)
-        out << "add_test(NAME " << bracket(test.name) << " COMMAND $<TARGET_FILE:"
-            << test.target << ">)\n";
+      {
+        out << "add_test(NAME " << bracket(test.name) << " COMMAND ";
+        if (!test.environment.empty())
+        {
+          out << "${CMAKE_COMMAND} -E env ";
+          for (const auto &[name, value] : test.environment)
+            out << literal_test_argument(name + "=" + value) << " ";
+          out << "-- ";
+        }
+        out << "$<TARGET_FILE:" << test.target << ">";
+        for (const auto &argument : test.arguments)
+          out << " " << literal_test_argument(argument);
+        out << ")\n";
+      }
     }
     result.cmakeLists = out.str();
     return result;

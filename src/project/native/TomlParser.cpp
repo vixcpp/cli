@@ -261,11 +261,21 @@ namespace vix::cli::project::native
         toml::table item;
         item.insert("name", test.name);
         item.insert("target", test.target);
+        if (!test.arguments.empty()) item.insert("arguments", string_array(test.arguments));
+        if (!test.environment.empty())
+        {
+          toml::table environment;
+          for (const auto &[name, value] : test.environment) environment.insert(name, value);
+          item.insert("environment", std::move(environment));
+        }
         tests.push_back(std::move(item));
       }
       if (!project.tests.empty()) root.insert("tests", std::move(tests));
       std::ostringstream output;
-      output << root;
+      // TOML trims an initial newline in multiline strings. Keep literal
+      // argument and environment bytes by using escaped single-line strings.
+      output << toml::toml_formatter{root, toml::toml_formatter::default_flags &
+          ~toml::format_flags::allow_multi_line_strings};
       std::string text = output.str();
       if (text.empty() || text.back() != '\n') text.push_back('\n');
       return text;

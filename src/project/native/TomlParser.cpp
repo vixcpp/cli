@@ -271,6 +271,7 @@ namespace vix::cli::project::native
             toml::table entry;
             entry.insert("member", use.member); entry.insert("target", use.target);
             entry.insert("visibility", visibility_name(use.visibility));
+            if (!use.requiresFeatures.empty()) entry.insert("requires-features", string_array(use.requiresFeatures));
             uses.push_back(std::move(entry));
           }
           item.insert("local-uses", std::move(uses));

@@ -12,6 +12,43 @@ VIX = str(Path(sys.argv.pop(1)).resolve())
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "native execution currently supports Linux")
 class NativeFeatures(unittest.TestCase):
+    def test_conditional_local_edge(self):
+        compiler = shutil.which("g++") or shutil.which("clang++")
+        self.assertIsNotNone(compiler)
+        with tempfile.TemporaryDirectory(prefix="vix-conditional-local-cli-") as temporary:
+            root = Path(temporary)
+            env = dict(os.environ, CXX=compiler, CXXFLAGS="", CPPFLAGS="", LDFLAGS="",
+                HOME=str(root / "home"), XDG_CACHE_HOME=str(root / "cache"),
+                VIX_SELECTED_SDK_PREFIX=str(root / "no-sdk"), DEBUGINFOD_URLS="", NO_COLOR="1")
+            env.pop("VIX_NATIVE_ENGINE_PLANNER", None)
+            member = root / "member"
+            member.mkdir()
+            (member / "vix.toml").write_text('format=2\n[project]\nname="member"\n'
+                '[[targets]]\nname="optional"\nkind="static"\ndefault-build=false\nsources=["optional.cpp"]\n'
+                'definitions={public=["HAS_LOCAL"]}\n')
+            (member / "optional.cpp").write_text('int local_value(){return 41;}\n')
+            (root / "main.cpp").write_text('#include <cstdio>\n#ifdef HAS_LOCAL\n'
+                'int local_value();int main(){std::printf("%d\\n",local_value());}\n'
+                '#else\nint main(){std::puts("0");}\n#endif\n')
+            def command(*arguments):
+                result = subprocess.run([VIX, *arguments], cwd=root, env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                return result.stdout + result.stderr
+            for index, enabled in enumerate((False, True, False, True)):
+                (root / "vix.toml").write_text('format=2\n[project]\nname="local"\nfeatures=' +
+                    ('["local"]' if enabled else '[]') + '\n[[features]]\nname="local"\n'
+                    '[[workspace.members]]\nname="member"\npath="member"\n'
+                    '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n'
+                    '[[targets.local-uses]]\nmember="member"\ntarget="optional"\nvisibility="private"\nrequires-features=["local"]\n'
+                    '[[tests]]\nname="consumer"\ntarget="app"\n')
+                build = command("build", "-r", "--verbose")
+                if index >= 2:
+                    self.assertNotIn("Compiling ", build)
+                    self.assertIn("Linking ", build)
+                self.assertIn(("41" if enabled else "0") + "\n", command("run", "app", "-r", "--diagnostics=off"))
+                self.assertIn("1 passed, 0 failed", command("test", "-r", "--diagnostics=off"))
+                self.assertIn("Up to date", command("build", "-r"))
+
     def test_features_linkage_tests_and_workspace(self):
         tested = 0
         for compiler in (shutil.which("g++"), shutil.which("clang++")):

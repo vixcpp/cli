@@ -468,6 +468,8 @@ visibility="private"
   testProject.enabledFeatures = {"network"};
   testProject.targets.front().requiresFeatures = {"network"};
   testProject.targets.front().featureUses = {{UsageVisibility::private_, "app", {"offline"}}};
+  testProject.members = {{"lib", "lib"}};
+  testProject.targets.front().localUses = {{UsageVisibility::private_, "lib", "optional", {"network"}}};
   const auto testSerialized = serialize_native_manifest(testProject);
   assert(testSerialized.valid());
   const auto testRoundTrip = parse_native_manifest_text(*testSerialized.text);
@@ -495,6 +497,7 @@ visibility="private"
   assert(sourceRoundTrip.operatingSystems == std::vector<NativeOperatingSystem>{NativeOperatingSystem::windows});
   assert(sourceRoundTrip.architectures == std::vector<NativeArchitecture>{NativeArchitecture::aarch64});
   assert(testRoundTrip.value->enabledFeatures == testProject.enabledFeatures);
+  assert(testRoundTrip.value->targets.front().localUses.front().requiresFeatures == std::vector<std::string>{"network"});
   assert(testRoundTrip.value->features.size() == 2);
   assert(testRoundTrip.value->features.front().conflicts == testProject.features.front().conflicts);
   assert(testRoundTrip.value->targets.front().requiresFeatures == std::vector<std::string>{"network"});

@@ -424,6 +424,32 @@ sources=["core.data"]
   assert(cRoundTrip.value->cStandard == CStandard::c17);
   assert(cRoundTrip.value->targets[0].cStandard == CStandard::c11);
   assert(cRoundTrip.value->targets[0].language == NativeLanguage::c);
+  const auto workspace = parse_native_manifest_text(R"(format=2
+[project]
+name="workspace-round-trip"
+[[workspace.members]]
+name="core"
+path="modules/core"
+[[targets]]
+name="app"
+kind="executable"
+sources=["main.cpp"]
+[[targets.local-uses]]
+member="core"
+target="core"
+visibility="private"
+)");
+  assert(workspace.valid());
+  const auto workspaceSerialized = serialize_native_manifest(*workspace.value);
+  assert(workspaceSerialized.valid());
+  const auto workspaceRoundTrip = parse_native_manifest_text(*workspaceSerialized.text);
+  assert(workspaceRoundTrip.valid());
+  assert(workspaceRoundTrip.value->members.size() == 1);
+  assert(workspaceRoundTrip.value->members.front().path == "modules/core");
+  assert(workspaceRoundTrip.value->targets.front().localUses.size() == 1);
+  assert(workspaceRoundTrip.value->targets.front().localUses.front().member == "core");
+  const auto workspaceSecond = serialize_native_manifest(*workspaceRoundTrip.value);
+  assert(workspaceSecond.valid() && workspaceSecond.text == workspaceSerialized.text);
   manifest_tests();
   contract_tests();
   lock_tests();

@@ -27,6 +27,7 @@
 #include <vix/engine/CompileCommands.hpp>
 #include <vix/engine/Engine.hpp>
 #include <vix/engine/NativeToolchain.hpp>
+#include <vix/engine/NativeWorkspace.hpp>
 #include <vix/engine/NativeTargetResolution.hpp>
 #include <vix/engine/ContentHash.hpp>
 #include <vix/engine/NativeBuildLock.hpp>
@@ -78,6 +79,13 @@ namespace vix::cli::project::native
       std::optional<project::ProjectSnapshot> snapshot;
     };
 
+    struct NativeLocalSourceInputs
+    {
+      NativeProject project;
+      std::vector<vix::engine::native::NativeConfigurationInput> configurationInputs;
+      std::optional<vix::engine::native::NativeWorkspace> workspace;
+    };
+
     struct VerifiedNativeInputs
     {
       NativeProject project;
@@ -85,7 +93,23 @@ namespace vix::cli::project::native
       std::vector<MaterializedLockedPackage> packages;
       PackageBuildGraphResult graph;
       std::vector<vix::engine::native::NativeConfigurationInput> configurationInputs;
+      std::optional<vix::engine::native::NativeWorkspace> workspace{};
     };
+
+    std::vector<std::string> runnable_names(const VerifiedNativeInputs &inputs)
+    {
+      std::vector<std::string> names;
+      if (inputs.workspace)
+      {
+        for (const auto &member : inputs.workspace->projects)
+          for (const auto &candidate : member.project.targets)
+            if (candidate.kind == TargetKind::executable)
+              names.push_back(vix::engine::native::workspace_qualified_name(member.member, candidate.name));
+      }
+      else for (const auto &candidate : inputs.project.targets)
+        if (candidate.kind == TargetKind::executable) names.push_back(candidate.name);
+      return names;
+    }
 
     NativeDevelopmentResult failure(std::string message, int exitCode = 1,
                                     NativeDevelopmentErrorCode error = NativeDevelopmentErrorCode::project_error,
@@ -933,8 +957,75 @@ namespace vix::cli::project::native
       std::optional<VerifiedNativeInputs> verified;
     };
 
+    std::string manifest_issue_message(const ParseIssue &issue)
+    {
+      const auto safe = [](std::string_view text)
+      {
+        constexpr std::size_t maximum = 4096;
+        auto encoded = nlohmann::json(std::string{text.substr(0, maximum)}).dump(
+            -1, ' ', false, nlohmann::json::error_handler_t::replace);
+        encoded = encoded.substr(1, encoded.size() - 2);
+        if (text.size() > maximum) encoded += " [truncated]";
+        return encoded;
+      };
+      std::string text = safe(issue.message);
+      if (!issue.fieldPath.empty()) text += "; field: " + safe(issue.fieldPath);
+      if (issue.location && !issue.location->source.empty())
+      {
+        text += "; source: " + safe(issue.location->source);
+        if (issue.location->line) text += ":" + std::to_string(*issue.location->line);
+        if (issue.location->column) text += ":" + std::to_string(*issue.location->column);
+      }
+      return text;
+    }
+
+    std::optional<NativeLocalSourceInputs> load_native_sources(const fs::path &root,
+        const NativeDevelopmentHooks *hooks, NativeDevelopmentResult &error)
+    {
+      vix::engine::process::ObservationOptions observation;
+      if (hooks) observation.stopRequested = hooks->stopRequested;
+      auto document = vix::engine::native::read_native_project(root, &observation);
+      if (document.cancelled)
+      {
+        error = failure("native project loading cancelled", 130, NativeDevelopmentErrorCode::process_execution_failure);
+        error.cancelled = true;
+        return std::nullopt;
+      }
+      if (!document.valid())
+      {
+        error = failure(document.issues.empty() ? "vix.toml is invalid" : manifest_issue_message(document.issues.front()), 2);
+        return std::nullopt;
+      }
+      const auto manifestDigest = document.value->manifestIdentity;
+      NativeProject parsed{std::move(document.value->project)};
+      std::optional<vix::engine::native::NativeWorkspace> workspace;
+      if (!parsed.members.empty() || std::any_of(parsed.targets.begin(), parsed.targets.end(),
+          [](const auto &target) { return !target.localUses.empty(); }))
+      {
+        auto loaded = vix::engine::native::resolve_native_workspace(
+            {".", root, parsed, manifestDigest, document.value->manifestBytes}, &observation);
+        if (loaded.cancelled)
+        {
+          error = failure("native workspace loading cancelled", 130, NativeDevelopmentErrorCode::process_execution_failure);
+          error.cancelled = true;
+          return std::nullopt;
+        }
+        if (!loaded.valid())
+        {
+          error = failure(loaded.issues.empty() ? "native workspace is invalid" : manifest_issue_message(loaded.issues.front()), 2);
+          return std::nullopt;
+        }
+        workspace = std::move(*loaded.value);
+      }
+      std::vector<vix::engine::native::NativeConfigurationInput> inputs;
+      if (workspace) inputs = workspace->configurationInputs;
+      else inputs.push_back({root / "vix.toml", manifestDigest});
+      return NativeLocalSourceInputs{std::move(parsed), std::move(inputs), std::move(workspace)};
+    }
+
     NativeBackendDecision select_native_backend(const fs::path &root,
-        AcquisitionMode mode, const NativeDevelopmentHooks *hooks)
+        AcquisitionMode mode, const NativeDevelopmentHooks *hooks,
+        std::optional<NativeLocalSourceInputs> sources = std::nullopt)
     {
       if (!native_engine_planner_enabled())
       {
@@ -945,45 +1036,51 @@ namespace vix::cli::project::native
         return unsupported;
       }
       NativeBackendDecision decision;
-      const auto manifestDigest = vix::engine::sha256_file(root / "vix.toml");
-      const auto lockDigest = vix::engine::sha256_file(root / "vix.lock");
-      const auto parsed = parse_native_manifest_file(root / "vix.toml");
-      if (!parsed.valid())
+      if (!sources)
       {
-        decision.error = failure(parsed.issues.empty() ? "vix.toml is invalid" :
-                                 parsed.issues.front().message, 2);
-        return decision;
+        NativeDevelopmentResult error;
+        sources = load_native_sources(root, hooks, error);
+        if (!sources) { decision.error = std::move(error); return decision; }
       }
+      auto &parsed = sources->project;
+      auto workspace = std::move(sources->workspace);
+      auto inputs = std::move(sources->configurationInputs);
+      const auto lockDigest = vix::engine::sha256_file(root / "vix.lock");
+      const auto previousLock = std::find_if(inputs.begin(), inputs.end(),
+          [&](const auto &input) { return input.path == root / "vix.lock"; });
+      if (previousLock != inputs.end())
+      {
+        if (previousLock->sha256 != lockDigest.value_or("") || previousLock->expectAbsent != !lockDigest.has_value())
+        {
+          decision.error = failure("native lockfile changed during preparation", 2);
+          return decision;
+        }
+      }
+      else inputs.push_back({root / "vix.lock", lockDigest.value_or(""), !lockDigest.has_value()});
       std::string diagnostic;
       NativeDevelopmentErrorCode code{NativeDevelopmentErrorCode::project_error};
-      auto lock = read_lock(root, *parsed.value, diagnostic, code);
+      auto lock = read_lock(root, parsed, diagnostic, code);
       if (!lock)
       {
         decision.error = failure(std::move(diagnostic), 2, code);
         return decision;
       }
-      auto packages = prepare_locked_packages(root, *parsed.value, *lock,
+      auto packages = prepare_locked_packages(root, parsed, *lock,
           mode, hooks, diagnostic, code);
       if (!packages)
       {
         decision.error = failure(std::move(diagnostic), 2, code);
         return decision;
       }
-      auto graph = resolve_package_build_graph(*parsed.value, root, *lock, *packages);
+      PackageBuildGraphResult graph;
+      if (workspace) graph.resolvedTargets = workspace->targets;
+      else graph = resolve_package_build_graph(parsed, root, *lock, *packages);
       if (!graph.valid())
       {
         decision.error = failure(graph.issues.empty() ? "verified native package graph is invalid" :
                                  graph.issues.front().message, 2);
         return decision;
       }
-      if (!manifestDigest)
-      {
-        decision.error = failure("cannot observe native manifest identity", 2);
-        return decision;
-      }
-      std::vector<vix::engine::native::NativeConfigurationInput> inputs{
-        {root / "vix.toml", *manifestDigest},
-        {root / "vix.lock", lockDigest.value_or(""), !lockDigest.has_value()}};
       NativeBuildPlan configurationObservation;
       configurationObservation.configurationInputs = inputs;
       if (!vix::engine::native::native_plan_configuration_matches(configurationObservation, diagnostic))
@@ -991,8 +1088,8 @@ namespace vix::cli::project::native
         decision.error = failure(std::move(diagnostic), 2);
         return decision;
       }
-      decision.verified = VerifiedNativeInputs{*parsed.value, std::move(*lock),
-          std::move(*packages), std::move(graph), std::move(inputs)};
+      decision.verified = VerifiedNativeInputs{std::move(parsed), std::move(*lock),
+          std::move(*packages), std::move(graph), std::move(inputs), std::move(workspace)};
       for (const auto &package : decision.verified->graph.cmakePackages)
         for (const auto &exported : package.exportedTargets)
           for (const auto &target : decision.verified->graph.resolvedTargets)
@@ -1037,7 +1134,8 @@ namespace vix::cli::project::native
         const fs::path &inputRoot, const std::optional<std::string> &target,
         int jobs, std::string_view presetName,
         vix::engine::SanitizerMode diagnosticMode, bool clean,
-        const NativeBackendDecision &backend, const NativeDevelopmentHooks *hooks)
+        const NativeBackendDecision &backend, const NativeDevelopmentHooks *hooks,
+        const std::set<std::string> &selectedRoots = {})
     {
       const fs::path root = fs::absolute(inputRoot).lexically_normal();
       std::string diagnostic;
@@ -1049,36 +1147,79 @@ namespace vix::cli::project::native
       // miss include-search changes. Require a manifest/toolchain declaration
       // until those inputs can be represented and validated in the plan.
       for (const char *name : {"CXXFLAGS", "CPPFLAGS"})
-        if (const char *value = vix::env::legacy::getenv(name); value && *value)
+        if (!vix::env::get_or(name).empty())
           return failure(std::string{name} +
                          " is not supported by the native Engine planner because its effects "
                          "cannot be validated", 2,
                          NativeDevelopmentErrorCode::build_failure);
+      vix::engine::InterruptionScope signals(true);
+      if (!signals.valid()) return failure("process interruption ownership is unavailable", 2);
+      vix::engine::process::ObservationOptions observation;
+      observation.stopRequested = hooks ? hooks->stopRequested : nullptr;
+      observation.stopContext = &signals;
+      observation.pollStop = [](void *context) noexcept
+      { return static_cast<vix::engine::InterruptionScope *>(context)->signal() != 0; };
+      observation.ownProcessGroup = true;
+      const auto stopped = [&] { return signals.signal() != 0 ||
+          (observation.stopRequested && observation.stopRequested->load()); };
+      const auto cancelled = []
+      {
+        auto result = failure("native Engine build cancelled", 130, NativeDevelopmentErrorCode::process_execution_failure);
+        result.cancelled = true;
+        return result;
+      };
+      if (stopped()) return cancelled();
 #if defined(__linux__)
-      NativeBuildLock buildLock(root, nullptr, nullptr, true);
+      NativeBuildLock buildLock(root, observation.stopRequested, &signals);
       if (!buildLock.valid())
       {
         if (buildLock.cancelled())
         {
-          auto cancelled = failure("native Engine build cancelled while waiting for the build lock",
+          auto waitingCancellation = failure("native Engine build cancelled while waiting for the build lock",
                                    130, NativeDevelopmentErrorCode::process_execution_failure);
-          cancelled.cancelled = true;
-          return cancelled;
+          waitingCancellation.cancelled = true;
+          return waitingCancellation;
         }
         return failure("cannot lock native Engine build-state root", 1,
                        NativeDevelopmentErrorCode::build_failure);
       }
 #endif
+      auto requestedTarget = target;
+      std::set<std::string> defaultTargets;
+      if (!selectedRoots.empty()) defaultTargets = selectedRoots;
+      if (backend.verified->workspace)
+      {
+        if (selectedRoots.empty()) defaultTargets = backend.verified->workspace->defaultTargets;
+        if (!selectedRoots.empty())
+        {
+          defaultTargets.clear();
+          for (const auto &name : selectedRoots)
+          {
+            const auto found = backend.verified->workspace->targetIdentities.find(name);
+            if (found == backend.verified->workspace->targetIdentities.end())
+              return failure("workspace target was not found: " + name, 2);
+            defaultTargets.insert(found->second);
+          }
+        }
+        if (requestedTarget)
+        {
+          const auto found = backend.verified->workspace->targetIdentities.find(*requestedTarget);
+          if (found == backend.verified->workspace->targetIdentities.end())
+            return failure("workspace target was not found: " + *requestedTarget, 2);
+          requestedTarget = found->second;
+        }
+      }
       vix::engine::native::NativeSourceLanguages languages;
       languages.cxx = true;
       if (backend.verified->project.format >= 2 ||
           std::any_of(backend.verified->graph.resolvedTargets.begin(), backend.verified->graph.resolvedTargets.end(),
               [](const auto &entry) { return entry.projectFormat >= 2; }))
         languages = vix::engine::native::native_source_languages(
-            backend.verified->project, backend.verified->graph.resolvedTargets, target);
+            backend.verified->project, backend.verified->graph.resolvedTargets, requestedTarget, defaultTargets);
       if (!languages.valid()) return failure(languages.issues.front(), 2);
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
-      const auto toolchain = native_toolchain_identity(root, {}, nullptr, primaryLanguage);
+      const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage);
+      if (stopped()) return cancelled();
       if (toolchain.compilerPath.starts_with("unresolved-sha256:"))
       {
         const auto configured = vix::env::get_or(languages.cxx ? "CXX" : "CC");
@@ -1099,7 +1240,8 @@ namespace vix::cli::project::native
       std::optional<NativeToolchainIdentity> cTools;
       if (languages.c)
         cTools = primaryLanguage == NativeLanguage::c ? toolchain :
-            native_toolchain_identity(root, {}, nullptr, NativeLanguage::c);
+            native_toolchain_identity(root, {}, &observation, NativeLanguage::c);
+      if (stopped()) return cancelled();
       const std::string compiler = toolchain.compilerPath;
       const std::string identity = toolchain.compilerPath + "\n" + toolchain.compilerFamily + "\n" +
           toolchain.compilerVersion + "\n" + toolchain.compilerTarget + "\n" +
@@ -1109,7 +1251,9 @@ namespace vix::cli::project::native
       const std::string profile = preset->buildType == "Release" ? "release" : "debug";
       auto contextToolchain = toolchain;
       contextToolchain.buildEnvironmentIdentity =
-          sha256_hex(native_compiler_environment_identity(compiler, root, cTools ? &*cTools : nullptr));
+          sha256_hex(vix::engine::native::native_compiler_environment_identity(
+              compiler, &observation, root, cTools ? &*cTools : nullptr));
+      if (stopped()) return cancelled();
       const auto context = make_native_build_state_context(
           root, profile, native_platform_identity(), contextToolchain, "native-engine", diagnosticMode);
       if (clean && !reset_native_build_state_context(context, diagnostic))
@@ -1117,9 +1261,20 @@ namespace vix::cli::project::native
       const char *sdk = vix::env::legacy::getenv("VIX_SELECTED_SDK_PREFIX");
       auto plan = plan_resolved_native_graph(backend.verified->project, backend.verified->graph,
           root, context.backendDir,
-          compiler, identity, profile, diagnosticMode, target,
-          sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr);
+          compiler, identity, profile, diagnosticMode, requestedTarget,
+          sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr, defaultTargets, &observation);
       plan.configurationInputs = backend.verified->configurationInputs;
+      if (backend.verified->workspace)
+        vix::engine::native::name_workspace_artifacts(plan, *backend.verified->workspace, target);
+      if (stopped())
+      {
+        vix::engine::ExecutionResult interrupted;
+        interrupted.status = vix::engine::ExecutionStatus::Cancelled;
+        interrupted.exitCode = 130;
+        std::string ignored;
+        (void)publish_native_plan_outputs(plan, interrupted, ignored);
+        return cancelled();
+      }
       if (!plan.valid())
         return failure(plan.issues.empty() ? "native Engine planning failed" : plan.issues.front(),
                        2, NativeDevelopmentErrorCode::build_failure);
@@ -1172,6 +1327,7 @@ namespace vix::cli::project::native
       options.buildDir = plan.buildRoot;
       options.preset = presetName;
       options.jobs = jobs;
+      options.stopRequested = observation.stopRequested;
       options.forwardInterrupts = true;
       if (hooks && hooks->engineEvent)
       {
@@ -1179,7 +1335,7 @@ namespace vix::cli::project::native
           options.onEvent = hooks->engineEvent;
         else
         {
-          std::map<std::string, std::string> displayNames;
+          std::map<std::string, std::string> displayNames = plan.targetNames;
           for (const auto &entry : backend.verified->graph.resolvedTargets)
           {
             if (entry.packageNodeId.empty()) continue;
@@ -1221,7 +1377,7 @@ namespace vix::cli::project::native
           };
         }
       }
-      auto completed = vix::engine::Engine{}.execute_native_plan(plan, options);
+      auto completed = vix::engine::Engine{}.execute_native_plan(plan, options, signals);
       auto executed = std::move(completed.execution);
       if (!completed.published)
       {
@@ -1267,6 +1423,7 @@ namespace vix::cli::project::native
             [&](const auto &candidate) { return candidate.target == *target; });
         if (artifact != plan.artifacts.end()) result.artifactPath = artifact->path;
       }
+      result.artifacts = std::move(plan.artifacts);
       return result;
     }
   } // namespace
@@ -1317,17 +1474,19 @@ namespace vix::cli::project::native
       for (const auto &candidate : rootProject->targets)
         if (candidate.kind == TargetKind::executable)
           rootExecutables.push_back(candidate.name);
+      if (rootExecutables.empty() && backend.verified && backend.verified->workspace)
+        rootExecutables = runnable_names(*backend.verified);
       if (rootExecutables.size() != 1)
-        return failure("native Run requires one unambiguous root executable target", 2,
+        return failure(backend.verified && backend.verified->workspace ?
+            "native Run requires one unambiguous workspace executable target" :
+            "native Run requires one unambiguous root executable target", 2,
             rootExecutables.empty() ? NativeDevelopmentErrorCode::target_not_runnable :
                                       NativeDevelopmentErrorCode::target_ambiguous);
       selectedName = rootExecutables.front();
     }
     if (backend.engine)
     {
-      std::vector<std::string> runnable;
-      for (const auto &candidate : backend.verified->project.targets)
-        if (candidate.kind == TargetKind::executable) runnable.push_back(candidate.name);
+      const auto runnable = runnable_names(*backend.verified);
       std::optional<std::string> selected = selectedName;
       if (!selected)
         return failure("native Run target is unavailable", 2,
@@ -1503,28 +1662,49 @@ namespace vix::cli::project::native
   {
     // Native test registration belongs to vix.toml for either build backend.
     // Only external CMake projects delegate test execution to CTest.
-    const auto parsed = parse_native_manifest_file(root / "vix.toml");
-    if (!parsed.valid())
-      return failure(parsed.issues.empty() ? "vix.toml is invalid" : parsed.issues.front().message,
-                     2, NativeDevelopmentErrorCode::invalid_test_registration);
-    const auto validation = validate_native_project(*parsed.value);
+    NativeDevelopmentResult sourceError;
+    auto sources = load_native_sources(root, hooks, sourceError);
+    if (!sources)
+    {
+      if (!sourceError.cancelled) sourceError.code = NativeDevelopmentErrorCode::invalid_test_registration;
+      return sourceError;
+    }
+    const auto validation = validate_native_project(sources->project);
     if (!validation.valid())
-      return failure(validation.issues.front().message, 2,
-                     NativeDevelopmentErrorCode::invalid_test_registration);
+      return failure(validation.issues.front().message, 2, NativeDevelopmentErrorCode::invalid_test_registration);
     std::string diagnostic;
     NativeDevelopmentErrorCode lockError{NativeDevelopmentErrorCode::project_error};
-    if (!read_lock(root, *parsed.value, diagnostic, lockError))
+    const auto lockDigest = vix::engine::sha256_file(root / "vix.lock");
+    if (!read_lock(root, sources->project, diagnostic, lockError))
       return failure(std::move(diagnostic), 2, lockError);
+    sources->configurationInputs.push_back({root / "vix.lock", lockDigest.value_or(""), !lockDigest.has_value()});
+    const auto testProjectName = sources->project.name;
+    std::vector<TestRegistration> registrations;
+    std::map<std::string, fs::path> workingDirectories;
+    if (sources->workspace)
+      for (const auto &member : sources->workspace->projects)
+        for (const auto &test : member.project.tests)
+        {
+          const auto name = vix::engine::native::workspace_qualified_name(member.member, test.name);
+          const auto targetName = vix::engine::native::workspace_qualified_name(member.member, test.target);
+          registrations.push_back({name, targetName});
+          workingDirectories.emplace(targetName, member.root);
+        }
+    else
+    {
+      registrations = sources->project.tests;
+      for (const auto &test : registrations) workingDirectories.emplace(test.target, root);
+    }
     const bool internalFailFastArguments = extraCtestArguments ==
       std::vector<std::string>{"--stop-on-failure", "--parallel", "1"};
     if (!extraCtestArguments.empty() && (!failFast || !internalFailFastArguments))
       return failure("CTest-specific arguments are available only for external CMake projects", 2);
 
-    if (parsed.value->tests.empty())
+    if (registrations.empty())
       return testName ? failure("test registration was not found", 2,
                                 NativeDevelopmentErrorCode::test_not_found)
                       : success("No tests registered.\n");
-    if (testName && std::none_of(parsed.value->tests.begin(), parsed.value->tests.end(),
+    if (testName && std::none_of(registrations.begin(), registrations.end(),
           [&](const auto &test) { return test.name == *testName; }))
       return failure("test registration was not found", 2,
                      NativeDevelopmentErrorCode::test_not_found);
@@ -1536,7 +1716,7 @@ namespace vix::cli::project::native
       { return failure("invalid test selection pattern", 2); }
     }
     std::vector<const TestRegistration *> selected;
-    for (const auto &test : parsed.value->tests)
+    for (const auto &test : registrations)
     {
       if (testName && test.name != *testName) continue;
       if (selectedPattern && !std::regex_search(test.name, *selectedPattern)) continue;
@@ -1553,28 +1733,47 @@ namespace vix::cli::project::native
 
     std::map<std::string, fs::path> artifacts;
     std::string compatibilityReason;
-    for (const auto *test : selected)
+    auto backend = select_native_backend(root, mode, hooks, std::move(sources));
+    if (backend.error) return *backend.error;
+    if (backend.engine)
     {
-      if (artifacts.contains(test->target)) continue;
-      auto built = build_native_runnable_project(root, test->target, preset, mode,
-                                                  hooks, diagnosticMode);
-      if (built.cancelled)
+      std::set<std::string> roots;
+      for (const auto *test : selected) roots.insert(test->target);
+      auto built = build_native_with_engine(root, std::nullopt, 0, preset, diagnosticMode,
+          false, backend, hooks, roots);
+      if (built.cancelled) { built.exitCode = 130; return built; }
+      if (!built.success()) { built.exitCode = 2; return built; }
+      for (const auto &artifact : built.artifacts)
+        if (roots.contains(artifact.target) && artifact.kind == TargetKind::executable)
+          artifacts.emplace(artifact.target, artifact.path);
+      if (artifacts.size() != roots.size())
+        return failure("registered test target has no executable artifact", 2, NativeDevelopmentErrorCode::artifact_unavailable);
+    }
+    else
+    {
+      for (const auto *test : selected)
       {
-        built.exitCode = 130;
-        return built;
-      }
-      if (!built.success() || !built.artifactPath)
-      {
-        built.exitCode = 2;
-        if (built.success())
+        if (artifacts.contains(test->target)) continue;
+        auto built = build_native_runnable_project(root, test->target, preset, mode,
+                                                    hooks, diagnosticMode);
+        if (built.cancelled)
         {
-          built.code = NativeDevelopmentErrorCode::artifact_unavailable;
-          built.diagnostic = "registered test target has no executable artifact";
+          built.exitCode = 130;
+          return built;
         }
-        return built;
+        if (!built.success() || !built.artifactPath)
+        {
+          built.exitCode = 2;
+          if (built.success())
+          {
+            built.code = NativeDevelopmentErrorCode::artifact_unavailable;
+            built.diagnostic = "registered test target has no executable artifact";
+          }
+          return built;
+        }
+        artifacts.emplace(test->target, *built.artifactPath);
+        if (!built.compatibilityReason.empty()) compatibilityReason = built.compatibilityReason;
       }
-      artifacts.emplace(test->target, *built.artifactPath);
-      if (!built.compatibilityReason.empty()) compatibilityReason = built.compatibilityReason;
     }
 
     vix::engine::Options options;
@@ -1594,10 +1793,10 @@ namespace vix::cli::project::native
       vix::engine::BuildTask task;
       task.id = taskIds.back();
       auto command = execution_command({artifacts.at(selected[index]->target).string()},
-                                       options.projectDir, diagnosticMode);
+                                       workingDirectories.at(selected[index]->target), diagnosticMode);
       task.command = std::move(command.argv);
       task.environment = std::move(command.environment);
-      task.workingDirectory = options.projectDir;
+      task.workingDirectory = workingDirectories.at(selected[index]->target);
       options.tasks.push_back(std::move(task));
     }
     if (hooks && hooks->testPlanReady) hooks->testPlanReady(selected.size());
@@ -1635,7 +1834,7 @@ namespace vix::cli::project::native
     }
     const auto executed = vix::engine::Engine{}.execute(options);
     NativeDevelopmentResult result = success();
-    result.testProjectName = parsed.value->name;
+    result.testProjectName = testProjectName;
     result.compatibilityReason = std::move(compatibilityReason);
     std::map<std::string, const vix::engine::BuildTaskResult *> byId;
     for (const auto &item : executed.taskResults) byId.emplace(item.taskId, &item);

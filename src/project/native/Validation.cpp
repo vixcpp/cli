@@ -345,6 +345,8 @@ namespace vix::cli::project::native
         case vix::engine::native::ProjectValidationCode::target_cycle: code = ValidationCode::target_cycle; break;
         case vix::engine::native::ProjectValidationCode::invalid_test: code = ValidationCode::invalid_test; break;
         case vix::engine::native::ProjectValidationCode::invalid_requirement: code = ValidationCode::invalid_requirement; break;
+        case vix::engine::native::ProjectValidationCode::invalid_workspace_member: code = ValidationCode::invalid_workspace_member; break;
+        case vix::engine::native::ProjectValidationCode::invalid_local_use: code = ValidationCode::invalid_local_use; break;
         }
         add(result, code, issue.subject, issue.message);
       }
@@ -377,6 +379,8 @@ namespace vix::cli::project::native
     case ValidationCode::invalid_package_alias: return "invalid_package_alias";
     case ValidationCode::invalid_package_identity: return "invalid_package_identity";
     case ValidationCode::invalid_requirement: return "invalid_requirement";
+    case ValidationCode::invalid_workspace_member: return "invalid_workspace_member";
+    case ValidationCode::invalid_local_use: return "invalid_local_use";
     case ValidationCode::unknown_package_alias: return "unknown_package_alias";
     case ValidationCode::duplicate_package_use: return "duplicate_package_use";
     case ValidationCode::invalid_package_contract: return "invalid_package_contract";

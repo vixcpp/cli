@@ -57,6 +57,21 @@ manifest policy. Unknown versions, fields, types and language values are
 rejected. Format 2 cannot use the legacy native-to-CMake bridge; external
 CMake projects keep their own existing configuration contract.
 
+Format 2 also supports flat local workspaces through `[[workspace.members]]`
+with `name` and relative `path`, and cross-member `[[targets.local-uses]]` with
+`member`, `target` and `visibility`. Each member owns its manifest and standards.
+Use `member::target` with build or run; an unselected build includes all compiled
+members. Registered member tests appear as `member::test-name` and run from
+that member's directory. `vix test --list` reads registration without probing
+compilers or acquiring packages. Selected tests are built together by the common
+native graph. Manifests are revalidated before artifact publication.
+
+The current workspace loader supports local, package-free members contained
+physically in the root. It rejects nested workspaces, unresolved package uses,
+cycles and unknown references. Non-workspace package projects retain their
+existing acquisition and lock policy. Workspace target and test names cannot
+contain `::`.
+
 ## Packages
 
 Add a package by its publisher and package name, then install the resolved lockfile:

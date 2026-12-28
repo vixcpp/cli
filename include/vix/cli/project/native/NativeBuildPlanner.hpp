@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,7 +46,9 @@ namespace vix::cli::project::native
       const std::optional<std::string> &target = std::nullopt,
       const std::filesystem::path &sdkPrefix = {},
       std::string compilerLibstdcxxAbi = {},
-      const NativeToolchainIdentity *cToolchain = nullptr);
+      const NativeToolchainIdentity *cToolchain = nullptr,
+      const std::set<std::string> &defaultTargets = {},
+      const vix::engine::process::ObservationOptions *observation = nullptr);
 
  } // namespace vix::cli::project::native
 #endif

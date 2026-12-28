@@ -20,6 +20,7 @@
 #include <vix/cli/project/native/Models.hpp>
 #include <vix/engine/SanitizerMode.hpp>
 #include <vix/engine/Event.hpp>
+#include <vix/engine/NativeBuildPlanner.hpp>
 
 namespace vix::cli::project::native
 {
@@ -64,6 +65,7 @@ namespace vix::cli::project::native
     NativeDevelopmentErrorCode code{NativeDevelopmentErrorCode::project_error};
     std::optional<project::ProjectError> projectError{};
     std::optional<std::filesystem::path> artifactPath{};
+    std::vector<vix::engine::native::NativePlannedArtifact> artifacts{};
     // Set only when the private native plan verified that no build tasks ran.
     std::optional<std::string> upToDateTarget{};
     std::string testProjectName{};

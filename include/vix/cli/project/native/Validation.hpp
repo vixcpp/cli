@@ -41,6 +41,8 @@ namespace vix::cli::project::native
     invalid_package_alias,
     invalid_package_identity,
     invalid_requirement,
+    invalid_workspace_member,
+    invalid_local_use,
     unknown_package_alias,
     duplicate_package_use,
     invalid_package_contract,

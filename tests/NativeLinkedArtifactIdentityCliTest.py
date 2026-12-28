@@ -49,6 +49,64 @@ class NativeLinkedArtifactIdentity(unittest.TestCase):
         self.assertEqual(len(matches), 1, matches)
         return matches[0]
 
+    def test_compiler_probe_interruption_reaps_children(self):
+        compiler = shutil.which("g++")
+        self.assertIsNotNone(compiler)
+        marker = self.root / "probe-pid"
+        gate = self.root / "probe-release"
+        enabled = self.root / "probe-enabled"
+        enabled.touch()
+        wrapper = self.root / "blocking-cxx-probe"
+        wrapper.write_text("#!/bin/sh\nprobe=0\nfor arg do\n"
+                           "  if [ \"$arg\" = -E ]; then probe=1; fi\ndone\n"
+                           f"if [ \"$probe\" = 1 ] && [ -f {shlex.quote(str(enabled))} ]; then\n"
+                           f"  printf '%s\\n' \"$$\" > {shlex.quote(str(marker))}\n"
+                           f"  while [ ! -f {shlex.quote(str(gate))} ]; do sleep 0.05; done\nfi\n"
+                           f"exec {shlex.quote(compiler)} \"$@\"\n")
+        wrapper.chmod(0o755)
+        self.environment["CXX"] = str(wrapper)
+        (self.project / "vix.toml").write_text('''format=1
+[project]
+name="probe-interruption"
+[[targets]]
+name="app"
+kind="executable"
+sources=["main.cpp"]
+''')
+        (self.project / "main.cpp").write_text('#include <iostream>\nint main(){std::cout<<41;}\n')
+        process = subprocess.Popen([VIX, "build", "app", "-r"], cwd=self.project,
+                                   env=self.environment, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, start_new_session=True)
+        probe_pid = None
+        try:
+            deadline = time.monotonic() + 15
+            while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(marker.exists(), "the actual compiler probe did not reach its barrier")
+            probe_pid = int(marker.read_text().strip())
+            process.send_signal(signal.SIGINT)
+            stdout, stderr = process.communicate(timeout=10)
+            try:
+                os.kill(probe_pid, 0)
+                probe_alive = True
+            except ProcessLookupError:
+                probe_alive = False
+            self.assertEqual(process.returncode, 130, (stdout, stderr, probe_alive))
+            self.assertFalse(probe_alive, "compiler probe survived the cancelled operation")
+        finally:
+            gate.touch()
+            for group in (process.pid, probe_pid):
+                if group is None:
+                    continue
+                try:
+                    os.killpg(group, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            process.communicate(timeout=5)
+        enabled.unlink()
+        self.build()
+        self.assertEqual(self.output(), "41")
+
     def test_c_sources_use_the_selected_c_driver_and_restore_linked_inputs(self):
         compiler = shutil.which("gcc")
         self.assertIsNotNone(compiler, "native C qualification requires a C compiler")

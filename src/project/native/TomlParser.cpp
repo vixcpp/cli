@@ -142,6 +142,19 @@ namespace vix::cli::project::native
       if (project.cxxStandard) projectTable.insert("cxx-standard", standard_name(*project.cxxStandard));
       if (project.cStandard) projectTable.insert("c-standard", c_standard_name(*project.cStandard));
       root.insert("project", std::move(projectTable));
+      if (!project.members.empty())
+      {
+        toml::array members;
+        for (const auto &member : project.members)
+        {
+          toml::table item;
+          item.insert("name", member.name); item.insert("path", member.path);
+          members.push_back(std::move(item));
+        }
+        toml::table workspace;
+        workspace.insert("members", std::move(members));
+        root.insert("workspace", std::move(workspace));
+      }
 
       toml::array packages;
       for (const auto &package : project.packages) packages.push_back(requirement_table(package));
@@ -157,6 +170,18 @@ namespace vix::cli::project::native
         if (target.cxxStandard) item.insert("cxx-standard", standard_name(*target.cxxStandard));
         if (target.cStandard) item.insert("c-standard", c_standard_name(*target.cStandard));
         if (target.language) item.insert("language", *target.language == NativeLanguage::c ? "c" : "c++");
+        if (!target.localUses.empty())
+        {
+          toml::array uses;
+          for (const auto &use : target.localUses)
+          {
+            toml::table entry;
+            entry.insert("member", use.member); entry.insert("target", use.target);
+            entry.insert("visibility", visibility_name(use.visibility));
+            uses.push_back(std::move(entry));
+          }
+          item.insert("local-uses", std::move(uses));
+        }
         if (!target.includes.empty())
         {
           toml::table visibility;

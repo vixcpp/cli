@@ -474,6 +474,31 @@ sources=["main.cpp"]
         self.assertEqual(self.output(), "42")
         self.assertIn("Up to date", self.build().stdout)
 
+    def test_archive_members_are_stable_across_cold_builds_and_restoration(self):
+        (self.project / "vix.toml").write_text(
+            'format=1\n[project]\nname="reproducible-archive"\n'
+            '[[targets]]\nname="base"\nkind="static"\nsources=["base.cpp"]\n')
+        source = self.project / "base.cpp"
+        source.write_text('int value(){return 41;}\n')
+        self.build("base")
+        archive = self.artifact("libbase.a")
+        listing = subprocess.run(["ar", "t", str(archive)], capture_output=True, text=True, check=True)
+        self.assertEqual(listing.stdout, "base.cpp.0.o\n")
+        first = self.digest(archive)
+        cold = subprocess.run([VIX, "build", "base", "-r", "--clean"], cwd=self.project,
+                              env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(cold.returncode, 0, cold.stdout + cold.stderr)
+        self.assertEqual(self.digest(archive), first)
+        self.replace_preserving_time(source, "41", "42")
+        self.build("base")
+        self.assertNotEqual(self.digest(archive), first)
+        self.replace_preserving_time(source, "42", "41")
+        restored = self.build("base")
+        self.assertNotIn("Compiling ", restored.stdout + restored.stderr)
+        self.assertEqual(self.digest(archive), first)
+        self.assertIn("Up to date", self.build("base").stdout)
+        self.assertFalse(list((self.project / ".vix/build").rglob("*.vix-tmp-*")))
+
     def test_failed_archive_after_restore_requires_retry(self):
         (self.project / "vix.toml").write_text(
             'format = 1\n[project]\nname = "archive"\n'

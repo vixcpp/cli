@@ -6,6 +6,9 @@
 #include <vix/cli/project/ProjectDiscovery.hpp>
 #include <vix/cli/project/native/CanonicalHash.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
+#include <vix/env/Get.hpp>
+#include <vix/env/Set.hpp>
+#include <vix/env/Unset.hpp>
 
 #include <cstdlib>
 #include <algorithm>
@@ -613,6 +616,48 @@ namespace
     CHECK(read(root.path / "vix.toml") == beforeManifest && read(root.path / "vix.lock") == beforeLock);
   }
 
+#if defined(__linux__)
+  void workspace_test_executor_receives_member_directory()
+  {
+    struct RestorePlanner
+    {
+      vix::env::EnvStringResult previous{vix::env::get("VIX_NATIVE_ENGINE_PLANNER")};
+      ~RestorePlanner()
+      {
+        if (previous) (void)vix::env::set("VIX_NATIVE_ENGINE_PLANNER", previous.value());
+        else (void)vix::env::unset("VIX_NATIVE_ENGINE_PLANNER");
+      }
+    } restore;
+    CHECK(!vix::env::set("VIX_NATIVE_ENGINE_PLANNER", "1"));
+    Root root;
+    const auto member = root.path / "member";
+    write(root.path / "vix.toml", "format=2\n[project]\nname=\"hooks\"\n"
+      "[[workspace.members]]\nname=\"member\"\npath=\"member\"\n");
+    write(member / "vix.toml", "format=2\n[project]\nname=\"member\"\n"
+      "[[targets]]\nname=\"app\"\nkind=\"executable\"\nsources=[\"main.cpp\"]\n"
+      "[[tests]]\nname=\"check\"\ntarget=\"app\"\n");
+    write(member / "main.cpp", "int main(){return 0;}\n");
+    NativeDevelopmentHooks hooks;
+    bool called = false;
+    hooks.execute = [&](const std::vector<std::string> &arguments, const fs::path &directory,
+                        vix::engine::SanitizerMode)
+    {
+      CHECK(!arguments.empty() && fs::is_regular_file(arguments.front()));
+      CHECK(fs::equivalent(directory, member));
+      called = true;
+      NativeDevelopmentCallbackResult result;
+      result.success = true;
+      result.exitCode = 0;
+      return result;
+    };
+    const auto tested = test_native_project(root.path, std::nullopt, false, {}, {}, "release",
+        AcquisitionMode::offline, &hooks);
+    if (!tested.success()) std::cerr << tested.diagnostic << '\n';
+    CHECK(tested.success() && called && tested.testObservations.size() == 1);
+    CHECK(tested.testObservations.front().name == "member::check");
+  }
+#endif
+
   void registered_test_and_invalid_registration_tests()
   {
     Root root;
@@ -942,6 +987,9 @@ int main(int argc, char **argv)
   run_named_test("lock_failures_stop_before_preparation_or_build", lock_failures_stop_before_preparation_or_build);
   run_named_test("valid_locked_packages_flow_through_build_graph", valid_locked_packages_flow_through_build_graph);
   run_named_test("registered_test_and_invalid_registration_tests", registered_test_and_invalid_registration_tests);
+#if defined(__linux__)
+  run_named_test("workspace_test_executor_receives_member_directory", workspace_test_executor_receives_member_directory);
+#endif
   run_named_test("project_discovery_command_routing_tests", project_discovery_command_routing_tests);
   run_named_test("native_build_state_context_tests", native_build_state_context_tests);
 }

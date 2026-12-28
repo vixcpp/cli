@@ -1818,9 +1818,9 @@ namespace vix::cli::project::native
     if (hooks && hooks->execute)
     {
       options.jobs = 1; // Injected test hooks are not assumed thread-safe.
-      options.taskExecutor = [hooks, &options, diagnosticMode](vix::engine::BuildTask &task)
+      options.taskExecutor = [hooks, diagnosticMode](vix::engine::BuildTask &task)
       {
-        const auto observed = hooks->execute(task.command, options.projectDir, diagnosticMode);
+        const auto observed = hooks->execute(task.command, task.workingDirectory, diagnosticMode);
         vix::engine::BuildTaskResult result;
         result.taskId = task.id;
         result.started = true;

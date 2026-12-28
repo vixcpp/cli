@@ -32,7 +32,9 @@ class NativeLinkedArtifactIdentity(unittest.TestCase):
         self.environment.pop("VIX_NATIVE_ENGINE_PLANNER", None)
 
     def build(self, target="app", profile="-r", expected=0):
-        arguments = [VIX, "build", target]
+        arguments = [VIX, "build"]
+        if target:
+            arguments.append(target)
         if profile:
             arguments.append(profile)
         result = subprocess.run(arguments, cwd=self.project,
@@ -351,7 +353,7 @@ sources=["main.cpp"]
         self.assertEqual(self.digest(app), initial)
 
         signature = Path(str(app) + ".vix-signature")
-        self.assertTrue(signature.read_text().startswith("native-link-publication-v1\n"))
+        self.assertTrue(signature.read_text().startswith("native-link-publication-v3\n"))
         signature.unlink()
         self.assertIn("Linking app", self.build().stdout)
         previous_command_signature = signature.read_text().splitlines()[1]
@@ -473,6 +475,84 @@ sources=["main.cpp"]
         self.assertIn("Linking app", retry.stdout)
         self.assertEqual(self.output(), "42")
         self.assertIn("Up to date", self.build().stdout)
+
+    def test_conflicting_target_artifacts_are_rejected_before_execution(self):
+        (self.project / "vix.toml").write_text(
+            'format=1\n[project]\nname="artifact-collision"\n'
+            '[[targets]]\nname="core"\nkind="static"\nsources=["core.cpp"]\n'
+            '[[targets]]\nname="libcore.a"\nkind="executable"\nsources=["main.cpp"]\n')
+        (self.project / "core.cpp").write_text('int value(){return 41;}\n')
+        (self.project / "main.cpp").write_text('int main(){return 0;}\n')
+        rejected = self.build(target="", expected=1)
+        self.assertIn("conflicting artifact output paths", rejected.stdout + rejected.stderr)
+        self.assertNotIn("Compiling ", rejected.stdout + rejected.stderr)
+        self.assertFalse(list((self.project / ".vix/build").glob("*/backend/libcore.a")))
+
+    def test_legacy_link_receipt_is_requalified_without_compilation(self):
+        self.write_executable()
+        self.build()
+        program = self.artifact("app")
+        receipt = program.with_name(program.name + ".vix-signature")
+        for version in (1, 2):
+            with self.subTest(version=version):
+                current = receipt.read_text()
+                self.assertTrue(current.startswith("native-link-publication-v3\n"))
+                receipt.write_text(current.replace("native-link-publication-v3\n", f"native-link-publication-v{version}\n", 1))
+                requalified = self.build()
+                self.assertIn("Linking app", requalified.stdout + requalified.stderr)
+                self.assertNotIn("Compiling ", requalified.stdout + requalified.stderr)
+                self.assertEqual(self.output(), "42")
+                self.assertTrue(receipt.read_text().startswith("native-link-publication-v3\n"))
+                self.assertIn("Up to date", self.build().stdout)
+
+    def test_artifacts_cannot_overwrite_another_targets_receipt(self):
+        (self.project / "vix.toml").write_text(
+            'format=1\n[project]\nname="receipt-alias"\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n'
+            '[[targets]]\nname="app.vix-signature"\nkind="executable"\nsources=["main.cpp"]\n')
+        (self.project / "main.cpp").write_text('int main(){return 0;}\n')
+        rejected = self.build(target="", expected=1)
+        self.assertIn("conflicting artifact output paths", rejected.stdout + rejected.stderr)
+        self.assertNotIn("Compiling ", rejected.stdout + rejected.stderr)
+
+    def test_link_staging_cannot_alias_a_declared_artifact(self):
+        source = self.root / "fixed-clock.c"
+        library = self.root / "fixed-clock.so"
+        source.write_text(r"""#define _GNU_SOURCE
+#include <time.h>
+#include <dlfcn.h>
+#include <string.h>
+#include <unistd.h>
+int clock_gettime(clockid_t id, struct timespec *value){
+ if(id==CLOCK_MONOTONIC){value->tv_sec=1;value->tv_nsec=234567890;return 0;}
+ int(*real_clock)(clockid_t,struct timespec*);void *symbol=dlsym(RTLD_NEXT,"clock_gettime");
+ _Static_assert(sizeof(real_clock)==sizeof(symbol),"POSIX function pointers");
+ memcpy(&real_clock,&symbol,sizeof(real_clock));if(!real_clock)_exit(125);
+ return real_clock(id,value);
+}
+""")
+        compiler = shutil.which("cc") or shutil.which("clang")
+        self.assertIsNotNone(compiler)
+        subprocess.run([compiler, "-shared", "-fPIC", str(source), "-ldl", "-o", str(library)],
+                       capture_output=True, check=True, timeout=30)
+        core = ('format=1\n[project]\nname="temporary-alias"\n'
+                '[[targets]]\nname="z"\nkind="static"\nsources=["core.cpp"]\n')
+        (self.project / "vix.toml").write_text(core +
+            '[[targets]]\nname="libz.a.vix-tmp-1234567890-0"\nkind="executable"\nsources=["main.cpp"]\n')
+        (self.project / "core.cpp").write_text('int value(){return 41;}\n')
+        (self.project / "main.cpp").write_text('int main(){return 0;}\n')
+        self.environment["LD_PRELOAD"] = str(library)
+        try:
+            self.build(target="")
+        finally:
+            self.environment.pop("LD_PRELOAD", None)
+        archive = self.artifact("libz.a")
+        self.assertTrue(archive.read_bytes().startswith(b"!<arch>\n"))
+        program = self.artifact("libz.a.vix-tmp-1234567890-0")
+        self.assertEqual(subprocess.run([str(program)], capture_output=True, timeout=10).returncode, 0)
+        (self.project / "vix.toml").write_text(core)
+        self.assertIn("Up to date", self.build("z").stdout)
+        self.assertFalse(list((self.project / ".vix/build").rglob(".vix-tmp-*")))
 
     def test_archive_members_are_stable_across_cold_builds_and_restoration(self):
         (self.project / "vix.toml").write_text(

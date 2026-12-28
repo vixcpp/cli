@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 import shutil
+import signal
+import time
 import subprocess
 import sys
 import tempfile
@@ -12,6 +14,51 @@ VIX = str(Path(sys.argv.pop(1)).resolve())
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "native backend currently supports Linux")
 class SourceGroups(unittest.TestCase):
+    def test_declared_nonstandard_source_and_template_restart_dev(self):
+        compiler = shutil.which("g++") or shutil.which("clang++")
+        self.assertIsNotNone(compiler, "qualification requires a native compiler")
+        with tempfile.TemporaryDirectory(prefix="vix-source-dev-") as temporary:
+            root = Path(temporary)
+            env = dict(os.environ, CXX=compiler, CXXFLAGS="", CPPFLAGS="", LDFLAGS="",
+                HOME=str(root / "home"), XDG_CACHE_HOME=str(root / "cache"),
+                VIX_SELECTED_SDK_PREFIX=str(root / "no-sdk"), DEBUGINFOD_URLS="", NO_COLOR="1")
+            env.pop("VIX_NATIVE_ENGINE_PLANNER", None)
+            (root / "vix.toml").write_text(
+                'format=2\n[project]\nname="declared-dev-inputs"\n[[targets]]\n'
+                'name="app"\nkind="executable"\nlanguage="c++"\nsources=["main.cpp"]\n'
+                '[[targets.source-groups]]\nsources=["provider.unit"]\nwhen={os=["linux"]}\n'
+                '[[targets.configured-headers]]\ninput="settings.in"\noutput="settings.hpp"\nvisibility="private"\n')
+            (root / "settings.in").write_text('#define BASE 40\n')
+            (root / "provider.unit").write_text('int part(){return 1;}\n')
+            (root / "main.cpp").write_text(
+                '#include <cstdio>\n#include <chrono>\n#include <thread>\n#include "settings.hpp"\n'
+                'int part();int main(){std::printf("DECLARED_VALUE=%d\\n",BASE+part());'
+                'std::fflush(stdout);for(;;)std::this_thread::sleep_for(std::chrono::milliseconds(10));}\n')
+            stdout, stderr = root / "dev.out", root / "dev.err"
+            with stdout.open("w") as out, stderr.open("w") as err:
+                child = subprocess.Popen([VIX, "dev", "app", "--diagnostics=off"],
+                    cwd=root, env=env, stdout=out, stderr=err)
+                def observe(value):
+                    deadline = time.monotonic() + 15
+                    while time.monotonic() < deadline:
+                        self.assertIsNone(child.poll(), stdout.read_text() + stderr.read_text())
+                        if "DECLARED_VALUE=" + str(value) + "\n" in stdout.read_text():
+                            return
+                        time.sleep(0.025)
+                    self.fail("declared input did not restart dev: " + stdout.read_text() + stderr.read_text())
+                try:
+                    observe(41)
+                    (root / "settings.in").write_text('#define BASE 41\n')
+                    observe(42)
+                    (root / "provider.unit").write_text('int part(){return 2;}\n')
+                    observe(43)
+                    child.send_signal(signal.SIGINT)
+                    self.assertEqual(child.wait(timeout=5), 0)
+                finally:
+                    if child.poll() is None:
+                        child.terminate()
+                        child.wait(timeout=5)
+
     def test_native_platform_sources_and_workspace(self):
         tested = 0
         for compiler, c_compiler in ((shutil.which("g++"), shutil.which("gcc")),

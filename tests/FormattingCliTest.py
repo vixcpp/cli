@@ -109,6 +109,23 @@ class Formatting(unittest.TestCase):
         self.assertNotEqual((header / "h.hpp").read_text(), "int x=1;\n")
         self.assertFalse((self.root / ".vix").exists())
 
+    def test_native_platform_sources(self):
+        active = self.root / "platform.cpp"
+        c_source = self.root / "part.c"
+        inactive = self.root / "inactive.cpp"
+        for path in (active, c_source, inactive):
+            path.write_text("int value(){return 1;}\n")
+        (self.root / "vix.toml").write_text(
+            'format=2\n[project]\nname="platform-format"\n[[targets]]\nname="app"\n'
+            'kind="executable"\nsources=["file with spaces.cpp"]\n'
+            '[[targets.source-groups]]\nsources=["platform.cpp","part.c"]\nwhen={os=["linux"]}\n'
+            '[[targets.source-groups]]\nsources=["inactive.cpp","missing.cpp"]\nwhen={os=["windows"]}\n')
+        self.run_fmt()
+        self.assertEqual(active.read_text(), "int value() { return 1; }\n")
+        self.assertEqual(c_source.read_text(), "int value() { return 1; }\n")
+        self.assertEqual(inactive.read_text(), "int value(){return 1;}\n")
+        self.assertFalse((self.root / ".vix").exists())
+
     def test_cmake_ownership_without_configure(self):
         cmake = self.root / "CMakeLists.txt"
         cmake.write_text(

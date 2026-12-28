@@ -2,6 +2,7 @@
 #include <vix/cli/project/ProjectDiscovery.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/project/native/Validation.hpp>
+#include <vix/engine/NativeSourceSelection.hpp>
 #include <vix/cli/project/cmake/CMakeFileApi.hpp>
 #include <algorithm>
 #include <array>
@@ -16,7 +17,7 @@ namespace vix::cli::formatting
   {
     bool source(const fs::path &path)
     {
-      const std::set<std::string> extensions{".cpp", ".cc",  ".cxx", ".hpp", ".hh",  ".hxx",
+      const std::set<std::string> extensions{".c", ".cpp", ".cc",  ".cxx", ".hpp", ".hh",  ".hxx",
                                              ".h",   ".ipp", ".inl", ".ixx", ".cppm"};
       return extensions.contains(path.extension().string());
     }
@@ -118,7 +119,17 @@ namespace vix::cli::formatting
               "Invalid native manifest; cannot establish formatting ownership");
         for (const auto &target : parsed.value->targets)
         {
-          for (const auto &name : target.sources)
+          vix::engine::native::NativeSourceSelection conditional;
+          const auto *sources = &target.sources;
+          if (!target.sourceGroups.empty())
+          {
+            conditional = vix::engine::native::select_native_sources(
+                target, vix::engine::native::native_host_source_platform());
+            if (!conditional.valid())
+              throw std::runtime_error("Cannot select native formatting sources: " + conditional.issues.front());
+            sources = &conditional.sources;
+          }
+          for (const auto &name : *sources)
           {
             no_links(root / name);
             const auto path = (root / name).lexically_normal();

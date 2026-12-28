@@ -595,23 +595,30 @@ namespace vix::commands::RunCommand
           inputs.declaredFiles.insert(logical / "vix.toml");
           inputs.declaredFiles.insert(physical / "vix.toml");
         }
-        for (const auto &target : document.project.targets)
+        const auto declare = [&](const std::string &name)
         {
-          if (!target.artifact) continue;
-          const auto relative = native::normalize_project_relative_path(*target.artifact);
-          if (relative.empty()) continue;
+          const auto relative = native::normalize_project_relative_path(name);
+          if (relative.empty()) return;
           const auto input = (document.root / relative).lexically_normal();
           inputs.declaredFiles.insert(input);
           inputs.includedPaths.insert(input);
           std::error_code error;
           const auto physical = fs::weakly_canonical(input, error);
-          if (error) continue;
+          if (error) return;
           const auto inside = physical.lexically_relative(projectRoot);
-          if (inside.empty() || inside.is_absolute() || *inside.begin() == "..") continue;
-          // Watch both the logical alias and its current target. Validation of
-          // containment, type and ownership still belongs to Engine.
+          if (inside.empty() || inside.is_absolute() || *inside.begin() == "..") return;
+          // Both names matter when an authorized input is reached through an
+          // alias. Engine still owns containment, type and trust validation.
           inputs.declaredFiles.insert(physical);
           inputs.includedPaths.insert(physical);
+        };
+        for (const auto &target : document.project.targets)
+        {
+          if (target.artifact) declare(*target.artifact);
+          for (const auto &source : target.sources) declare(source);
+          for (const auto &group : target.sourceGroups)
+            for (const auto &source : group.sources) declare(source);
+          for (const auto &header : target.configuredHeaders) declare(header.input);
         }
       }
       return inputs;

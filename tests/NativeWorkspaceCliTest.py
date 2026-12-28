@@ -219,6 +219,65 @@ int main(){std::cout<<"OTHER=99\\n";return 0;}
         self.command("build", "app::app", "-r", "-j", "2")
         self.assertIn("VALUE=42", self.program("run-mode").stdout)
 
+    def test_member_alias_replacement_cannot_publish_another_source_tree(self):
+        alias = self.root / "core"
+        first_root, second_root = self.root / "core-a", self.root / "core-b"
+        alias.rename(first_root)
+        shutil.copytree(first_root, second_root)
+        alias.symlink_to(first_root, target_is_directory=True)
+        original = (first_root / "core.cpp").read_text()
+        (second_root / "core.cpp").write_text(original.replace("value+base()", "value+base()+2"))
+        self.assertEqual((first_root / "vix.toml").read_bytes(), (second_root / "vix.toml").read_bytes())
+        self.command("build", "app::app", "-r", "-j", "2")
+        self.assertIn("VALUE=41", self.program("run-mode").stdout)
+        path_output = self.program("--path").stdout
+        artifact = Path(next(line[5:] for line in path_output.splitlines() if line.startswith("PATH=")))
+        previous = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        (first_root / "core.cpp").write_text(original.replace("value+base()", "value+base()+1"))
+        self.barrier.touch()
+        process = subprocess.Popen([VIX, "build", "app::app", "-r", "-j", "2"],
+            cwd=self.root, env=self.environment, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            deadline = time.monotonic() + 15
+            while not self.ready.exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(self.ready.exists(), "real compilation did not reach its barrier")
+            alias.unlink()
+            alias.symlink_to(second_root, target_is_directory=True)
+            self.release.touch()
+            stdout, stderr = process.communicate(timeout=60)
+            if process.returncode == 0:
+                stale = subprocess.run([str(artifact), "run-mode"], capture_output=True, text=True, timeout=10)
+                self.fail("alias replacement was accepted: current member requires VALUE=43, executable reported " + stale.stdout)
+            self.assertIn(b"native configuration source root changed during build", stderr)
+        finally:
+            self.release.touch()
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.communicate(timeout=5)
+        self.barrier.unlink()
+        self.assertEqual(hashlib.sha256(artifact.read_bytes()).hexdigest(), previous)
+        self.assertFalse(list((self.root / ".vix/build").glob("**/*.vix-tmp-*")))
+        self.command("build", "app::app", "-r", "-j", "2")
+        self.assertIn("VALUE=43", self.program("run-mode").stdout)
+        (first_root / "core.cpp").write_text(original)
+        alias.unlink()
+        alias.symlink_to(first_root, target_is_directory=True)
+        before = self.log.read_text()
+        restored = self.command("build", "app::app", "-r", "--verbose")
+        # Dependency files currently describe the other physical source tree;
+        # only the two core units may need their source-specific requalification.
+        self.assertNotIn("Compiling app", restored.stdout + restored.stderr)
+        self.assertLessEqual(self.log.read_text()[len(before):].count("compile\n"), 2)
+        self.assertIn("VALUE=41", self.program("run-mode").stdout)
+        work = self.log.read_bytes()
+        self.command("build", "app::app", "-r")
+        self.assertEqual(self.log.read_bytes(), work)
+
     def test_invalid_member_reference_reports_the_actual_member(self):
         path = self.root / "app/vix.toml"
         path.write_text(path.read_text().replace('member="core"', 'member="missing"'))

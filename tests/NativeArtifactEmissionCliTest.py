@@ -464,6 +464,32 @@ class NativeArtifactEmission(unittest.TestCase):
         self.assertEqual(provider_bytes, supplied.read_bytes())
         self.assertEqual(provider_time, supplied.stat().st_mtime_ns, "inspection republished a provider's archive")
 
+    def test_symlink_parent_include_observes_the_compilers_actual_header(self):
+        sdk = self.root / "sdk"
+        (sdk / "real/child").mkdir(parents=True)
+        (sdk / "real/headers").mkdir()
+        (sdk / "headers").mkdir()
+        (sdk / "alias").symlink_to("real/child", target_is_directory=True)
+        selected = sdk / "real/headers/value.hpp"
+        selected.write_text("inline constexpr int value=41;\n")
+        (sdk / "headers/value.hpp").write_text("inline constexpr int value=41;\n")
+        self.source.write_text("#include <cstdio>\n#include <value.hpp>\nint main(){std::printf(\"%d\\n\",value);}\n")
+        (self.root / "vix.toml").write_text('format=2\n[project]\nname="logical-includes"\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main file.cpp"]\n')
+        arguments = ("build", "app", "-c", "-I", "sdk/alias/../headers", "-e", "artifact")
+        for value in (41, 42, 41, 42):
+            stamp = selected.stat()
+            selected.write_text(f"inline constexpr int value={value};\n")
+            os.utime(selected, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            outputs = self.outputs(self.invoke(*arguments))
+            self.assertEqual([kind for kind, _ in outputs], ["artifact"])
+            program = subprocess.run([str(outputs[0][1])], cwd=self.root, capture_output=True, text=True, timeout=10)
+            self.assertEqual(program.returncode, 0, program.stderr)
+            self.assertEqual(program.stdout, f"{value}\n", "native cache validated a lexical sibling of the compiler's header")
+        before = len(self.actual_commands())
+        self.invoke(*arguments)
+        self.assertEqual(before, len(self.actual_commands()), "unchanged logical inputs reran compiler or linker commands")
+
 
 if __name__ == "__main__":
     unittest.main()

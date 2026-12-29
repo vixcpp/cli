@@ -96,6 +96,9 @@ def main():
         warm = run("build", "app", "-r", "--platform=aarch64-unknown-linux-android21", "-e", "artifact", "--verbose")
         assert "Up to date" in warm and "Compiling " not in warm and "Linking " not in warm, warm
         assert before == [(p, hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p, _, _ in before]
+        equivalent = artifacts(run("build", "app", "-r", "--platform=aarch64-none-linux-android21", "-e", "artifact", "--verbose"))
+        assert equivalent == android, "a vendor-only assertion selected a different native Android context"
+        assert before == [(p, hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p, _, _ in before]
         assert (project / "vix.lock").read_bytes() == locked
         assert all(hashlib.sha256(p.read_bytes()).hexdigest() == identity for p, identity in sources.items())
         assert host[0].stat().st_mtime_ns == host_date and hashlib.sha256(host[0].read_bytes()).hexdigest() == host_identity

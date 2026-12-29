@@ -1330,7 +1330,7 @@ namespace vix::cli::project::native
                        NativeDevelopmentErrorCode::build_failure);
       const auto hostIdentity = native_platform_identity();
       if (targetTriple.empty() ? !vix::engine::native::native_linux_host_toolchain_compatible(toolchain) :
-          (toolchain.compilerTarget != targetTriple || !vix::engine::native::native_gnu_toolchain_matches(toolchain, sourcePlatform)))
+          (!vix::engine::native::native_compiler_targets_equivalent(targetTriple, toolchain.compilerTarget) || !vix::engine::native::native_gnu_toolchain_matches(toolchain, sourcePlatform)))
         return failure(targetTriple.empty() ? "native Engine planner currently requires a Linux compiler targeting the host architecture" :
             "native -p/--platform must match the selected compiler target; configure CC and CXX for the declared triple", 2,
                        NativeDevelopmentErrorCode::build_failure);
@@ -1342,7 +1342,7 @@ namespace vix::cli::project::native
         cTools = primaryLanguage == NativeLanguage::c ? toolchain :
             native_toolchain_identity(root, {}, &observation, NativeLanguage::c, nullptr, {}, &compilerInputs, probeMode, sysroot);
       if (stopped()) return cancelled();
-      if (cTools && !targetTriple.empty() && cTools->compilerTarget != targetTriple)
+      if (cTools && !targetTriple.empty() && !vix::engine::native::native_compiler_targets_equivalent(targetTriple, cTools->compilerTarget))
         return failure("native C compiler does not match -p/--platform", 2, NativeDevelopmentErrorCode::build_failure);
       const std::string compiler = toolchain.compilerPath;
       const auto identity = vix::engine::native::native_toolchain_identity_material(toolchain);
@@ -1354,7 +1354,7 @@ namespace vix::cli::project::native
       if (stopped()) return cancelled();
       const auto context = make_native_build_state_context(
           root, profile, vix::engine::native::native_linux_host_toolchain_compatible(toolchain)
-              ? hostIdentity : std::string{targetTriple}, contextToolchain, "native-engine", diagnosticMode);
+              ? hostIdentity : toolchain.compilerTarget, contextToolchain, "native-engine", diagnosticMode);
       if (clean && !reset_native_build_state_context(context, diagnostic))
         return failure(std::move(diagnostic), 1, NativeDevelopmentErrorCode::build_failure);
       vix::engine::NativePreparationResult preparation;

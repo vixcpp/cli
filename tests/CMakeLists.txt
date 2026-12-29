@@ -802,9 +802,37 @@ if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_native_engine_concurrent_build
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeEngineConcurrentBuildCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_engine_concurrent_build PROPERTIES TIMEOUT 90)
-  add_test(NAME vix_cli_native_linked_artifact_identity
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeLinkedArtifactIdentityCliTest.py ${CMAKE_BINARY_DIR}/vix)
-  set_tests_properties(vix_cli_native_linked_artifact_identity PROPERTIES TIMEOUT 180)
+  # Independent publication contracts retain individual timeout and failure
+  # reporting. Every case owns its own temporary project and package state.
+  foreach(link_identity_case IN ITEMS
+      test_archive_members_are_stable_across_cold_builds_and_restoration
+      test_artifacts_cannot_overwrite_another_targets_receipt
+      test_c_sources_use_the_selected_c_driver_and_restore_linked_inputs
+      test_compile_failure_then_cached_restore_relinks
+      test_compiler_probe_interruption_reaps_children
+      test_conflicting_target_artifacts_are_rejected_before_execution
+      test_executable_restores_headers_sources_and_publication_evidence
+      test_failed_archive_after_restore_requires_retry
+      test_failed_link_after_restore_requires_retry_in_new_process
+      test_format_two_requires_the_native_backend
+      test_interface_requirements_do_not_apply_to_their_owner
+      test_interrupted_link_does_not_certify_old_artifact
+      test_legacy_link_receipt_is_requalified_without_compilation
+      test_link_input_changed_after_planning_is_rejected
+      test_link_staging_cannot_alias_a_declared_artifact
+      test_lock_created_during_compilation_rejects_publication
+      test_manifest_changed_during_compilation_rejects_publication
+      test_private_shared_inputs_survive_independent_dependency_builds
+      test_pure_c_does_not_require_an_unused_cxx_compiler
+      test_relative_archiver_selection_matches_execution
+      test_relative_compiler_selection_matches_execution
+      test_static_shared_and_transitive_consumers_follow_restored_bytes
+  )
+    add_test(NAME vix_cli_native_linked_artifact_identity.${link_identity_case}
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeLinkedArtifactIdentityCliTest.py
+        ${CMAKE_BINARY_DIR}/vix NativeLinkedArtifactIdentity.${link_identity_case} -v)
+    set_tests_properties(vix_cli_native_linked_artifact_identity.${link_identity_case} PROPERTIES TIMEOUT 180)
+  endforeach()
   add_test(NAME vix_cli_native_workspace
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeWorkspaceCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_workspace PROPERTIES TIMEOUT 180)

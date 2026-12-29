@@ -115,6 +115,7 @@ sources=["main.cpp"]
         marker = self.root / "c-compilations"
         wrapper = self.root / "selected-cc"
         wrapper.write_text("#!/bin/sh\nfor arg do\n"
+                           f"  if [ \"$arg\" = '-###' ]; then exec {shlex.quote(compiler)} \"$@\"; fi\ndone\nfor arg do\n"
                            f"  if [ \"$arg\" = -c ]; then printf 'compile\\n' >> {shlex.quote(str(marker))}; fi\n"
                            f"done\nexec {shlex.quote(compiler)} \"$@\"\n")
         wrapper.chmod(0o755)
@@ -259,6 +260,7 @@ sources=["main.cpp"]
         wrapper = self.root / "selected-tool"
         marker = self.root / "selected-tool-executed"
         wrapper.write_text('#!/bin/sh\nfor argument in "$@"; do\n'
+            f'  if [ "$argument" = "-###" ]; then exec {shlex.quote(selected)} "$@"; fi\ndone\nfor argument in "$@"; do\n'
             f'  if [ "$argument" = {shlex.quote(argument)} ]; then\n'
             f'    printf selected > {shlex.quote(str(marker))}\n  fi\ndone\n'
             f'exec {shlex.quote(selected)} "$@"\n')
@@ -292,6 +294,7 @@ sources=["main.cpp"]
         destination = self.project / name
         wrapper.write_text(
             '#!/bin/sh\nfor argument in "$@"; do\n'
+            f'  if [ "$argument" = "-###" ]; then exec {shlex.quote(compiler)} "$@"; fi\ndone\nfor argument in "$@"; do\n'
             '  if [ "$argument" = "-c" ]; then\n'
             f'    if [ -f {shlex.quote(str(marker))} ]; then\n'
             f'      printf %s {shlex.quote(content)} >> {shlex.quote(str(destination))}\n'
@@ -490,6 +493,7 @@ sources=["main.cpp"]
         wrapper = self.root / f"wrapped-{variable.lower()}"
         wrapper.write_text(
             '#!/bin/sh\n'
+            f'for argument do\n  if [ "$argument" = "-###" ]; then exec {shlex.quote(executable)} "$@"; fi\ndone\n'
             'compile=0\noutput=0\n'
             'for argument do\n'
             '  if [ "$argument" = -c ]; then compile=1; fi\n'
@@ -662,7 +666,9 @@ int clock_gettime(clockid_t id, struct timespec *value){
         marker = self.root / "link-produced"
         wrapper = self.root / "pausing-cxx"
         wrapper.write_text(
-            '#!/bin/sh\ncompile=0\noutput=0\n'
+            '#!/bin/sh\n'
+            f'for argument do\n  if [ "$argument" = "-###" ]; then exec {shlex.quote(compiler)} "$@"; fi\ndone\n'
+            'compile=0\noutput=0\n'
             'for argument do\n'
             '  if [ "$argument" = -c ]; then compile=1; fi\n'
             '  if [ "$argument" = -o ]; then output=1; fi\n'
@@ -715,7 +721,9 @@ int clock_gettime(clockid_t id, struct timespec *value){
         gate = self.root / "hold-link"
         wrapper = self.root / "gated-cxx"
         wrapper.write_text(
-            '#!/bin/sh\ncompile=0\noutput=0\n'
+            '#!/bin/sh\n'
+            f'for argument do\n  if [ "$argument" = "-###" ]; then exec {shlex.quote(compiler)} "$@"; fi\ndone\n'
+            'compile=0\noutput=0\n'
             'for argument do\n'
             '  if [ "$argument" = -c ]; then compile=1; fi\n'
             '  if [ "$argument" = -o ]; then output=1; fi\n'

@@ -1317,6 +1317,9 @@ namespace vix::cli::project::native
                        (configured.empty() ? (languages.cxx ? "c++" : "cc") : configured) +
                        " was not found", 2, NativeDevelopmentErrorCode::build_failure);
       }
+      if (!toolchain.compilerProgramsIssue.empty())
+        return failure("cannot observe selected native compiler programs: " + toolchain.compilerProgramsIssue, 2,
+            NativeDevelopmentErrorCode::build_failure);
       if (!sysroot.empty() && toolchain.compilerFamily == "unknown")
         return failure("cannot qualify the selected native sysroot, compiler or target headers", 2, NativeDevelopmentErrorCode::build_failure);
       if (targetRuntimeLink && !runtimeFreeWasi && toolchain.compilerFamily == "unknown")
@@ -1396,7 +1399,7 @@ namespace vix::cli::project::native
           root, context.backendDir,
           compiler, identity, profile, diagnosticMode, requestedTarget,
           sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr, defaultTargets, &observation,
-          mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr, controls, &compilerInputs, targetTriple.empty() ? nullptr : &toolchain);
+          mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr, controls, &compilerInputs, &toolchain);
       if (compilerInputs.file_content_identity(toolchain.compilerPath) != toolchain.executableContentIdentity ||
           (cTools && compilerInputs.file_content_identity(cTools->compilerPath) != cTools->executableContentIdentity))
       {

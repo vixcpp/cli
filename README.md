@@ -87,8 +87,8 @@ differs from the host before compilation or cache reuse; host SDK libraries
 cannot supply its target dependencies. Target artifacts are never automatically
 executed. Workspace source conditions use target facts;
 generators declared as host tools use a separate host context (`HOST_CXX`,
-`HOST_CC`, `HOST_AR`). Explicit sysroot overrides, cross-target SDK usage,
-shared-library imports still require further backend support.
+`HOST_CC`, `HOST_AR`). Explicit sysroot overrides, cross-target SDK usage and
+non-Android cross-target shared imports still require further backend support.
 External CMake projects retain their own toolchain configuration.
 
 Non-Linux triples support `preprocessed`, `assembly`, `object` and `dependencies`
@@ -111,7 +111,12 @@ CC=aarch64-linux-android21-clang CXX=aarch64-linux-android21-clang++ \
 
 The selected driver must report that exact triple. A host Vix SDK is never a
 fallback for an Android target; runtime deployment and target execution are not
-performed by this build operation. macOS/WASI executable/shared-library links,
+performed by this build operation. Android shared imports use explicit runtime
+loader names and transitive imported providers; `libc++_shared.so` is not an OS
+library. Competing providers with the target driver's SONAME require identical
+contents. Runtime deployment, including loader search behavior on the selected
+Android API level, remains the caller's responsibility.
+macOS/WASI executable/shared-library links,
 Windows final artifacts, cross-target sanitizers and IPO still require backend
 support. Android link maps come from the actual successful link operation. Cross disassembly uses compatible `llvm-objdump` for
 objects, archives, static imports and supported Linux cross-linked artifacts.

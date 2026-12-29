@@ -5538,6 +5538,8 @@ namespace vix::commands::BuildCommand
           normalized.push_back("--dir"); normalized.push_back(args[++i]); continue;
         }
         if (arg.rfind("--dir=", 0) == 0) { if (arg.size() == 6) { error("Missing value for --dir", vix::cli::diagnostics::Category::arguments); return false; } normalized.push_back(arg); continue; }
+        if (take_option_value("--sysroot")) continue;
+        if (arg == "--sysroot" || arg.starts_with("--sysroot=")) return false;
         if (take_option_value("--linker-mode")) continue;
         if (arg == "--linker-mode" || arg.rfind("--linker-mode=", 0) == 0) return false;
         if (take_option_value("-e", "--emit") || take_option_value("--emit")) continue;
@@ -5700,9 +5702,9 @@ namespace vix::commands::BuildCommand
       projectLocation.location->system == vix::cli::project::ProjectSystem::native_vix;
     const bool externalCmakeProject = !opt.singleCpp && projectLocation.success() &&
       projectLocation.location->system == vix::cli::project::ProjectSystem::cmake;
-    if ((nativeProject || opt.singleCpp) && !opt.sysroot.empty())
+    if (opt.singleCpp && !opt.emittedKinds && !opt.sysroot.empty())
     {
-      error("Native sysroot overrides are not yet supported by this frontend.", vix::cli::diagnostics::Category::toolchain);
+      error("Standalone sysroot selection requires explicit --emit so Engine controls the build.", vix::cli::diagnostics::Category::toolchain);
       return 2;
     }
     if ((nativeProject || opt.singleCpp) && !opt.targetTriple.empty())
@@ -5856,7 +5858,7 @@ namespace vix::commands::BuildCommand
           projectLocation, requestedBuildTarget, opt.jobs, opt.preset,
           [diagnosticMode = opt.sanitizerMode, clean = opt.clean, quiet = opt.quiet, verbose = opt.verbose,
            controls = vix::engine::native::NativeBuildControls{opt.emittedKinds, opt.compilerArgs, opt.linkerArgs},
-           targetTriple = opt.targetTriple](const vix::cli::project::ProjectLocation &location,
+           targetTriple = opt.targetTriple, sysroot = opt.sysroot.empty() ? fs::path{} : fs::absolute(fs::path{opt.sysroot})](const vix::cli::project::ProjectLocation &location,
              const std::optional<std::string> &target, int jobs, std::string_view preset)
           {
             vix::cli::project::native::NativeDevelopmentHooks hooks;
@@ -5893,7 +5895,7 @@ namespace vix::commands::BuildCommand
             return vix::cli::project::native::build_native_project(
               location.root, target, jobs, preset,
               vix::cli::project::native::AcquisitionMode::online, &hooks,
-              diagnosticMode, clean, controls.empty() ? nullptr : &controls, targetTriple);
+              diagnosticMode, clean, controls.empty() ? nullptr : &controls, targetTriple, sysroot);
           });
     if (nativeBuild)
     {
@@ -6034,6 +6036,7 @@ namespace vix::commands::BuildCommand
       namespace native = vix::engine::native;
       vix::engine::NativeBuildRequest request;
       request.controls = {opt_.emittedKinds, opt_.compilerArgs, opt_.linkerArgs};
+      if (!opt_.sysroot.empty()) request.sysroot = fs::absolute(fs::path{opt_.sysroot});
       if (!opt_.targetTriple.empty()) request.targetTriple = opt_.targetTriple;
       if (const auto issue = native::native_build_controls_issue(request.controls); !issue.empty())
       { error(issue, vix::cli::diagnostics::Category::arguments); return 2; }
@@ -6896,6 +6899,7 @@ namespace vix::commands::BuildCommand
     out << "  -j, --jobs <n>            Number of parallel jobs\n";
     out << "  --clean                   Remove Vix build state, then rebuild\n";
     out << "  -p, --platform <triple>   Build for a target platform\n";
+    out << "      --sysroot <path>      Select a GNU-compatible SDK root (standalone requires --emit)\n";
     out << "  -o, --out <path>          Output path for one source file\n";
     out << "  -r, --release             Build with release settings\n";
     out << "  --preset <name>           Select a Vix profile or project CMake configure preset\n";

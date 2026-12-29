@@ -1199,7 +1199,7 @@ namespace vix::cli::project::native
         const std::set<std::string> &selectedRoots = {},
         const TestRegistration *compileTest = nullptr,
         const vix::engine::native::NativeBuildControls *controls = nullptr,
-        std::string_view targetTriple = {})
+        std::string_view targetTriple = {}, const fs::path &sysroot = {})
     {
       const fs::path root = fs::absolute(inputRoot).lexically_normal();
       std::string diagnostic;
@@ -1304,7 +1304,7 @@ namespace vix::cli::project::native
           vix::engine::native::NativeToolchainProbeMode::standard_library;
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
       vix::engine::InputFingerprintSession compilerInputs;
-      const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage, nullptr, {}, &compilerInputs, probeMode);
+      const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage, nullptr, {}, &compilerInputs, probeMode, sysroot);
       if (stopped()) return cancelled();
       if (toolchain.compilerPath.starts_with("unresolved-sha256:"))
       {
@@ -1313,6 +1313,8 @@ namespace vix::cli::project::native
                        (configured.empty() ? (languages.cxx ? "c++" : "cc") : configured) +
                        " was not found", 2, NativeDevelopmentErrorCode::build_failure);
       }
+      if (!sysroot.empty() && toolchain.compilerFamily == "unknown")
+        return failure("cannot qualify the selected native sysroot, compiler or target headers", 2, NativeDevelopmentErrorCode::build_failure);
       if (androidLink && toolchain.compilerFamily == "unknown")
         return failure("Android target SDK headers or compiler facts could not be observed; intermediate-only emission does not establish final-link support", 2,
             NativeDevelopmentErrorCode::build_failure);
@@ -1332,7 +1334,7 @@ namespace vix::cli::project::native
       std::optional<NativeToolchainIdentity> cTools;
       if (languages.c)
         cTools = primaryLanguage == NativeLanguage::c ? toolchain :
-            native_toolchain_identity(root, {}, &observation, NativeLanguage::c, nullptr, {}, &compilerInputs, probeMode);
+            native_toolchain_identity(root, {}, &observation, NativeLanguage::c, nullptr, {}, &compilerInputs, probeMode, sysroot);
       if (stopped()) return cancelled();
       if (cTools && !targetTriple.empty() && cTools->compilerTarget != targetTriple)
         return failure("native C compiler does not match -p/--platform", 2, NativeDevelopmentErrorCode::build_failure);
@@ -1342,7 +1344,7 @@ namespace vix::cli::project::native
       auto contextToolchain = toolchain;
       contextToolchain.buildEnvironmentIdentity =
           sha256_hex(vix::engine::native::native_compiler_environment_identity(
-              compiler, &observation, root, cTools ? &*cTools : nullptr, nullptr, &compilerInputs, nullptr, toolchain.compilerTarget));
+              compiler, &observation, root, cTools ? &*cTools : nullptr, nullptr, &compilerInputs, nullptr, toolchain.compilerTarget, toolchain.sysroot));
       if (stopped()) return cancelled();
       const auto context = make_native_build_state_context(
           root, profile, vix::engine::native::native_linux_host_toolchain_compatible(toolchain)
@@ -1611,13 +1613,15 @@ namespace vix::cli::project::native
                                                const std::optional<std::string> &target, int jobs, std::string_view preset,
                                                AcquisitionMode mode, const NativeDevelopmentHooks *hooks,
                                                vix::engine::SanitizerMode diagnosticMode, bool clean,
-                                               const vix::engine::native::NativeBuildControls *controls, std::string_view targetTriple)
+                                               const vix::engine::native::NativeBuildControls *controls, std::string_view targetTriple, const fs::path &sysroot)
   {
     if (const auto error = native_link_environment_error()) return *error;
     const auto backend = select_native_backend(root, mode, hooks);
     if (backend.error) return *backend.error;
     if (backend.engine)
-      return build_native_with_engine(root, target, jobs, preset, diagnosticMode, clean, backend, hooks, {}, nullptr, controls, targetTriple);
+      return build_native_with_engine(root, target, jobs, preset, diagnosticMode, clean, backend, hooks, {}, nullptr, controls, targetTriple, sysroot);
+    if (!sysroot.empty())
+      return failure("native sysroot selection requires the native Engine backend", 2, NativeDevelopmentErrorCode::build_failure);
     if (!targetTriple.empty())
       return failure("native -p/--platform requires the native Engine backend", 2, NativeDevelopmentErrorCode::build_failure);
     if (controls && !controls->empty())

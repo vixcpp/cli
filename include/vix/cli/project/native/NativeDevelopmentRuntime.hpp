@@ -151,7 +151,8 @@ namespace vix::cli::project::native
     vix::engine::SanitizerMode diagnosticMode = vix::engine::SanitizerMode::None,
     bool clean = false,
     const vix::engine::native::NativeBuildControls *controls = nullptr,
-    std::string_view targetTriple = {});
+    std::string_view targetTriple = {},
+    const std::filesystem::path &sysroot = {});
 
   [[nodiscard]] NativeDevelopmentResult run_native_project(
     const std::filesystem::path &projectRoot,

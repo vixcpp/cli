@@ -108,6 +108,24 @@ def main():
         assert "explicit --platform and --emit" in implicit and "Host SDK" in implicit, implicit
         emitted = run("main.cpp", "--platform=aarch64-unknown-linux-android21", "-e", "all", cwd=standalone)
         assert len(artifacts(emitted)) == 1 and not (standalone / ".vix").exists(), emitted
+        # The SDK is selected by Engine, not by opaque compiler arguments.
+        sdk = toolchain / "sysroot"
+        explicit = artifacts(run("build", "app", "-r", "--platform=aarch64-unknown-linux-android21",
+                                 "--sysroot", str(sdk), "-e", "artifact"))
+        assert len(explicit) == 1 and explicit != android
+        inspected = subprocess.check_output([str(toolchain / "bin/llvm-readelf"), "-h", str(explicit[0])], text=True)
+        assert "AArch64" in inspected and "X86-64" not in inspected, inspected
+        warm_sdk = run("build", "app", "-r", "--platform=aarch64-unknown-linux-android21",
+                       "--sysroot=" + str(sdk), "-e", "artifact", "--verbose")
+        assert "Up to date" in warm_sdk and "Compiling " not in warm_sdk and "Linking " not in warm_sdk, warm_sdk
+        standalone_sdk = run("build", "main.cpp", "--platform=aarch64-unknown-linux-android21",
+                             "--sysroot", os.path.relpath(sdk, standalone), "-e", "object", cwd=standalone)
+        assert "object:" in standalone_sdk, standalone_sdk
+        missing_sdk = run("build", "app", "--platform=aarch64-unknown-linux-android21",
+                          "--sysroot", str(root / "missing SDK"), ok=False)
+        assert "sysroot" in missing_sdk, missing_sdk
+        assert (project / "vix.lock").read_bytes() == locked
+        assert all(hashlib.sha256(p.read_bytes()).hexdigest() == identity for p, identity in sources.items())
         host_sdk = root / "host SDK"
         (host_sdk / "include").mkdir(parents=True)
         env["VIX_SELECTED_SDK_PREFIX"] = str(host_sdk)

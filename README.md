@@ -87,8 +87,12 @@ differs from the host before compilation or cache reuse; host SDK libraries
 cannot supply its target dependencies. Target artifacts are never automatically
 executed. Workspace source conditions use target facts;
 generators declared as host tools use a separate host context (`HOST_CXX`,
-`HOST_CC`, `HOST_AR`). Explicit sysroot overrides, cross-target SDK usage and
-non-Android cross-target shared imports still require further backend support.
+`HOST_CC`, `HOST_AR`). `build --sysroot PATH` forwards a structured GNU-compatible
+SDK selection to Engine; relative paths belong to the caller's working directory.
+Standalone sysroot use requires `--emit`. Engine rejects missing roots and
+compilers that ignore the override. Target roots are not inherited by host tools.
+Cross-target Vix SDK usage and non-Android shared imports still require further
+backend support.
 External CMake projects retain their own toolchain configuration.
 
 Non-Linux triples support `preprocessed`, `assembly`, `object` and `dependencies`

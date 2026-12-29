@@ -122,6 +122,16 @@ For Vix-owned GCC and Clang builds, Debug defaults to `-O0 -g` and Release defau
 
 External CMake projects can keep their configuration in `CMakePresets.json` or `CMakeUserPresets.json`. `vix build`, `vix run`, and `vix test` use the project's `Debug` configure preset by default when present; `--release` selects `Release`. Use `--preset <name>` with any of these commands to select another configure preset. Vix keeps its backend directory separate from the preset's `binaryDir`, while preserving the preset's generator, toolchain, environment, and cache variables. Explicit `--cmake` arguments on build and run can override compatible preset cache values; CMake retains authority over its `toolchainFile` field. Projects without matching presets retain the existing Vix configuration defaults.
 
+Standalone run-cache identities include the selected compiler's bytes, even when
+its size and modification time are unchanged. GNU-compatible driver queries also
+identify the actual selected linker. Tool observations are checked before reuse
+and after compilation; a tool changed during preparation or compilation cannot
+publish or run that candidate. Returning to previously verified compiler content
+can reuse its compatible cache entry. Failed compilations remain retryable.
+Metadata queries use empty input, bounded capture and cancellation without
+forwarding their output to the terminal. This does not certify a complete SDK or
+all runtime dependencies of the compiler.
+
 `vix test --ctest` forwards subsequent CTest options to the external test runner. Vix diagnostic mode options, including `--diagnostics=off`, cannot be combined with terminal `--ctest`; configure instrumentation through the external CMake project instead.
 
 Vix-owned GCC and Clang compilations enable `-Wall -Wextra -Wno-unused-parameter -Woverloaded-virtual -Wformat-security -Wimplicit-fallthrough` by default. Vix-owned MSVC targets use `/W4` while leaving unused-parameter warning C4100 optional. Warnings remain non-fatal. For a single source file, pass compiler options after the defaults: `vix build main.cpp -c=-Wconversion` opts into stricter conversion checks, `-c=-Wno-unused-variable` suppresses a selected warning, and `-c=-Werror` explicitly treats warnings as errors. Compiler versions differ in which constructs they diagnose. External CMake projects keep their own warning policy.

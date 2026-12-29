@@ -687,7 +687,7 @@ namespace vix::cli::project::native
       }
       auto contextToolchain = native_toolchain_identity(root);
       contextToolchain.buildEnvironmentIdentity =
-          sha256_hex(native_compiler_environment_identity(contextToolchain.compilerPath));
+          sha256_hex(native_compiler_environment_identity(contextToolchain.compilerPath, {}, nullptr, contextToolchain.compilerTarget));
       const auto context = make_native_build_state_context(
           root, preset->buildType == "Release" ? "release" : "development",
           native_platform_identity(), contextToolchain,
@@ -1340,7 +1340,7 @@ namespace vix::cli::project::native
       auto contextToolchain = toolchain;
       contextToolchain.buildEnvironmentIdentity =
           sha256_hex(vix::engine::native::native_compiler_environment_identity(
-              compiler, &observation, root, cTools ? &*cTools : nullptr, nullptr, &compilerInputs));
+              compiler, &observation, root, cTools ? &*cTools : nullptr, nullptr, &compilerInputs, nullptr, toolchain.compilerTarget));
       if (stopped()) return cancelled();
       const auto context = make_native_build_state_context(
           root, profile, vix::engine::native::native_linux_host_toolchain_compatible(toolchain)

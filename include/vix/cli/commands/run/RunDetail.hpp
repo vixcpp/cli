@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -33,6 +34,8 @@
 #ifndef _WIN32
 #include <sys/wait.h>
 #endif
+
+namespace vix::engine::native { struct NativeBuildInputSnapshot; }
 
 namespace vix::commands::RunCommand::detail
 {
@@ -307,6 +310,9 @@ namespace vix::commands::RunCommand::detail
 
     std::vector<std::string> depFingerprints;
     std::vector<std::string> headerFingerprints;
+    // Owned observations for this preparation only; never serialized as trust.
+    std::shared_ptr<const vix::engine::native::NativeBuildInputSnapshot> toolInputs{};
+    bool toolPreparationCancelled{false};
   };
 
   /**

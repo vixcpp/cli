@@ -24,7 +24,7 @@ namespace vix::cli::project::native
   using vix::engine::native::publish_native_plan_outputs;
   [[nodiscard]] std::string native_compiler_environment_identity(std::string_view compiler,
       const std::filesystem::path &workingDirectory = {},
-      const NativeToolchainIdentity *cToolchain = nullptr);
+      const NativeToolchainIdentity *cToolchain = nullptr, std::string_view compilerTarget = {});
 
   // Plans validated package-free native manifest targets into Engine tasks.
   [[nodiscard]] NativeBuildPlan plan_native_project(

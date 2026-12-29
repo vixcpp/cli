@@ -26,6 +26,8 @@
 #include <vix/engine/DependencyFile.hpp>
 #include <vix/engine/Engine.hpp>
 #include <vix/engine/Process.hpp>
+#include <vix/engine/InterruptionScope.hpp>
+#include <vix/env/Get.hpp>
 #include <vix/env/Legacy.hpp>
 
 #include <algorithm>
@@ -40,7 +42,6 @@
 #include <sstream>
 #include <string>
 #include <system_error>
-#include <unordered_map>
 
 #ifndef _WIN32
 #include <signal.h>
@@ -55,6 +56,7 @@ namespace vix::commands::RunCommand::detail
   namespace text = vix::cli::commands::helpers;
 
   using namespace vix::cli::style;
+  using vix::cli::style::error;
 
   namespace
   {
@@ -63,8 +65,8 @@ namespace vix::commands::RunCommand::detail
      */
     std::string choose_cxx_compiler()
     {
-      if (const char *env = vix::env::legacy::getenv("CXX"); env && *env)
-        return std::string(env);
+      if (const auto selected = vix::env::get("CXX"); selected && !selected.value().empty())
+        return selected.value();
 
 #ifdef _WIN32
       return "g++";
@@ -368,36 +370,26 @@ namespace vix::commands::RunCommand::detail
     /**
      * @brief Run a compiler query and return a trimmed result.
      */
-    std::string compiler_query(const std::string &compiler, const std::vector<std::string> &args)
+    std::string compiler_query(const std::string &compiler, const std::vector<std::string> &args, const fs::path &workingDirectory, bool &cancelled)
     {
-      static std::unordered_map<std::string, std::string> cache;
+      vix::engine::InterruptionScope signals(true);
+      if (!signals.valid()) return "unknown";
       vix::engine::process::Command command;
-      command.argv.push_back(compiler);
-      command.argv.insert(command.argv.end(), args.begin(), args.end());
-      const std::string key = vix::engine::process::display_command(command);
-
-      if (const auto it = cache.find(key); it != cache.end())
-        return it->second;
-
-      const auto observed = vix::engine::process::execute(command);
-      if (!observed.success())
-      {
-        cache[key] = "unknown";
-        return "unknown";
-      }
-
-      std::string s = observed.output;
-      while (!s.empty() &&
-             (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '\t'))
-      {
-        s.pop_back();
-      }
-
-      if (s.empty())
-        s = "unknown";
-
-      cache[key] = s;
-      return s;
+      command.argv.push_back(compiler); command.argv.insert(command.argv.end(), args.begin(), args.end());
+      command.workingDirectory = workingDirectory;
+      command.environment.emplace_back("LC_ALL", "C");
+      vix::engine::process::ObservationOptions options;
+      options.standardInput = std::string_view{}; options.ownProcessGroup = true; options.retireDescendantsOnExit = true;
+      options.retainedBytes = 1024 * 1024; options.timeout = std::chrono::seconds{15};
+      options.stopContext = &signals;
+      options.pollStop = [](void *context) noexcept { return static_cast<vix::engine::InterruptionScope *>(context)->signal() != 0; };
+      const auto observed = vix::engine::process::observe(command, options);
+      cancelled = cancelled || observed.interrupted || signals.signal() != 0;
+      if (!observed.started || observed.exitCode != 0 || observed.timedOut || observed.interrupted ||
+          !observed.captureComplete || !observed.evidenceComplete || !observed.inputComplete) return "unknown";
+      std::string result = observed.stdoutEvidence;
+      while (!result.empty() && (result.back() == '\n' || result.back() == '\r' || result.back() == ' ' || result.back() == '\t')) result.pop_back();
+      return result.empty() ? "unknown" : result;
     }
 
     bool direct_compiler_queries_enabled(const Options &opt)
@@ -410,7 +402,7 @@ namespace vix::commands::RunCommand::detail
      */
     std::string compiler_version_string(
         [[maybe_unused]] const std::string &compiler,
-        [[maybe_unused]] const Options &opt)
+        [[maybe_unused]] const Options &opt, [[maybe_unused]] const fs::path &workingDirectory, [[maybe_unused]] bool &cancelled)
     {
 #ifdef _WIN32
       return "unknown";
@@ -430,7 +422,7 @@ namespace vix::commands::RunCommand::detail
         return resolved.string() + ":" + std::to_string(size) + ":" +
                vix::cli::util::file_time_ticks_decimal(modified);
       }
-      return compiler_query(compiler, {"-dumpfullversion", "-dumpversion"});
+      return compiler_query(compiler, {"-dumpfullversion", "-dumpversion"}, workingDirectory, cancelled);
 #endif
     }
 
@@ -439,14 +431,14 @@ namespace vix::commands::RunCommand::detail
      */
     std::string compiler_target_triple(
         [[maybe_unused]] const std::string &compiler,
-        [[maybe_unused]] const Options &opt)
+        [[maybe_unused]] const Options &opt, [[maybe_unused]] const fs::path &workingDirectory, [[maybe_unused]] bool &cancelled)
     {
 #ifdef _WIN32
       return "windows";
 #else
       if (!direct_compiler_queries_enabled(opt))
         return "native";
-      return compiler_query(compiler, {"-dumpmachine"});
+      return compiler_query(compiler, {"-dumpmachine"}, workingDirectory, cancelled);
 #endif
     }
 
@@ -618,8 +610,22 @@ namespace vix::commands::RunCommand::detail
       fp.vixVersion = vix_version_string();
 
       fp.compilerPath = compiler;
-      fp.compilerVersion = compiler_version_string(compiler, opt);
-      fp.targetTriple = compiler_target_triple(compiler, opt);
+      auto tools = std::make_shared<vix::engine::native::NativeBuildInputSnapshot>();
+      auto toolObservations = std::make_shared<std::map<fs::path, std::string>>();
+      vix::engine::InputFingerprintSession toolFingerprints;
+      const bool nativeWitnesses = toolFingerprints.file_observation_identity(compiler).has_value();
+      const auto compilerIdentity = vix::cli::build::executable_file_identity(compiler,
+          abs.parent_path(), nullptr, &toolFingerprints, nativeWitnesses ? toolObservations.get() : nullptr);
+      if (compilerIdentity.starts_with("unresolved:") || compilerIdentity.starts_with("unreadable:") ||
+          compilerIdentity.starts_with("unstable-or-unreadable-tool:")) tools->linkerSelectionsComplete = false;
+      fp.compilerEnvironment.push_back("compiler_file=" + compilerIdentity);
+      if (!nativeWitnesses)
+      {
+        const auto content = toolFingerprints.compute_input_hash(compiler, {});
+        if (content) tools->files.emplace(compiler, *content); else tools->linkerSelectionsComplete = false;
+      }
+      fp.compilerVersion = compiler_version_string(compiler, opt, abs.parent_path(), fp.toolPreparationCancelled);
+      fp.targetTriple = fp.toolPreparationCancelled ? "unknown" : compiler_target_triple(compiler, opt, abs.parent_path(), fp.toolPreparationCancelled);
 
       fp.cppStandard = detect_cpp_standard(probe, opt);
       fp.buildMode = direct_build_mode_string(opt);
@@ -649,15 +655,38 @@ namespace vix::commands::RunCommand::detail
         fp.compilerEnvironment.emplace_back(std::string{name} + "=" +
                                             (value ? value : ""));
       }
+      // Match the actual direct driver's order, including transitive options.
+      std::vector<std::string> toolOptions = probe.compileOpts;
+      toolOptions.insert(toolOptions.end(), opt.compilerArgs.begin(), opt.compilerArgs.end());
+      toolOptions.insert(toolOptions.end(), opt.linkerArgs.begin(), opt.linkerArgs.end());
+      toolOptions.insert(toolOptions.end(), probe.linkOpts.begin(), probe.linkOpts.end());
       std::string linkerSelection;
-      for (const auto &option : opt.linkerArgs)
-        if (option.rfind("-fuse-ld=", 0) == 0)
-        {
-          linkerSelection = option.substr(sizeof("-fuse-ld=") - 1);
-        }
-      fp.compilerEnvironment.push_back("linker_file=" +
-          vix::cli::build::linker_file_identity(fp.compilerPath, linkerSelection,
-              opt.linkerArgs));
+      for (const auto &option : toolOptions) if (option.starts_with("-fuse-ld=")) linkerSelection = option.substr(9);
+      const auto compilerTarget = direct_compiler_queries_enabled(opt) && fp.targetTriple != "windows" ? fp.targetTriple : std::string{};
+      std::string linkerIdentity{"unresolved-compiler-linker"};
+      if (!fp.toolPreparationCancelled)
+      {
+        vix::engine::InterruptionScope signals(true);
+        vix::engine::process::ObservationOptions observation;
+        observation.stopContext = &signals;
+        observation.pollStop = [](void *context) noexcept { return static_cast<vix::engine::InterruptionScope *>(context)->signal() != 0; };
+        if (signals.valid()) linkerIdentity = vix::cli::build::linker_file_identity(fp.compilerPath, linkerSelection, toolOptions,
+            &observation, abs.parent_path(), nullptr, &toolFingerprints, nativeWitnesses ? toolObservations.get() : nullptr, true,
+            compilerTarget, vix::engine::LinkerIdentityEvidence::driver_command);
+        else tools->linkerSelectionsComplete = false;
+        fp.toolPreparationCancelled = signals.signal() != 0;
+      }
+      fp.compilerEnvironment.push_back("linker_file=" + linkerIdentity);
+#ifndef _WIN32
+      vix::engine::native::NativeBuildInputSnapshot::LinkerSelection selectedTool;
+      selectedTool.compiler = compiler; selectedTool.selection = linkerSelection;
+      selectedTool.searchOptions = std::move(toolOptions); selectedTool.workingDirectory = abs.parent_path();
+      selectedTool.identity = linkerIdentity; selectedTool.compilerTarget = compilerTarget;
+      selectedTool.evidence = vix::engine::LinkerIdentityEvidence::driver_command;
+      tools->linkerSelections.push_back(std::move(selectedTool));
+#endif
+      tools->toolFileObservations = std::move(toolObservations);
+      fp.toolInputs = std::move(tools);
 
       fp.depFingerprints = collect_dep_fingerprints(probe);
       if (probe.sdkUsage)
@@ -1527,6 +1556,20 @@ namespace vix::commands::RunCommand::detail
                ? cache.cachedFailureExitCode
                : 1;
   }
+  static int direct_tool_inputs_status(const DirectScriptPlan &plan)
+  {
+    if (plan.fingerprint.toolPreparationCancelled) return 130;
+    if (!plan.fingerprint.toolInputs) return 1;
+    vix::engine::InterruptionScope signals(true);
+    if (!signals.valid()) return 2;
+    vix::engine::process::ObservationOptions observation;
+    observation.stopContext = &signals;
+    observation.pollStop = [](void *context) noexcept { return static_cast<vix::engine::InterruptionScope *>(context)->signal() != 0; };
+    std::string diagnostic;
+    const auto valid = vix::engine::native::native_input_snapshot_matches(*plan.fingerprint.toolInputs, diagnostic, &observation);
+    return signals.signal() ? 130 : valid ? 0 : 1;
+  }
+
   int build_direct_script_artifact(const Options &opt, const DirectScriptPlan &plan,
                                    bool *compileStarted)
   {
@@ -1553,6 +1596,12 @@ namespace vix::commands::RunCommand::detail
     {
       error("Failed to create direct script cache directory.");
       return 1;
+    }
+
+    if (const auto status = direct_tool_inputs_status(plan); status != 0)
+    {
+      error(status == 130 ? "Standalone toolchain validation cancelled." : "Standalone toolchain changed after planning; retry the build.");
+      return status;
     }
 
     const DirectScriptCacheState &cache = plan.cacheState;
@@ -1616,7 +1665,11 @@ namespace vix::commands::RunCommand::detail
         fs::remove(pendingDependencies, pendingError);
         if (executed.status == vix::engine::ExecutionStatus::Cancelled)
           return 130;
-        if (!persist_direct_script_failure_cache(
+        const auto toolStatus = direct_tool_inputs_status(plan);
+        if (toolStatus == 130) return 130;
+        if (toolStatus != 0)
+          vix::cli::build::print_build_warning(std::cerr, "toolchain changed; the compilation failure will not be cached");
+        else if (!persist_direct_script_failure_cache(
                 plan,
                 build.exitCode,
                 build.stdoutText,
@@ -1648,6 +1701,15 @@ namespace vix::commands::RunCommand::detail
         return build.exitCode != 0
                    ? build.exitCode
                    : 1;
+      }
+
+      if (const auto status = direct_tool_inputs_status(plan); status != 0)
+      {
+        fs::remove(pendingBinary, pendingError); pendingError.clear(); fs::remove(pendingDependencies, pendingError);
+        if (!build.stdoutText.empty()) std::cerr << build.stdoutText;
+        if (!build.stderrText.empty()) std::cerr << build.stderrText;
+        error(status == 130 ? "Standalone toolchain validation cancelled." : "Standalone toolchain changed during compilation; the artifact was not published.");
+        return status;
       }
 
       const auto emittedDependencies = vix::engine::read_dependency_file(pendingDependencies);

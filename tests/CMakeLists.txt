@@ -836,8 +836,20 @@ if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_native_artifact_emission
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeArtifactEmissionCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_artifact_emission PROPERTIES TIMEOUT 120)
+  add_executable(vix_cli_compiler_relay_fixture fixtures/CompilerRelay.cpp)
+  target_link_libraries(vix_cli_compiler_relay_fixture PRIVATE vix::engine vix::env)
+  target_compile_definitions(vix_cli_compiler_relay_fixture PRIVATE VIX_TEST_RELAY_COMPILER="${CMAKE_CXX_COMPILER}")
+  add_test(NAME vix_cli_direct_script_toolchain
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/DirectScriptToolchainCliTest.py ${CMAKE_BINARY_DIR}/vix $<TARGET_FILE:vix_cli_compiler_relay_fixture>)
+  set_tests_properties(vix_cli_direct_script_toolchain PROPERTIES TIMEOUT 120)
   find_program(VIX_CLI_TEST_FOREIGN_CLANG NAMES clang++-19 clang++-18 clang++-17 clang++)
   if(VIX_CLI_TEST_FOREIGN_CLANG)
+    add_executable(vix_cli_clang_relay_fixture fixtures/CompilerRelay.cpp)
+    target_link_libraries(vix_cli_clang_relay_fixture PRIVATE vix::engine vix::env)
+    target_compile_definitions(vix_cli_clang_relay_fixture PRIVATE VIX_TEST_RELAY_COMPILER="${VIX_CLI_TEST_FOREIGN_CLANG}")
+    add_test(NAME vix_cli_direct_script_toolchain_clang
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/DirectScriptToolchainCliTest.py ${CMAKE_BINARY_DIR}/vix $<TARGET_FILE:vix_cli_clang_relay_fixture>)
+    set_tests_properties(vix_cli_direct_script_toolchain_clang PROPERTIES TIMEOUT 120)
     add_test(NAME vix_cli_native_foreign_emission
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeForeignEmissionCliTest.py ${CMAKE_BINARY_DIR}/vix ${VIX_CLI_TEST_FOREIGN_CLANG})
     set_tests_properties(vix_cli_native_foreign_emission PROPERTIES TIMEOUT 180)

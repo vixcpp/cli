@@ -4,8 +4,8 @@
 namespace vix::cli::project::native
 {
   std::string native_compiler_environment_identity(std::string_view compiler,
-      const std::filesystem::path &workingDirectory, const NativeToolchainIdentity *cToolchain)
-  { return vix::engine::native::native_compiler_environment_identity(compiler, nullptr, workingDirectory, cToolchain); }
+      const std::filesystem::path &workingDirectory, const NativeToolchainIdentity *cToolchain, std::string_view compilerTarget)
+  { return vix::engine::native::native_compiler_environment_identity(compiler, nullptr, workingDirectory, cToolchain, nullptr, nullptr, nullptr, compilerTarget); }
   namespace
   {
     std::optional<NativeSdkUsage> resolve_usage(const std::vector<NativeTarget> &targets,

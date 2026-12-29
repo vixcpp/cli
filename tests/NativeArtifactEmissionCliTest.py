@@ -108,6 +108,23 @@ class NativeArtifactEmission(unittest.TestCase):
         os.utime(priority, ns=(timestamp.st_atime_ns, timestamp.st_mtime_ns))
         build_value(41)
 
+    def test_unsupported_cross_options_are_never_ignored(self):
+        for native in (False, True):
+            if native:
+                (self.root / "vix.toml").write_text('format=2\n[project]\nname="cross-option-boundary"\n'
+                    '[[targets]]\nname="app"\nkind="executable"\nsources=["main file.cpp"]\n')
+            selected = "app" if native else self.source.name
+            for option in (("-p", "aarch64-linux-gnu"), ("--platform=aarch64-linux-gnu",),
+                           ("--target=aarch64-linux-gnu",), ("--sysroot", str(self.fixture / "sysroot with spaces"))):
+                with self.subTest(native=native, option=option):
+                    output = self.invoke("build", selected, "-e", "object", *option, expected=2)
+                    if option[0] == "-p" or option[0].startswith("--platform"):
+                        self.assertIn("-p/--platform", output)
+                    else:
+                        self.assertIn("Unknown build option", output)
+                    self.assertFalse(self.log.exists(), "unsupported cross options started a compiler or its probe")
+                    self.assertFalse((self.root / ".vix").exists(), "unsupported options created native build state")
+
     def test_compiler_content_changes_with_restored_metadata(self):
         compiler = os.environ.get("VIX_EMISSION_TEST_COMPILER") or shutil.which("g++")
         wrapper = Path(self.env["CXX"])

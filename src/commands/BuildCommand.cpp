@@ -5699,6 +5699,13 @@ namespace vix::commands::BuildCommand
       projectLocation.location->system == vix::cli::project::ProjectSystem::native_vix;
     const bool externalCmakeProject = !opt.singleCpp && projectLocation.success() &&
       projectLocation.location->system == vix::cli::project::ProjectSystem::cmake;
+    if ((nativeProject || opt.singleCpp) && (!opt.targetTriple.empty() || !opt.sysroot.empty()))
+    {
+      error(opt.sysroot.empty() ? "Native -p/--platform selections are not yet supported by this frontend." :
+          "Native sysroot overrides are not yet supported by this frontend.",
+          vix::cli::diagnostics::Category::toolchain);
+      return 2;
+    }
     if (!opt.cmakeArgs.empty() && !externalCmakeProject)
     {
       error("--cmake is available only for an external CMake project.");

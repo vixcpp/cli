@@ -68,6 +68,9 @@ class NativeArtifactEmission(unittest.TestCase):
         output = self.root / "listing with spaces.s"
         self.invoke("build", self.source.name, "--emit=assembly", "-o", output.name)
         self.assertTrue(output.is_file())
+        before = len(self.actual_commands())
+        self.invoke("build", self.source.name, "--emit=assembly", "-o", output.name)
+        self.assertEqual(len(self.actual_commands()), before, "owned -o output invalidated its own source namespace")
         output.write_text("maintainer data")
         self.invoke("build", self.source.name, "-e=assembly", "--out=" + output.name, expected=1)
         self.assertEqual(output.read_text(), "maintainer data")
@@ -79,6 +82,59 @@ class NativeArtifactEmission(unittest.TestCase):
         self.assertFalse((self.root / "executed").exists(), "direct source emission executed the program")
         self.invoke(self.source.name, "--diagnostics=off")
         self.assertTrue((self.root / "executed").is_file(), "ordinary direct source stopped running its program")
+
+    def test_include_namespace_changes_with_restored_directory_times(self):
+        priority = self.root / "priority"
+        fallback = self.root / "fallback"
+        priority.mkdir(); fallback.mkdir()
+        (fallback / "value.hpp").write_text("inline constexpr int value=41;\n")
+        self.source.write_text("#include <value.hpp>\nint main(){return value;}\n")
+        (self.root / "vix.toml").write_text('format=2\n[project]\nname="include-search"\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main file.cpp"]\n'
+            'includes={private=["priority","fallback"]}\n')
+        def build_value(expected):
+            result = self.outputs(self.invoke("build", "app", "-r", "-e", "artifact"))
+            self.assertEqual(len(result), 1)
+            self.assertEqual(subprocess.run([str(result[0][1])], env=self.env, timeout=10).returncode, expected)
+        build_value(41)
+        timestamp = priority.stat()
+        (priority / "value.hpp").write_text("inline constexpr int value=42;\n")
+        os.utime(priority, ns=(timestamp.st_atime_ns, timestamp.st_mtime_ns))
+        build_value(42)
+        before = len(self.actual_commands())
+        build_value(42)
+        self.assertEqual(len(self.actual_commands()), before, "unchanged namespace repeated compiler/linker work")
+        (priority / "value.hpp").unlink()
+        os.utime(priority, ns=(timestamp.st_atime_ns, timestamp.st_mtime_ns))
+        build_value(41)
+
+    def test_first_compile_header_mutation_cannot_certify_cache(self):
+        header = self.root / "include space/value.hpp"
+        self.source.write_text('#include "include space/value.hpp"\nint main(){return value;}\n')
+        enabled = self.fixture / "mutate enabled"
+        enabled.touch()
+        compiler = os.environ.get("VIX_EMISSION_TEST_COMPILER") or shutil.which("g++")
+        wrapper = Path(self.env["CXX"])
+        wrapper.write_text("#!" + sys.executable + "\nimport os,sys,json,subprocess\n" +
+            "with open(" + repr(str(self.log)) + ", 'a') as log: log.write(json.dumps(sys.argv[1:])+'\\n')\n" +
+            "result=subprocess.run([" + repr(compiler) + "]+sys.argv[1:])\n" +
+            "if result.returncode==0 and '-c' in sys.argv and '-###' not in sys.argv and os.path.exists(" + repr(str(enabled)) + "):\n" +
+            " path=" + repr(str(header)) + "\n old=os.stat(path)\n" +
+            " with open(path,'w') as output: output.write('inline constexpr int value=42;\\n')\n" +
+            " os.utime(path,ns=(old.st_atime_ns,old.st_mtime_ns))\n" +
+            "sys.exit(result.returncode)\n")
+        result = subprocess.run([VIX, "build", self.source.name, "-r", "-e", "artifact"],
+            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=45)
+        self.assertNotEqual(result.returncode, 0, "a successful compiler certified a header mutated after reading it")
+        self.assertIn("native compiler", result.stdout + result.stderr)
+        self.assertFalse(self.outputs(result.stdout + result.stderr))
+        self.assertTrue(any("-c" in args for args in self.actual_commands()), "mutation never reached an actual compiler")
+        enabled.unlink()
+        result = self.outputs(self.invoke("build", self.source.name, "-r", "-e", "artifact"))
+        self.assertEqual(subprocess.run([str(result[0][1])], env=self.env, timeout=10).returncode, 42)
+        before = len(self.actual_commands())
+        self.invoke("build", self.source.name, "-r", "-e", "artifact")
+        self.assertEqual(len(self.actual_commands()), before, "recovery did not become up to date")
 
     def test_selection_errors_and_forwarding_boundaries(self):
         for value in ("", "object,", ",object", "object,,assembly", "unknown", " object"):

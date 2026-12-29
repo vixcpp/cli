@@ -58,7 +58,8 @@ rejected. Format 2 cannot use the legacy native-to-CMake bridge; external
 CMake projects keep their own existing configuration contract.
 
 Native `vix build` accepts `-p/--platform <triple>` as an assertion about
-preconfigured Linux GCC/Clang drivers. Set `CC`, `CXX` and `AR` explicitly;
+preconfigured GNU-compatible drivers. Linux final artifacts use GCC/Clang.
+Set `CC`, `CXX` and `AR` explicitly;
 Vix does not install or silently substitute a cross compiler. Each selected
 language driver must report the exact requested triple. For example:
 
@@ -73,6 +74,15 @@ generators declared as host tools use a separate host context (`HOST_CXX`,
 `HOST_CC`, `HOST_AR`). Explicit sysroot overrides, cross-target SDK usage,
 shared-library imports and disassembly still require further backend support.
 External CMake projects retain their own toolchain configuration.
+
+Non-Linux triples currently support intermediate-only `preprocessed`,
+`assembly`, `object` and `dependencies` emission with GNU-compatible drivers.
+Linux-hosted Clang tests cover COFF, Mach-O, Android ELF and WebAssembly outputs.
+The compiler must already select the declared target (for example through its
+configured target-prefixed executable name). Standard-library/SDK identity is
+left unknown; Vix does not provide a target SDK. Final artifacts, `all`, link
+maps, disassembly, sanitizers and IPO require further backend support. These
+cross builds do not qualify native MSVC, Apple Clang, Android or WASI execution.
 
 Format 2 also supports flat local workspaces through `[[workspace.members]]`
 with `name` and relative `path`, and cross-member `[[targets.local-uses]]` with

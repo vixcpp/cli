@@ -1,0 +1,89 @@
+"""Exercise real foreign intermediate formats through preconfigured Clang drivers."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+VIX, CLANG = (str(Path(sys.argv.pop(1)).resolve()) for _ in range(2))
+
+
+class NativeForeignEmission(unittest.TestCase):
+    def test_foreign_intermediates_and_explicit_backend_limits(self):
+        cases = (("x86_64-pc-windows-msvc", b"\x64\x86"),
+                 ("arm64-apple-darwin", b"\xcf\xfa\xed\xfe"),
+                 ("aarch64-unknown-linux-android24", b"\x7fELF"),
+                 ("wasm32-unknown-wasi", b"\0asm"))
+        for triple, magic in cases:
+            with self.subTest(triple=triple), tempfile.TemporaryDirectory(prefix="vix CLI foreign emission ") as temporary:
+                fixture = Path(temporary)
+                root = fixture / "project files"
+                tools = fixture / "configured tools"
+                root.mkdir(); tools.mkdir()
+                cxx = tools / (triple + "-clang++")
+                cc = tools / (triple + "-clang")
+                cxx.symlink_to(CLANG); cc.symlink_to(CLANG)
+                env = dict(os.environ, CXX=str(cxx), CC=str(cc), CXXFLAGS="", CFLAGS="", CPPFLAGS="", LDFLAGS="",
+                           HOME=str(fixture / "home"), XDG_CACHE_HOME=str(fixture / "cache"), NO_COLOR="1")
+                for name in ("VIX_SELECTED_SDK_PREFIX", "VIX_NATIVE_ENGINE_PLANNER", "CPATH", "CPLUS_INCLUDE_PATH", "C_INCLUDE_PATH", "VIX_REGISTRY_TOKEN"):
+                    env.pop(name, None)
+                source = root / "main file.cpp"
+                source.write_text("int main(){return 41;}\n")
+                def invoke(*args, expected=0):
+                    result = subprocess.run([VIX, *args], cwd=root, env=env, capture_output=True, text=True, timeout=45)
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                    return result.stdout + result.stderr
+                def outputs(text):
+                    categories = {"preprocessed", "assembly", "object", "artifact", "dependencies"}
+                    return [(kind, Path(path)) for line in text.splitlines() if ": " in line
+                            for kind, path in [line.split(": ", 1)] if kind in categories]
+                for emission in ("artifact", "all", "disassembly", "link-map"):
+                    output = invoke("build", source.name, "-p", triple, "-e", emission, expected=2)
+                    self.assertIn("intermediate-only", output)
+                    self.assertEqual(outputs(output), [])
+                args = ("build", source.name, "-p", triple, "-e", "preprocessed,assembly,object,dependencies")
+                first = outputs(invoke(*args))
+                self.assertEqual({kind for kind, _ in first}, {"preprocessed", "assembly", "object", "dependencies"})
+                obj = next(path for kind, path in first if kind == "object")
+                self.assertTrue(obj.read_bytes().startswith(magic))
+                if magic == b"\x64\x86":
+                    self.assertEqual(obj.suffix, ".obj")
+                before = [(path, path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest()) for _, path in first]
+                self.assertEqual(first, outputs(invoke(*args)))
+                self.assertEqual(before, [(path, path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest()) for _, path in first],
+                                 "an unchanged foreign emission republished or modified its files")
+                direct = outputs(invoke(source.name, "--platform=" + triple, "--emit=object"))
+                self.assertEqual([kind for kind, _ in direct], ["object"])
+                self.assertTrue(direct[0][1].read_bytes().startswith(magic))
+                destination = fixture / ("object result" + obj.suffix)
+                scalar = outputs(invoke("build", source.name, "-p", triple, "-e", "object", "-o", str(destination)))
+                self.assertEqual(scalar, [("object", destination)])
+                self.assertTrue(destination.read_bytes().startswith(magic))
+                self.assertFalse((root / ".vix").exists(), "standalone emission contaminated its sources")
+                (root / "unit.c").write_text("#ifndef CLI_FOREIGN\n#error target argument missing\n#endif\nint value(void){return 41;}\n")
+                source.write_text("#ifndef CLI_FOREIGN\n#error target argument missing\n#endif\nint main(){return 41;}\n")
+                (root / "vix.toml").write_text('format=2\n[project]\nname="foreign-cli"\n'
+                    '[[targets]]\nname="core"\nkind="static"\nsources=["main file.cpp","unit.c"]\n')
+                native_args = ("build", "core", "--platform", triple, "-r", "-c", "-DCLI_FOREIGN=1", "-e", "object")
+                native = outputs(invoke(*native_args))
+                self.assertEqual([kind for kind, _ in native], ["object", "object"])
+                self.assertTrue(all(path.read_bytes().startswith(magic) for _, path in native))
+                native_times = [path.stat().st_mtime_ns for _, path in native]
+                self.assertEqual(native, outputs(invoke(*native_args)))
+                self.assertEqual(native_times, [path.stat().st_mtime_ns for _, path in native])
+                sdk = fixture / "host SDK"
+                (sdk / "include").mkdir(parents=True)
+                env["VIX_SELECTED_SDK_PREFIX"] = str(sdk)
+                rejected_sdk = invoke(*native_args, expected=2)
+                self.assertIn("SDK", rejected_sdk)
+                self.assertEqual(outputs(rejected_sdk), [])
+                env.pop("VIX_SELECTED_SDK_PREFIX")
+                rejected = invoke("build", "core", "-p", triple, "-e", "artifact", expected=2)
+                self.assertIn("intermediate-only", rejected)
+                self.assertEqual(outputs(rejected), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -114,7 +114,7 @@ class NativeArtifactEmission(unittest.TestCase):
                 (self.root / "vix.toml").write_text('format=2\n[project]\nname="cross-option-boundary"\n'
                     '[[targets]]\nname="app"\nkind="executable"\nsources=["main file.cpp"]\n')
             selected = "app" if native else self.source.name
-            for option in (("-p", "x86_64-w64-mingw32"), ("--platform=x86_64-w64-mingw32",),
+            for option in (("-p", "unsupported-unknown-triple"), ("--platform=unsupported-unknown-triple",),
                            ("--target=aarch64-linux-gnu",), ("--sysroot", str(self.fixture / "sysroot with spaces"))):
                 with self.subTest(native=native, option=option):
                     output = self.invoke("build", selected, "-e", "object", *option, expected=2)

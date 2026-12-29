@@ -1284,9 +1284,15 @@ namespace vix::cli::project::native
       }
       const auto sourcePlatform = targetTriple.empty() ? vix::engine::native::native_host_source_platform() :
           vix::engine::native::native_source_platform_from_compiler_target(targetTriple);
-      if (!sourcePlatform.architecture || sourcePlatform.operatingSystem != vix::engine::native::NativeOperatingSystem::linux_)
-        return failure("native -p/--platform requires a supported Linux compiler triple", 2,
+      const bool foreignIntermediate = sourcePlatform.operatingSystem &&
+          sourcePlatform.operatingSystem != vix::engine::native::NativeOperatingSystem::linux_;
+      const bool intermediateOnly = controls && controls->emit && !vix::engine::native::native_emission_requires_final_artifact(*controls);
+      if (!sourcePlatform.architecture || !sourcePlatform.operatingSystem ||
+          (foreignIntermediate && (targetTriple.empty() || !intermediateOnly || diagnosticMode != vix::engine::SanitizerMode::None || compileTest)))
+        return failure("native -p/--platform requires a known compiler triple; non-Linux targets need intermediate-only emission without sanitizers", 2,
             NativeDevelopmentErrorCode::build_failure);
+      const auto probeMode = foreignIntermediate ? vix::engine::native::NativeToolchainProbeMode::compiler_only :
+          vix::engine::native::NativeToolchainProbeMode::standard_library;
       vix::engine::native::NativeSourceLanguages languages;
       languages.cxx = true;
       if (backend.verified->project.format >= 2 ||
@@ -1298,7 +1304,7 @@ namespace vix::cli::project::native
       if (!languages.valid()) return failure(languages.issues.front(), 2);
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
       vix::engine::InputFingerprintSession compilerInputs;
-      const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage, nullptr, {}, &compilerInputs);
+      const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage, nullptr, {}, &compilerInputs, probeMode);
       if (stopped()) return cancelled();
       if (toolchain.compilerPath.starts_with("unresolved-sha256:"))
       {
@@ -1309,13 +1315,13 @@ namespace vix::cli::project::native
       }
       if (toolchain.compilerFamily != "gcc" && toolchain.compilerFamily != "clang")
         return failure("cannot qualify native compiler " + toolchain.compilerPath +
-                       "; native Engine supports identified GCC and Clang Linux toolchains", 2,
+                       "; native Engine requires an identified GNU-compatible toolchain", 2,
                        NativeDevelopmentErrorCode::build_failure);
       const auto hostIdentity = native_platform_identity();
       if (targetTriple.empty() ? !vix::engine::native::native_linux_host_toolchain_compatible(toolchain) :
-          (toolchain.compilerTarget != targetTriple || !vix::engine::native::native_linux_toolchain_matches(toolchain, sourcePlatform)))
+          (toolchain.compilerTarget != targetTriple || !vix::engine::native::native_gnu_toolchain_matches(toolchain, sourcePlatform)))
         return failure(targetTriple.empty() ? "native Engine planner currently requires a Linux compiler targeting the host architecture" :
-            "native -p/--platform must match the selected compiler target; configure CC and CXX for the declared Linux triple", 2,
+            "native -p/--platform must match the selected compiler target; configure CC and CXX for the declared triple", 2,
                        NativeDevelopmentErrorCode::build_failure);
       if (controls)
         if (const auto issue = vix::engine::native::gnu_native_build_controls_issue(*controls, diagnosticMode); !issue.empty())
@@ -1323,7 +1329,7 @@ namespace vix::cli::project::native
       std::optional<NativeToolchainIdentity> cTools;
       if (languages.c)
         cTools = primaryLanguage == NativeLanguage::c ? toolchain :
-            native_toolchain_identity(root, {}, &observation, NativeLanguage::c, nullptr, {}, &compilerInputs);
+            native_toolchain_identity(root, {}, &observation, NativeLanguage::c, nullptr, {}, &compilerInputs, probeMode);
       if (stopped()) return cancelled();
       if (cTools && !targetTriple.empty() && cTools->compilerTarget != targetTriple)
         return failure("native C compiler does not match -p/--platform", 2, NativeDevelopmentErrorCode::build_failure);

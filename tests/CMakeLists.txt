@@ -836,6 +836,13 @@ if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_native_artifact_emission
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeArtifactEmissionCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_artifact_emission PROPERTIES TIMEOUT 120)
+  find_program(VIX_CLI_TEST_FOREIGN_CLANG NAMES clang++-19 clang++-18 clang++-17 clang++)
+  if(VIX_CLI_TEST_FOREIGN_CLANG)
+    add_test(NAME vix_cli_native_foreign_emission
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeForeignEmissionCliTest.py ${CMAKE_BINARY_DIR}/vix ${VIX_CLI_TEST_FOREIGN_CLANG})
+    set_tests_properties(vix_cli_native_foreign_emission PROPERTIES TIMEOUT 180)
+  endif()
+
   if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
     find_program(VIX_CLI_TEST_CROSS_CXX NAMES aarch64-linux-gnu-g++)
     find_program(VIX_CLI_TEST_CROSS_C NAMES aarch64-linux-gnu-gcc)

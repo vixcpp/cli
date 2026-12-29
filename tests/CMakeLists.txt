@@ -1357,6 +1357,11 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         --cli $<TARGET_FILE:vix_cli> --signer $<TARGET_FILE:vix_cli_registry_reference_signer>
         --toolchain "${VIX_CLI_TEST_ANDROID_TOOLCHAIN}" --ipo)
     set_tests_properties(vix_cli_native_android_ipo_toolchain PROPERTIES TIMEOUT 180)
+    add_test(NAME vix_cli_native_android_sanitizer_toolchain
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeAndroidToolchainCliTest.py
+        --cli $<TARGET_FILE:vix_cli> --signer $<TARGET_FILE:vix_cli_registry_reference_signer>
+        --toolchain "${VIX_CLI_TEST_ANDROID_TOOLCHAIN}" --sanitizers)
+    set_tests_properties(vix_cli_native_android_sanitizer_toolchain PROPERTIES TIMEOUT 120)
   endif()
   add_test(NAME vix_cli_registry_reference_authority_tests
     COMMAND ${Python3_EXECUTABLE}

@@ -18,7 +18,9 @@ def main():
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--signer", type=Path, required=True)
     parser.add_argument("--toolchain", type=Path, required=True)
-    parser.add_argument("--ipo", action="store_true")
+    features = parser.add_mutually_exclusive_group()
+    features.add_argument("--ipo", action="store_true")
+    features.add_argument("--sanitizers", action="store_true")
     args = parser.parse_args()
     cli, signer, toolchain = args.cli.resolve(), args.signer.resolve(), args.toolchain.resolve()
     with tempfile.TemporaryDirectory(prefix="vix-cli-android-packages-") as temporary:
@@ -64,6 +66,8 @@ def main():
         (project / "main.cpp").write_text('#include <leaf.hpp>\nint main(){return leaf()-41;}\n')
 
         def run(*command, cwd=project, ok=True):
+            if command and (command[0] == "build" or command[0].endswith(".cpp")):
+                command = (*command, "--jobs", "2")
             result = subprocess.run([str(cli), *command], cwd=cwd, env=env, capture_output=True, text=True, timeout=90)
             assert (result.returncode == 0) == ok, (command, result.returncode, result.stdout, result.stderr)
             return result.stdout + result.stderr
@@ -74,6 +78,41 @@ def main():
         run("add", "acme/leaf", "--version", "exact=1.0.0", "--registry", "corp")
         run("install")
         run("install", "--offline")
+        if args.sanitizers:
+            locked = (project / "vix.lock").read_bytes()
+            sources = {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in (project / ".vix/packages").rglob("*") if p.is_file()}
+            assert sources, "no materialized package source was verified"
+            env.update(CXX=str(toolchain / "bin/aarch64-linux-android21-clang++"),
+                       CC=str(toolchain / "bin/aarch64-linux-android21-clang"), AR=str(toolchain / "bin/llvm-ar"))
+            selected = ("build", "app", "-r", "--platform=aarch64-unknown-linux-android21", "--asan", "-e", "artifact")
+            binaries = artifacts(run(*selected))
+            assert len(binaries) == 1
+            binary = binaries[0]
+            libraries = list(binary.parent.glob("libvix_pkg_*.a"))
+            assert libraries, "instrumented Registry dependency did not produce an Android archive"
+            for artifact in [binary, *libraries]:
+                header = subprocess.check_output([str(toolchain / "bin/llvm-readelf"), "-h", str(artifact)], text=True)
+                assert "AArch64" in header and "X86-64" not in header, header
+            dynamic = subprocess.check_output([str(toolchain / "bin/llvm-readelf"), "-d", str(binary)], text=True)
+            assert "libclang_rt.asan-aarch64-android.so" in dynamic, dynamic
+            before = [(p, hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p in [binary, *libraries]]
+            warm = run(*selected, "--verbose")
+            assert "Up to date" in warm and "Compiling " not in warm and "Linking " not in warm, warm
+            assert before == [(p, hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p, _, _ in before]
+            rejected = run("build", "app", "--platform=aarch64-unknown-linux-android21", "--tsan", ok=False)
+            assert "ThreadSanitizer" in rejected and "API 24" in rejected and not artifacts(rejected), rejected
+            assert before == [(p, hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p, _, _ in before]
+            standalone = root / "standalone sanitizer"
+            standalone.mkdir()
+            (standalone / "main.cpp").write_text("int main(){return 41;}\n")
+            emitted = artifacts(run("main.cpp", "--platform=aarch64-unknown-linux-android21", "--san", "-e", "all", cwd=standalone))
+            assert len(emitted) == 1 and emitted[0].read_bytes()[:4] == b"\x7fELF" and not (standalone / ".vix").exists()
+            dynamic = subprocess.check_output([str(toolchain / "bin/llvm-readelf"), "-d", str(emitted[0])], text=True)
+            assert "libclang_rt.asan-aarch64-android.so" in dynamic, dynamic
+            assert (project / "vix.lock").read_bytes() == locked
+            assert all(hashlib.sha256(p.read_bytes()).hexdigest() == identity for p, identity in sources.items())
+            print("Android sanitizer CLI: signed locked Registry package, actual ARM64 ASan/SAN artifacts, warm reuse and API rejection passed; target execution NOT RUN")
+            return
         host = artifacts(run("build", "app", "-r", "-e", "artifact"))
         assert len(host) == 1
         subprocess.run([str(host[0])], check=True)

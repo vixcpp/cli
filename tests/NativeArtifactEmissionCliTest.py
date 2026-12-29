@@ -431,6 +431,39 @@ class NativeArtifactEmission(unittest.TestCase):
         self.invoke("build", "--emit=object", expected=2)
         self.assertEqual(len(self.actual_commands()), before, "external CMake emission executed a native tool")
 
+    def test_archive_and_import_inspection_keeps_provider_bytes(self):
+        (self.root / "helper.cpp").write_text("int helper(){return 41;}\n")
+        manifest = ('format=2\n[project]\nname="archive-inspection"\n'
+                    '[[targets]]\nname="core"\nkind="static"\nsources=["helper.cpp"]\n')
+        (self.root / "vix.toml").write_text(manifest)
+        archive_outputs = self.outputs(self.invoke("build", "core", "-e", "artifact"))
+        self.assertEqual([kind for kind, _ in archive_outputs], ["artifact"])
+        archive = archive_outputs[0][1]
+        self.assertTrue(archive.read_bytes().startswith(b"!<arch>\n"))
+        before = len(self.actual_commands())
+        archive_time = archive.stat().st_mtime_ns
+        inspected = self.outputs(self.invoke("build", "core", "--emit=disassembly"))
+        self.assertEqual([kind for kind, _ in inspected], ["disassembly"])
+        self.assertIn("helper", inspected[0][1].read_text())
+        report_time = inspected[0][1].stat().st_mtime_ns
+        self.assertEqual(inspected, self.outputs(self.invoke("build", "core", "-e", "disassembly")))
+        self.assertEqual(report_time, inspected[0][1].stat().st_mtime_ns)
+        self.assertEqual(archive_time, archive.stat().st_mtime_ns)
+        self.assertEqual(before, len(self.actual_commands()), "archive inspection recompiled or linked source files")
+        supplied = self.root / "supplied.a"
+        shutil.copyfile(archive, supplied)
+        provider_bytes = supplied.read_bytes()
+        provider_time = supplied.stat().st_mtime_ns
+        (self.root / "vix.toml").write_text(manifest +
+            '[[targets]]\nname="provided"\nkind="static"\nartifact="supplied.a"\n')
+        imported = self.outputs(self.invoke("build", "provided", "-e", "disassembly"))
+        self.assertEqual([kind for kind, _ in imported], ["disassembly"])
+        self.assertIn("helper", imported[0][1].read_text())
+        self.assertEqual(imported, self.outputs(self.invoke("build", "provided", "-e", "disassembly")))
+        self.assertEqual(before, len(self.actual_commands()), "import inspection executed a compiler or linker")
+        self.assertEqual(provider_bytes, supplied.read_bytes())
+        self.assertEqual(provider_time, supplied.stat().st_mtime_ns, "inspection republished a provider's archive")
+
 
 if __name__ == "__main__":
     unittest.main()

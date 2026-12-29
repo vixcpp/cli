@@ -1846,6 +1846,8 @@ namespace vix::cli::project::native
           auto registration = test;
           registration.name = name;
           registration.target = targetName;
+          for (auto &reference : registration.artifactArguments)
+            reference.target = vix::engine::native::workspace_qualified_name(member.member, reference.target);
           registrations.push_back(std::move(registration));
           workingDirectories.emplace(targetName, member.root);
         }
@@ -1953,19 +1955,24 @@ namespace vix::cli::project::native
     if (backend.engine)
     {
       std::set<std::string> roots;
-      for (const auto *test : selected) roots.insert(test->target);
+      for (const auto *test : selected)
+      {
+        roots.insert(test->target);
+        for (const auto &reference : test->artifactArguments) roots.insert(reference.target);
+      }
       auto built = build_native_with_engine(root, std::nullopt, 0, preset, diagnosticMode,
           false, backend, hooks, roots);
       if (built.cancelled) { built.exitCode = 130; return built; }
       if (!built.success()) { built.exitCode = 2; return built; }
       for (const auto &artifact : built.artifacts)
-        if (roots.contains(artifact.target) && artifact.kind == TargetKind::executable)
-          artifacts.emplace(artifact.target, artifact.path);
+        if (roots.contains(artifact.target)) artifacts.emplace(artifact.target, artifact.path);
       if (artifacts.size() != roots.size())
-        return failure("registered test target has no executable artifact", 2, NativeDevelopmentErrorCode::artifact_unavailable);
+        return failure("registered test or artifact argument target has no available artifact", 2, NativeDevelopmentErrorCode::artifact_unavailable);
     }
     else
     {
+      if (std::any_of(selected.begin(), selected.end(), [](const auto *test) { return !test->artifactArguments.empty(); }))
+        return failure("test artifact arguments require the native Engine backend", 2, NativeDevelopmentErrorCode::invalid_test_registration);
       for (const auto *test : selected)
       {
         if (artifacts.contains(test->target)) continue;
@@ -2007,8 +2014,9 @@ namespace vix::cli::project::native
       taskIds.push_back(id.str());
       vix::engine::BuildTask task;
       task.id = taskIds.back();
-      auto argv = vix::engine::native::make_native_test_arguments(*selected[index], artifacts.at(selected[index]->target));
-      auto command = execution_command(std::move(argv),
+      auto invocation = vix::engine::native::resolve_native_test_invocation(*selected[index], artifacts.at(selected[index]->target), artifacts);
+      if (!invocation.valid()) return failure(std::move(invocation.issue), 2, NativeDevelopmentErrorCode::artifact_unavailable);
+      auto command = execution_command(std::move(invocation.arguments),
                                        workingDirectories.at(selected[index]->target), diagnosticMode,
                                        selected[index]->environment);
       task.command = std::move(command.argv);

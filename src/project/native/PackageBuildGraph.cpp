@@ -717,6 +717,10 @@ namespace vix::cli::project::native
     if (!result.valid()) return result;
     result.cmakeLists.reset();
     for (const auto &test : project.tests)
+      if (!test.artifactArguments.empty())
+        issue(result, PackageBuildGraphIssueCode::invalid_project, test.name + ".artifact-arguments",
+            "test artifact arguments require the native Engine backend; the CMake compatibility bridge cannot preserve them");
+    for (const auto &test : project.tests)
       if (test.kind != NativeTestKind::run)
         issue(result, PackageBuildGraphIssueCode::invalid_project, test.name + ".kind",
             (test.kind == NativeTestKind::compile_pass ? "compile-pass" : "compile-fail") +

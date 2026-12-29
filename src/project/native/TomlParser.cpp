@@ -507,6 +507,16 @@ namespace vix::cli::project::native
         if (test.timeout) item.insert("timeout-ms", static_cast<std::int64_t>(test.timeout->count()));
         if (test.expectedExitCode != 0) item.insert("expected-exit-code", test.expectedExitCode);
         if (!test.arguments.empty()) item.insert("arguments", string_array(test.arguments));
+        if (!test.artifactArguments.empty())
+        {
+          toml::array references;
+          for (const auto &reference : test.artifactArguments)
+          {
+            toml::table value; value.insert("position", static_cast<std::int64_t>(reference.position));
+            value.insert("target", reference.target); references.push_back(std::move(value));
+          }
+          item.insert("artifact-arguments", std::move(references));
+        }
         if (!test.runner.empty()) item.insert("runner", string_array(test.runner));
         if (!test.environment.empty())
         {

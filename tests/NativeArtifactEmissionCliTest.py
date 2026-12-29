@@ -93,6 +93,72 @@ class NativeArtifactEmission(unittest.TestCase):
         self.env["VIX_SELECTED_SDK_PREFIX"] = str(self.fixture / "invalid-sdk")
         self.assertIn("Selected native SDK metadata is unavailable", self.invoke("build", self.source.name, "-e=object", expected=1))
 
+    def test_native_test_artifact_arguments(self):
+        archive_log = self.fixture / "archiver.jsonl"
+        archiver = shutil.which("ar")
+        self.assertIsNotNone(archiver)
+        wrapper = self.fixture / "archiver with spaces"
+        wrapper.write_text("#!" + sys.executable + "\nimport os,sys,json\n" +
+            "with open(" + repr(str(archive_log)) + ", 'a') as stream: stream.write(json.dumps(sys.argv[1:])+'\\n')\n" +
+            "os.execv(" + repr(archiver) + ",[" + repr(archiver) + "]+sys.argv[1:])\n")
+        wrapper.chmod(0o700)
+        self.env["AR"] = str(wrapper)
+        def archive_calls():
+            return [args for args in map(json.loads, archive_log.read_text().splitlines())
+                if args and args[0] == "rcs"] if archive_log.exists() else []
+        for workspace in (False, True):
+            with self.subTest(workspace=workspace):
+                owner = self.root / "member space" if workspace else self.root
+                owner.mkdir(exist_ok=True)
+                marker = self.fixture / ("workspace test reached" if workspace else "project test reached")
+                (owner / "consumer.cpp").write_text('#include <cstdio>\n#include <cstring>\n'
+                    'int main(int argc,char**argv){if(argc!=8||std::strcmp(argv[1],"--artifacts")||*argv[7])return 10;'
+                    'for(int i=2;i<6;++i){auto*f=std::fopen(argv[i],"rb");if(!f)return 11;std::fclose(f);}'
+                    'auto*f=std::fopen(argv[6],"wb");if(!f)return 12;std::fputs("executed",f);std::fclose(f);return 0;}\n')
+                (owner / "fixture.cpp").write_text('int main(){return 41;}\n')
+                (owner / "unit.cpp").write_text('int answer(){return 41;}\n')
+                targets = ('format=2\n[project]\nname="artifact-arguments"\n'
+                    '[[targets]]\nname="app"\nkind="executable"\nsources=["consumer.cpp"]\ndefault-build=false\n'
+                    '[[targets]]\nname="fixture"\nkind="executable"\nsources=["fixture.cpp"]\ndefault-build=false\n'
+                    '[[targets]]\nname="archive"\nkind="static"\nsources=["unit.cpp"]\ndefault-build=false\n'
+                    '[[targets]]\nname="shared"\nkind="shared"\nsources=["unit.cpp"]\ndefault-build=false\n')
+                if workspace:
+                    (self.root / "vix.toml").write_text('format=2\n[project]\nname="workspace"\n'
+                        '[[workspace.members]]\nname="part"\npath="member space"\n')
+                manifest = owner / "vix.toml"
+                manifest.write_text(targets)
+                target_name = "part::archive" if workspace else "archive"
+                archive = self.outputs(self.invoke("build", target_name, "-e", "artifact"))[0][1]
+                vendor = owner / "vendor"
+                vendor.mkdir(exist_ok=True)
+                shutil.copyfile(archive, vendor / "payload.data")
+                declaration = ('[[targets]]\nname="imported"\nkind="static"\nartifact="vendor/payload.data"\n'
+                    '[[tests]]\nname="consume"\ntarget="app"\narguments=' + json.dumps(["--artifacts", str(marker), ""]) + '\n'
+                    'artifact-arguments=[{position=1,target="fixture"},{position=2,target="archive"},'
+                    '{position=3,target="shared"},{position=4,target="imported"}]\n')
+                manifest.write_text(targets + declaration)
+                marker.unlink(missing_ok=True)
+                self.assertIn("1 passed, 0 failed", self.invoke("test", "--diagnostics=off"))
+                self.assertEqual(marker.read_text(), "executed")
+                before = len(self.actual_commands())
+                archived_before = len(archive_calls())
+                self.assertGreater(archived_before, 0, "fixture did not observe an actual archive operation")
+                marker.unlink()
+                warm_output = self.invoke("test", "--diagnostics=off")
+                self.assertIn("1 passed, 0 failed", warm_output)
+                self.assertEqual(marker.read_text(), "executed")
+                self.assertEqual(len(self.actual_commands()), before, "warm test preparation repeated compiler or linker work")
+                self.assertEqual(len(archive_calls()), archived_before, "warm test preparation repeated archiver work")
+                marker.unlink()
+                manifest.write_text((targets + declaration).replace('position=4', 'position=3'))
+                self.assertIn("distinct", self.invoke("test", "--diagnostics=off", expected=2))
+                self.assertFalse(marker.exists(), "invalid bindings executed a stale consumer")
+                self.assertEqual(len(self.actual_commands()), before)
+                manifest.write_text(targets + declaration)
+                (owner / "fixture.cpp").write_text('#error artifact_fixture_rejected\n')
+                self.assertIn("artifact_fixture_rejected", self.invoke("test", "--diagnostics=off", expected=2))
+                self.assertFalse(marker.exists(), "failed fixture build executed a stale consumer")
+
     def test_native_artifact_path_definitions(self):
         self.source.write_text('#include <cstdio>\nint main(){auto*f=std::fopen(HELPER_PATH,"rb");'
             'if(!f)return 21;std::fclose(f);std::puts(HELPER_PATH);return 0;}\n')

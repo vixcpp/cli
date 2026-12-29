@@ -124,6 +124,13 @@ namespace
     const auto unprojected = generate_package_build_graph(*appManifest.value, unresolvedProjection, vix::engine::SanitizerMode::None);
     assert(!unprojected.valid() && !unprojected.cmakeLists &&
         unprojected.issues.front().message.find("unresolved local target uses") != std::string::npos);
+    auto artifactTestProject = *appManifest.value;
+    artifactTestProject.format = 2;
+    artifactTestProject.tests = {{"consume", "app"}};
+    artifactTestProject.tests.front().artifactArguments = {{0, "app"}};
+    const auto rejectedTestProjection = generate_package_build_graph(artifactTestProject, neutral, vix::engine::SanitizerMode::None);
+    assert(!rejectedTestProjection.valid() && !rejectedTestProjection.cmakeLists &&
+        rejectedTestProjection.issues.front().message.find("test artifact arguments") != std::string::npos);
     auto pathProjection = neutral;
     pathProjection.resolvedTargets.front().target.pathDefinitions = {{UsageVisibility::private_, "SOURCE_PATH", "", ".", ""}};
     const auto rejectedPathProjection = generate_package_build_graph(*appManifest.value, pathProjection, vix::engine::SanitizerMode::None);

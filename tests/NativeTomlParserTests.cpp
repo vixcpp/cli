@@ -484,6 +484,7 @@ visibility="private"
   testProject.tests.front().timeout = std::chrono::milliseconds{1500};
   testProject.tests.front().expectedExitCode = 17;
   testProject.tests.front().runner = {"runner with spaces", "literal;$<CONFIG>", ""};
+  testProject.tests.front().artifactArguments = {{2, "app"}, {0, "app"}};
   testProject.targets.front().systemRequirements = {{UsageVisibility::private_, SystemRequirementKind::threads},
       {UsageVisibility::private_, SystemRequirementKind::math}};
   NativeCompileOptions compileOptions;
@@ -523,6 +524,10 @@ visibility="private"
   assert(testRoundTrip.value->tests.front().timeout == testProject.tests.front().timeout);
   assert(testRoundTrip.value->tests.front().expectedExitCode == 17);
   assert(testRoundTrip.value->tests.front().runner == testProject.tests.front().runner);
+  assert(testRoundTrip.value->tests.front().artifactArguments.size() == 2);
+  assert(testRoundTrip.value->tests.front().artifactArguments[0].position == 2 &&
+      testRoundTrip.value->tests.front().artifactArguments[1].position == 0 &&
+      testRoundTrip.value->tests.front().artifactArguments[0].target == "app");
   assert(testRoundTrip.value->targets.front().systemRequirements.size() == 2);
   assert(testRoundTrip.value->targets.front().systemRequirements.front().visibility == UsageVisibility::private_);
   assert(testRoundTrip.value->targets.front().systemRequirements.front().kind == SystemRequirementKind::threads);
@@ -582,6 +587,7 @@ visibility="private"
   negativeProject.targets.front().sourceGroups.clear(); // This registration checks one unconditional source.
   negativeProject.tests.front().kind = NativeTestKind::compile_fail;
   negativeProject.tests.front().arguments.clear();
+  negativeProject.tests.front().artifactArguments.clear();
   negativeProject.tests.front().expectedDiagnostic = "literal marker";
   negativeProject.tests.front().expectedExitCode = 0; // Omitted means any ordinary nonzero exit.
   const auto negativeSerialized = serialize_native_manifest(negativeProject);

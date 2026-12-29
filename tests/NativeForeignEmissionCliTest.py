@@ -1,6 +1,7 @@
 """Exercise real foreign intermediate formats through preconfigured Clang drivers."""
 import hashlib
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -36,7 +37,7 @@ class NativeForeignEmission(unittest.TestCase):
                     self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                     return result.stdout + result.stderr
                 def outputs(text):
-                    categories = {"preprocessed", "assembly", "object", "artifact", "dependencies"}
+                    categories = {"preprocessed", "assembly", "object", "artifact", "dependencies", "disassembly"}
                     return [(kind, Path(path)) for line in text.splitlines() if ": " in line
                             for kind, path in [line.split(": ", 1)] if kind in categories]
                 for emission in ("artifact", "all", "disassembly", "link-map"):
@@ -61,6 +62,21 @@ class NativeForeignEmission(unittest.TestCase):
                 scalar = outputs(invoke("build", source.name, "-p", triple, "-e", "object", "-o", str(destination)))
                 self.assertEqual(scalar, [("object", destination)])
                 self.assertTrue(destination.read_bytes().startswith(magic))
+                if shutil.which("llvm-objdump", path=env.get("PATH")):
+                    inspection_args = (source.name, "--platform=" + triple, "-e", "object,disassembly")
+                    inspected = outputs(invoke(*inspection_args))
+                    self.assertEqual({kind for kind, _ in inspected}, {"object", "disassembly"})
+                    report = next(path for kind, path in inspected if kind == "disassembly")
+                    report_text = report.read_text()
+                    self.assertIn("Disassembly of section", report_text)
+                    self.assertTrue("41" in report_text or "0x29" in report_text)
+                    report_time = report.stat().st_mtime_ns
+                    self.assertEqual(inspected, outputs(invoke(*inspection_args)))
+                    self.assertEqual(report_time, report.stat().st_mtime_ns)
+                else:
+                    unavailable = invoke(source.name, "--platform=" + triple, "-e", "object,disassembly", expected=2)
+                    self.assertIn("llvm-objdump", unavailable)
+                    self.assertEqual(outputs(unavailable), [])
                 self.assertFalse((root / ".vix").exists(), "standalone emission contaminated its sources")
                 (root / "unit.c").write_text("#ifndef CLI_FOREIGN\n#error target argument missing\n#endif\nint value(void){return 41;}\n")
                 source.write_text("#ifndef CLI_FOREIGN\n#error target argument missing\n#endif\nint main(){return 41;}\n")
@@ -73,6 +89,20 @@ class NativeForeignEmission(unittest.TestCase):
                 native_times = [path.stat().st_mtime_ns for _, path in native]
                 self.assertEqual(native, outputs(invoke(*native_args)))
                 self.assertEqual(native_times, [path.stat().st_mtime_ns for _, path in native])
+                if shutil.which("llvm-objdump", path=env.get("PATH")):
+                    inspected_native_args = native_args[:-1] + ("object,disassembly",)
+                    inspected_native = outputs(invoke(*inspected_native_args))
+                    self.assertEqual([kind for kind, _ in inspected_native].count("object"), 2)
+                    self.assertEqual([kind for kind, _ in inspected_native].count("disassembly"), 2)
+                    self.assertNotIn("artifact", [kind for kind, _ in inspected_native])
+                    self.assertTrue(all("Disassembly" in path.read_text() for kind, path in inspected_native if kind == "disassembly"))
+                    inspection_times = [(path, path.stat().st_mtime_ns) for _, path in inspected_native]
+                    self.assertEqual(inspected_native, outputs(invoke(*inspected_native_args)))
+                    self.assertEqual(inspection_times, [(path, path.stat().st_mtime_ns) for _, path in inspected_native])
+                else:
+                    unavailable = invoke(*(native_args[:-1] + ("object,disassembly",)), expected=2)
+                    self.assertIn("llvm-objdump", unavailable)
+                    self.assertEqual(outputs(unavailable), [])
                 sdk = fixture / "host SDK"
                 (sdk / "include").mkdir(parents=True)
                 env["VIX_SELECTED_SDK_PREFIX"] = str(sdk)

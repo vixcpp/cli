@@ -72,17 +72,22 @@ Standalone cross builds require explicit `-e/--emit`. Target artifacts are
 never automatically executed. Workspace source conditions use target facts;
 generators declared as host tools use a separate host context (`HOST_CXX`,
 `HOST_CC`, `HOST_AR`). Explicit sysroot overrides, cross-target SDK usage,
-shared-library imports and disassembly still require further backend support.
+shared-library imports still require further backend support.
 External CMake projects retain their own toolchain configuration.
 
-Non-Linux triples currently support intermediate-only `preprocessed`,
-`assembly`, `object` and `dependencies` emission with GNU-compatible drivers.
+Non-Linux triples support `preprocessed`, `assembly`, `object` and `dependencies`
+emission with GNU-compatible drivers. macOS, Android and WASI static targets
+also support archive publication (`artifact` and `all`). Explicit `AR` wins;
+otherwise these archives require `llvm-ar` beside the configured compiler or on
+its selected `PATH`.
 Linux-hosted Clang tests cover COFF, Mach-O, Android ELF and WebAssembly outputs.
 The compiler must already select the declared target (for example through its
 configured target-prefixed executable name). Standard-library/SDK identity is
-left unknown; Vix does not provide a target SDK. Final artifacts, `all`, link
-maps, disassembly, sanitizers and IPO require further backend support. These
-cross builds do not qualify native MSVC, Apple Clang, Android or WASI execution.
+left unknown; Vix does not provide a target SDK. Executable/shared-library links
+for these targets, Windows final artifacts, link maps, sanitizers and IPO require
+further backend support. Cross disassembly uses compatible `llvm-objdump` for
+objects, archives, static imports and supported Linux cross-linked artifacts.
+These cross builds do not qualify native MSVC, Apple Clang, Android or WASI execution.
 
 Format 2 also supports flat local workspaces through `[[workspace.members]]`
 with `name` and relative `path`, and cross-member `[[targets.local-uses]]` with

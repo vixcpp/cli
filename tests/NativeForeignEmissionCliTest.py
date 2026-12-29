@@ -26,7 +26,7 @@ class NativeForeignEmission(unittest.TestCase):
                 cxx = tools / (triple + "-clang++")
                 cc = tools / (triple + "-clang")
                 cxx.symlink_to(CLANG); cc.symlink_to(CLANG)
-                env = dict(os.environ, CXX=str(cxx), CC=str(cc), CXXFLAGS="", CFLAGS="", CPPFLAGS="", LDFLAGS="",
+                env = dict(os.environ, CXX=str(cxx), CC=str(cc), CXXFLAGS="", CFLAGS="", CPPFLAGS="", LDFLAGS="", AR="",
                            HOME=str(fixture / "home"), XDG_CACHE_HOME=str(fixture / "cache"), NO_COLOR="1")
                 for name in ("VIX_SELECTED_SDK_PREFIX", "VIX_NATIVE_ENGINE_PLANNER", "CPATH", "CPLUS_INCLUDE_PATH", "C_INCLUDE_PATH", "VIX_REGISTRY_TOKEN"):
                     env.pop(name, None)
@@ -110,9 +110,43 @@ class NativeForeignEmission(unittest.TestCase):
                 self.assertIn("SDK", rejected_sdk)
                 self.assertEqual(outputs(rejected_sdk), [])
                 env.pop("VIX_SELECTED_SDK_PREFIX")
-                rejected = invoke("build", "core", "-p", triple, "-e", "artifact", expected=2)
-                self.assertIn("intermediate-only", rejected)
-                self.assertEqual(outputs(rejected), [])
+                archive_args = native_args[:-1] + ("artifact",)
+                if triple.startswith("x86_64-pc-windows"):
+                    rejected = invoke(*archive_args, expected=2)
+                    self.assertIn("intermediate-only", rejected)
+                    self.assertEqual(outputs(rejected), [])
+                elif not shutil.which("llvm-ar"):
+                    unavailable = invoke(*archive_args, expected=2)
+                    self.assertIn("archiver", unavailable)
+                    self.assertEqual(outputs(unavailable), [])
+                else:
+                    published = outputs(invoke(*archive_args))
+                    self.assertEqual([kind for kind, _ in published], ["artifact"])
+                    archive = published[0][1]
+                    self.assertTrue(archive.read_bytes().startswith(b"!<arch>\n"))
+                    stamp = archive.stat().st_mtime_ns
+                    self.assertEqual(published, outputs(invoke(*archive_args)))
+                    self.assertEqual(archive.stat().st_mtime_ns, stamp, "warm foreign build republished its archive")
+                    all_outputs = outputs(invoke(*(native_args[:-1] + ("all",))))
+                    for kind, count in (("preprocessed", 2), ("assembly", 2), ("object", 2), ("artifact", 1)):
+                        self.assertEqual([category for category, _ in all_outputs].count(kind), count)
+                    self.assertEqual(archive.stat().st_mtime_ns, stamp, "compiler inspection outputs republished an unchanged archive")
+                    if shutil.which("llvm-objdump"):
+                        inspected = outputs(invoke(*(native_args[:-1] + ("disassembly",))))
+                        self.assertEqual([kind for kind, _ in inspected], ["disassembly"])
+                        self.assertIn("Disassembly of section", inspected[0][1].read_text())
+                        self.assertEqual(archive.stat().st_mtime_ns, stamp)
+                        supplied = root / "supplied archive.a"
+                        shutil.copyfile(archive, supplied)
+                        provider_bytes, provider_stamp = supplied.read_bytes(), supplied.stat().st_mtime_ns
+                        with (root / "vix.toml").open("a") as manifest:
+                            manifest.write('[[targets]]\nname="provided"\nkind="static"\nartifact="supplied archive.a"\n')
+                        imported = outputs(invoke("build", "provided", "-p", triple, "-e", "disassembly"))
+                        self.assertEqual([kind for kind, _ in imported], ["disassembly"])
+                        self.assertIn("Disassembly of section", imported[0][1].read_text())
+                        self.assertEqual(provider_bytes, supplied.read_bytes())
+                        self.assertEqual(provider_stamp, supplied.stat().st_mtime_ns)
+
 
 
 if __name__ == "__main__":

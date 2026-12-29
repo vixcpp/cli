@@ -124,6 +124,11 @@ namespace
     const auto unprojected = generate_package_build_graph(*appManifest.value, unresolvedProjection, vix::engine::SanitizerMode::None);
     assert(!unprojected.valid() && !unprojected.cmakeLists &&
         unprojected.issues.front().message.find("unresolved local target uses") != std::string::npos);
+    auto pathProjection = neutral;
+    pathProjection.resolvedTargets.front().target.pathDefinitions = {{UsageVisibility::private_, "SOURCE_PATH", "", ".", ""}};
+    const auto rejectedPathProjection = generate_package_build_graph(*appManifest.value, pathProjection, vix::engine::SanitizerMode::None);
+    assert(!rejectedPathProjection.valid() && !rejectedPathProjection.cmakeLists &&
+        rejectedPathProjection.issues.front().message.find("path-valued compilation definitions") != std::string::npos);
     const auto originalB = read(packageB / "vix.toml");
     auto workspacePackage = originalB;
     workspacePackage.replace(0, std::string{"format = 1"}.size(), "format = 2");
@@ -137,6 +142,22 @@ namespace
         return item.code == PackageBuildGraphIssueCode::invalid_native_package && item.message.find("workspace-aware") != std::string::npos;
       }));
     }
+    auto pathPackage = originalB;
+    pathPackage.replace(0, std::string{"format = 1"}.size(), "format = 2");
+    pathPackage += "\n[[targets.path-definitions]]\nname='FIXTURE_PATH'\ntarget='fixture'\nvisibility='public'\n"
+        "[[targets]]\nname='fixture'\nkind='static'\nsources=['src/b.cpp']\ndefault-build=false\n";
+    write(packageB / "vix.toml", pathPackage);
+    const auto boundPackage = resolve_package_build_graph(*appManifest.value, projectRoot, lock, materialized);
+    assert(boundPackage.valid());
+    const auto owner = std::find_if(boundPackage.resolvedTargets.begin(), boundPackage.resolvedTargets.end(), [&](const auto &entry) {
+      return entry.packageNodeId == b.id && entry.localName == "b_core";
+    });
+    const auto fixture = std::find_if(boundPackage.resolvedTargets.begin(), boundPackage.resolvedTargets.end(), [&](const auto &entry) {
+      return entry.packageNodeId == b.id && entry.localName == "fixture";
+    });
+    assert(owner != boundPackage.resolvedTargets.end() && fixture != boundPackage.resolvedTargets.end());
+    assert(owner->target.pathDefinitions.front().target == "fixture" &&
+        owner->resolvedArtifactTargets == std::vector<std::string>{fixture->buildName});
     write(packageB / "vix.toml", originalB);
     const auto graph = generate_package_build_graph(*appManifest.value, projectRoot, lock, materialized);
     assert(graph.valid() && graph.cmakeLists);

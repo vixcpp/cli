@@ -352,6 +352,19 @@ namespace vix::cli::project::native
           }
           item.insert("platform-requirements", std::move(groups));
         }
+        if (!target.pathDefinitions.empty())
+        {
+          toml::array definitions;
+          for (const auto &reference : target.pathDefinitions)
+          {
+            toml::table value; value.insert("name", reference.name);
+            if (!reference.target.empty()) value.insert("target", reference.target);
+            if (!reference.source.empty()) value.insert("source", reference.source);
+            if (!reference.tool.empty()) value.insert("tool", reference.tool);
+            value.insert("visibility", visibility_name(reference.visibility)); definitions.push_back(std::move(value));
+          }
+          item.insert("path-definitions", std::move(definitions));
+        }
         if (target.runtime)
         {
           toml::table runtime; runtime.insert("name", target.runtime->name);

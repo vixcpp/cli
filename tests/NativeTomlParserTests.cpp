@@ -502,6 +502,10 @@ visibility="private"
       {UsageVisibility::private_, SystemRequirementKind::windows_crypto}, {UsageVisibility::private_, SystemRequirementKind::windows_advapi}};
   platformRequirements.compileRequirements = {{UsageVisibility::private_, compileOptions}};
   testProject.targets.front().platformRequirements = {platformRequirements};
+  testProject.targets.front().pathDefinitions = {
+      {UsageVisibility::private_, "SOURCE_PATH", "", ".", ""},
+      {UsageVisibility::private_, "COMPILER_PATH", "", "", "c++"},
+      {UsageVisibility::private_, "HELPER_PATH", "app", "", ""}};
   testProject.features = {{"network", {}, {"offline"}}, {"offline", {}, {}}};
   testProject.enabledFeatures = {"network"};
   testProject.targets.front().requiresFeatures = {"network"};
@@ -532,6 +536,10 @@ visibility="private"
   assert(headerRoundTrip.visibility == UsageVisibility::private_);
   assert(headerRoundTrip.input == "config.in" && headerRoundTrip.output == "public/config.hpp");
   assert(headerRoundTrip.values == testProject.targets.front().configuredHeaders.front().values);
+  const auto &pathDefinitions = testRoundTrip.value->targets.front().pathDefinitions;
+  assert(pathDefinitions.size() == 3 && pathDefinitions[0].source == "." && pathDefinitions[0].target.empty());
+  assert(pathDefinitions[1].tool == "c++" && pathDefinitions[1].visibility == UsageVisibility::private_);
+  assert(pathDefinitions[2].target == "app" && pathDefinitions[2].source.empty() && pathDefinitions[2].tool.empty());
   assert(testRoundTrip.value->targets.front().platformRequirements.size() == 1);
   const auto &platformRoundTrip = testRoundTrip.value->targets.front().platformRequirements.front();
   assert(platformRoundTrip.operatingSystems == platformRequirements.operatingSystems);

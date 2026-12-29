@@ -93,6 +93,30 @@ class NativeArtifactEmission(unittest.TestCase):
         self.env["VIX_SELECTED_SDK_PREFIX"] = str(self.fixture / "invalid-sdk")
         self.assertIn("Selected native SDK metadata is unavailable", self.invoke("build", self.source.name, "-e=object", expected=1))
 
+    def test_native_artifact_path_definitions(self):
+        self.source.write_text('#include <cstdio>\nint main(){auto*f=std::fopen(HELPER_PATH,"rb");'
+            'if(!f)return 21;std::fclose(f);std::puts(HELPER_PATH);return 0;}\n')
+        helper = self.root / "helper.cpp"
+        helper.write_text('int main(){return 41;}\n')
+        (self.root / "vix.toml").write_text('format=2\n[project]\nname="paths"\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main file.cpp"]\n'
+            'path-definitions=[{name="HELPER_PATH",target="helper",visibility="private"}]\n'
+            '[[targets]]\nname="helper"\nkind="executable"\nsources=["helper.cpp"]\ndefault-build=false\n')
+        self.invoke("build", "app", "-e", "object")
+        self.assertFalse(any("helper.cpp" in arg for args in self.actual_commands() for arg in args))
+        app = self.outputs(self.invoke("build", "app", "-e", "artifact"))[0][1]
+        helper_path = Path(subprocess.check_output([str(app)], cwd=self.root, text=True).strip())
+        self.assertEqual(subprocess.run([str(helper_path)]).returncode, 41)
+        before = len(self.actual_commands())
+        self.invoke("build", "app", "-e", "artifact")
+        self.assertEqual(len(self.actual_commands()), before)
+        app_bytes = app.read_bytes()
+        helper.write_text('int main(){return 42;}\n')
+        self.invoke("build", "app", "-e", "artifact")
+        self.assertEqual(subprocess.run([str(helper_path)]).returncode, 42)
+        self.assertEqual(app.read_bytes(), app_bytes)
+        self.assertFalse(any("main file.cpp" in arg for args in self.actual_commands()[before:] for arg in args))
+
     def test_native_release_assertions_and_compiler_constraints(self):
         self.source.write_text('#include <cassert>\nint main(){int count=0;assert(++count==1);return count==1?41:42;}\n')
         (self.root / "vix.toml").write_text('format=2\n[project]\nname="assertion-consumer"\n'

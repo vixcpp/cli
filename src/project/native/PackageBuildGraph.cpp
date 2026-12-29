@@ -629,6 +629,8 @@ namespace vix::cli::project::native
             resolved.resolvedUses.push_back({use.visibility, *to});
           }
         }
+        for (const auto &reference : target.pathDefinitions)
+          if (!reference.target.empty()) resolved.resolvedArtifactTargets.push_back(rootProject ? reference.target : scoped_target(nodeId, reference.target));
         result.resolvedTargets.push_back(std::move(resolved));
       }
     };
@@ -723,6 +725,7 @@ namespace vix::cli::project::native
     {
       const auto unsupported = [&]() -> std::string_view {
         const auto &target = entry.target;
+        if (!target.pathDefinitions.empty()) return "path-valued compilation definitions";
         if (target.hostTool || !target.generatedSources.empty() || !target.generatedIncludes.empty() ||
             !target.generatorUses.empty() || (entry.generation && !entry.generation->generators.empty())) return "native generators and host tools";
         if (!target.sourceGroups.empty()) return "platform source groups";

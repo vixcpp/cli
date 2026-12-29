@@ -46,6 +46,12 @@ executable. Dependency paths preserve symbolic-link lookup semantics. Missing
 or unreadable headers invalidate reuse, including previously empty headers.
 Direct-script cache format 8 requires a first rebuild of older cached scripts;
 existing cache contents are not deleted.
+On GNU-compatible POSIX toolchains, standalone cache identities also use
+Engine's observed compiler predefines. Script wrappers are freshly observed;
+ordinary compiler probe records are reused when their validated context matches.
+Probe metadata stays in the script cache and does not create build files beside
+the source. This observation does not establish a hermetic closure of arbitrary
+files or services used by a wrapper.
 
 ## Native manifests
 

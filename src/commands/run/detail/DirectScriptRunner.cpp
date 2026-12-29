@@ -27,6 +27,8 @@
 #include <vix/engine/Engine.hpp>
 #include <vix/engine/Process.hpp>
 #include <vix/engine/InterruptionScope.hpp>
+#include <vix/engine/NativeToolchain.hpp>
+#include <vix/engine/ContentHash.hpp>
 #include <vix/env/Get.hpp>
 #include <vix/env/Legacy.hpp>
 
@@ -634,6 +636,28 @@ namespace vix::commands::RunCommand::detail
       }
       fp.compilerVersion = compiler_version_string(compiler, opt, abs.parent_path(), fp.toolPreparationCancelled);
       fp.targetTriple = fp.toolPreparationCancelled ? "unknown" : compiler_target_triple(compiler, opt, abs.parent_path(), fp.toolPreparationCancelled);
+#ifndef _WIN32
+      if (!fp.toolPreparationCancelled)
+      {
+        vix::engine::InterruptionScope signals(true);
+        if (!signals.valid()) tools->linkerSelectionsComplete = false;
+        else
+        {
+          vix::engine::process::ObservationOptions observation;
+          observation.stopContext = &signals;
+          observation.pollStop = [](void *context) noexcept { return static_cast<vix::engine::InterruptionScope *>(context)->signal() != 0; };
+          const auto state = get_direct_scripts_cache_root(opt.localCache) / "toolchain-identities" /
+              vix::engine::sha256_hex(std::to_string(compiler.size()) + ":" + compiler + abs.parent_path().string());
+          const auto facts = vix::engine::native::native_toolchain_identity(abs.parent_path(), compiler,
+              &observation, vix::engine::native::NativeLanguage::cxx, nullptr, state, &toolFingerprints,
+              vix::engine::native::NativeToolchainProbeMode::compiler_only);
+          if (facts.compilerFamily == "unknown" || facts.predefinedMacrosIdentity.empty())
+            tools->linkerSelectionsComplete = false;
+          else fp.compilerEnvironment.push_back("compiler_predefines=" + facts.predefinedMacrosIdentity);
+          fp.toolPreparationCancelled = signals.signal() != 0;
+        }
+      }
+#endif
 
       fp.cppStandard = detect_cpp_standard(probe, opt);
       fp.buildMode = direct_build_mode_string(opt);

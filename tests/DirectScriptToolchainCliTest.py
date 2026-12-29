@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import shutil
+import shlex
 import signal
 import time
 import subprocess
@@ -28,7 +29,8 @@ class DirectScriptToolchain(unittest.TestCase):
                         NO_COLOR="1", VIX_TEST_RELAY_LOG=str(self.log))
         for name in ("VIX_SELECTED_SDK_PREFIX", "VIX_REGISTRY_TOKEN", "CXXFLAGS", "CPPFLAGS", "CFLAGS", "LDFLAGS",
                      "CPATH", "CPLUS_INCLUDE_PATH", "C_INCLUDE_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
-                     "VIX_TEST_RELAY_REPLACE_AFTER_COMPILE", "VIX_TEST_RELAY_REPLACE_AFTER_QUERY", "VIX_TEST_RELAY_DELAY_QUERY"):
+                     "VIX_TEST_RELAY_REPLACE_AFTER_COMPILE", "VIX_TEST_RELAY_REPLACE_AFTER_QUERY", "VIX_TEST_RELAY_DELAY_QUERY",
+                     "VIX_NATIVE_WRAPPER_VALUE"):
             self.env.pop(name, None)
 
     def replace(self, marker):
@@ -124,6 +126,19 @@ class DirectScriptToolchain(unittest.TestCase):
         self.assertEqual(len(self.compilations()), failed_count + 1)
         self.replace("B")
         self.run_script(value=42)
+
+    def test_observed_wrapper_macros_participate_in_script_identity(self):
+        self.compiler.write_text('#!/bin/sh\nexec ' + shlex.quote(RELAY) +
+                                 ' "-DWRAPPER_VALUE=${VIX_NATIVE_WRAPPER_VALUE:-41}" "$@"\n')
+        self.source.write_text('#include <cstdio>\nint main(){std::printf("%d\\n",WRAPPER_VALUE);}\n')
+        for value in (41, 42, 41, 42):
+            self.env["VIX_NATIVE_WRAPPER_VALUE"] = str(value)
+            self.run_script(value=value)
+            before = len(self.compilations())
+            self.run_script(value=value)
+            self.assertEqual(len(self.compilations()), before, "unchanged wrapper settings repeated compilation")
+        self.assertEqual(len(self.compilations()), 2, "verified wrapper A/B contexts were not reused")
+        self.assertFalse((self.root / ".vix").exists(), "compiler probe state polluted the source directory")
 
     def test_system_headers_remain_observed_cache_inputs(self):
         sdk = self.root / "SDK system headers"

@@ -1,6 +1,7 @@
 #include <vix/cli/project/native/TomlParser.hpp>
 
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -384,11 +385,16 @@ target = "core-test"
     const auto invalidSerialized = serialize_native_manifest(invalid);
     assert(!invalidSerialized.valid());
 
-    const auto root = std::filesystem::temp_directory_path() / "vix-native-manifest-writer-test";
+    std::filesystem::path root;
     std::error_code error;
-    std::filesystem::remove_all(root, error);
-    std::filesystem::create_directories(root, error);
-    assert(!error);
+    for (unsigned attempt = 0; attempt < 100 && root.empty(); ++attempt)
+    {
+      const auto candidate = std::filesystem::temp_directory_path() / ("vix-native-manifest-writer-test-" +
+          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(attempt));
+      if (std::filesystem::create_directory(candidate, error)) root = candidate;
+      else assert(!error || error == std::errc::file_exists);
+    }
+    assert(!root.empty());
     const auto path = root / "vix.toml";
     { std::ofstream sentinel(path, std::ios::binary); sentinel << "old-content\n"; }
     const auto rejected = write_native_manifest_atomic(path, invalid);
@@ -486,7 +492,7 @@ visibility="private"
   testProject.tests.front().runner = {"runner with spaces", "literal;$<CONFIG>", ""};
   testProject.tests.front().artifactArguments = {{2, "app"}, {0, "app"}};
   testProject.targets.front().systemRequirements = {{UsageVisibility::private_, SystemRequirementKind::threads},
-      {UsageVisibility::private_, SystemRequirementKind::math}};
+      {UsageVisibility::private_, SystemRequirementKind::math}, {UsageVisibility::private_, SystemRequirementKind::apple_framework, "Foundation"}};
   NativeCompileOptions compileOptions;
   compileOptions.exceptions = false; compileOptions.rtti = true; compileOptions.pic = false;
   compileOptions.warnings = NativeWarningMode::strict; compileOptions.warningsAsErrors = false; compileOptions.assertions = true;
@@ -528,10 +534,12 @@ visibility="private"
   assert(testRoundTrip.value->tests.front().artifactArguments[0].position == 2 &&
       testRoundTrip.value->tests.front().artifactArguments[1].position == 0 &&
       testRoundTrip.value->tests.front().artifactArguments[0].target == "app");
-  assert(testRoundTrip.value->targets.front().systemRequirements.size() == 2);
+  assert(testRoundTrip.value->targets.front().systemRequirements.size() == 3);
   assert(testRoundTrip.value->targets.front().systemRequirements.front().visibility == UsageVisibility::private_);
   assert(testRoundTrip.value->targets.front().systemRequirements.front().kind == SystemRequirementKind::threads);
-  assert(testRoundTrip.value->targets.front().systemRequirements.back().kind == SystemRequirementKind::math);
+  assert(testRoundTrip.value->targets.front().systemRequirements[1].kind == SystemRequirementKind::math);
+  assert(testRoundTrip.value->targets.front().systemRequirements.back().kind == SystemRequirementKind::apple_framework &&
+      testRoundTrip.value->targets.front().systemRequirements.back().name == "Foundation");
   assert(testRoundTrip.value->targets.front().compileRequirements.size() == 1);
   const auto &compileRoundTrip = testRoundTrip.value->targets.front().compileRequirements.front();
   assert(compileRoundTrip.visibility == UsageVisibility::private_);

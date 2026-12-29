@@ -102,14 +102,19 @@ class NativeAppleToolchain(unittest.TestCase):
                         "install-name: '/usr/lib/libSystem.dylib'\nexports:\n"
                         "  - targets: [ x86_64-macos, arm64-macos ]\n    symbols: [ _sdk_value ]\n...\n")
                 sdk_stub.write_text(stub)
+                framework = sdk / "System/Library/Frameworks/Fixture.framework/Fixture.tbd"
+                framework.parent.mkdir(parents=True)
+                framework.write_text("--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos, arm64-macos ]\n"
+                    "install-name: '/System/Library/Frameworks/Fixture.framework/Fixture'\nexports:\n"
+                    "  - targets: [ x86_64-macos, arm64-macos ]\n    symbols: [ _framework_value ]\n...\n")
                 c_driver = tools / "selected C compiler"
                 c_driver.write_text(compiler.read_text().replace("tool=", "args=['--driver-mode=gcc',*args]\ntool=", 1))
                 c_driver.chmod(0o755)
                 env["CC"] = str(c_driver)
                 env["LDFLAGS"] = '-Wl,-fixup_chains -fuse-ld="' + str(linker) + '"'
                 (root / "vix.toml").write_text('format=2\n[project]\nname="sdk-consumer"\n'
-                    '[[targets]]\nname="app"\nkind="executable"\nsources=["main.c"]\n')
-                (root / "main.c").write_text('int sdk_value(void);int main(void){return sdk_value();}\n')
+                    '[[targets]]\nname="app"\nkind="executable"\nsources=["main.c"]\nsystem={private=["framework:Fixture"]}\n')
+                (root / "main.c").write_text('int sdk_value(void);int framework_value(void);int main(void){return sdk_value()+framework_value();}\n')
                 sdk_args = ("-r", "--sysroot", str(sdk), "-e", "artifact")
                 sdk_outputs = outputs(invoke(*sdk_args))
                 sdk_binary = next(path for kind, path in sdk_outputs if kind == "artifact")

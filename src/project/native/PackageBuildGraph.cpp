@@ -259,6 +259,10 @@ namespace vix::cli::project::native
         else if (requirement.kind == SystemRequirementKind::math)
           out << "if (UNIX)\n  target_link_libraries(" << generatedName << " " << visibility_name(requirement.visibility)
               << " m)\nendif()\n";
+        else if (requirement.kind == SystemRequirementKind::apple_framework)
+          out << "if (NOT APPLE)\n  message(FATAL_ERROR \"A framework system capability requires a macOS target\")\nendif()\n"
+              << "target_link_libraries(" << generatedName << " " << visibility_name(requirement.visibility)
+              << " " << bracket("-framework " + requirement.name) << ")\n";
         else
           out << "if (NOT WIN32)\n  message(FATAL_ERROR \"A Windows system capability requires a Windows target\")\nendif()\n"
               << "target_link_libraries(" << generatedName << " " << visibility_name(requirement.visibility)

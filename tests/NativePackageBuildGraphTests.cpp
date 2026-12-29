@@ -534,6 +534,12 @@ namespace
     assert(graph.cmakeLists->find("find_package(Threads REQUIRED)") != std::string::npos);
     assert(graph.cmakeLists->find("target_link_libraries(app PRIVATE Threads::Threads)") != std::string::npos);
     assert(graph.cmakeLists->find("if (UNIX)\n  target_link_libraries(app PRIVATE m)\nendif()") != std::string::npos);
+    auto frameworkProject = project;
+    frameworkProject.targets.front().systemRequirements.push_back({UsageVisibility::private_, SystemRequirementKind::apple_framework, "Foundation"});
+    const auto frameworkGraph = generate_package_build_graph(frameworkProject, root, lock, {});
+    assert(frameworkGraph.valid() && frameworkGraph.cmakeLists &&
+        frameworkGraph.cmakeLists->find("target_link_libraries(app PRIVATE [[-framework Foundation]])") != std::string::npos &&
+        frameworkGraph.cmakeLists->find("A framework system capability requires a macOS target") != std::string::npos);
     write(root / "CMakeLists.txt", *graph.cmakeLists);
     const auto build = temporary.path / "build";
     const auto run = [&](std::vector<std::string> arguments) {

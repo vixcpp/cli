@@ -162,7 +162,7 @@ namespace vix::cli::project::native
         {
           std::vector<std::string> values;
           for (const auto &requirement : target.systemRequirements)
-            if (requirement.visibility == visibility) values.emplace_back(to_string(requirement.kind));
+            if (requirement.visibility == visibility) values.emplace_back(to_string(requirement));
           if (!values.empty()) system.insert(visibility_name(visibility), string_array(values));
         }
         item.insert("system", std::move(system));

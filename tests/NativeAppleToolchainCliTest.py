@@ -78,6 +78,7 @@ class NativeAppleToolchain(unittest.TestCase):
                 header.write_text("#define VALUE 41\n"); os.utime(header, ns=times)
                 invoke("-r", "-e", "artifact")
                 self.assertEqual(binary.read_bytes(), original)
+
                 (root / "main.cpp").write_text('int missing_symbol();int main(){return missing_symbol();}\n')
                 failure = invoke("-r", "-e", "artifact", success=False)
                 self.assertIn("missing_symbol", failure)
@@ -89,6 +90,40 @@ class NativeAppleToolchain(unittest.TestCase):
                 self.assertNotEqual(next(path for kind, path in debug if kind == "artifact"), binary)
                 invoke("-r", "-e", "artifact")
                 self.assertEqual(binary.read_bytes(), original)
+
+                # A deliberately synthetic C SDK tests the frontend's actual
+                # sysroot and dependency-observation path, not Apple deployment.
+                root = fixture / "C SDK consumer"
+                root.mkdir()
+                sdk = fixture / "synthetic SDK"
+                (sdk / "usr/lib").mkdir(parents=True)
+                sdk_stub = sdk / "usr/lib/libSystem.tbd"
+                stub = ("--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos, arm64-macos ]\n"
+                        "install-name: '/usr/lib/libSystem.dylib'\nexports:\n"
+                        "  - targets: [ x86_64-macos, arm64-macos ]\n    symbols: [ _sdk_value ]\n...\n")
+                sdk_stub.write_text(stub)
+                c_driver = tools / "selected C compiler"
+                c_driver.write_text(compiler.read_text().replace("tool=", "args=['--driver-mode=gcc',*args]\ntool=", 1))
+                c_driver.chmod(0o755)
+                env["CC"] = str(c_driver)
+                env["LDFLAGS"] = '-Wl,-fixup_chains -fuse-ld="' + str(linker) + '"'
+                (root / "vix.toml").write_text('format=2\n[project]\nname="sdk-consumer"\n'
+                    '[[targets]]\nname="app"\nkind="executable"\nsources=["main.c"]\n')
+                (root / "main.c").write_text('int sdk_value(void);int main(void){return sdk_value();}\n')
+                sdk_args = ("-r", "--sysroot", str(sdk), "-e", "artifact")
+                sdk_outputs = outputs(invoke(*sdk_args))
+                sdk_binary = next(path for kind, path in sdk_outputs if kind == "artifact")
+                sdk_original, sdk_time = sdk_binary.read_bytes(), sdk_binary.stat().st_mtime_ns
+                self.assertEqual(int.from_bytes(sdk_original[4:8], "little"), cpu)
+                self.assertEqual(sdk_outputs, outputs(invoke(*sdk_args)))
+                self.assertEqual((sdk_binary.read_bytes(), sdk_binary.stat().st_mtime_ns), (sdk_original, sdk_time))
+                stub_times = (sdk_stub.stat().st_atime_ns, sdk_stub.stat().st_mtime_ns)
+                sdk_stub.write_text(stub.replace("_sdk_value", "_bad_value")); os.utime(sdk_stub, ns=stub_times)
+                self.assertIn("sdk_value", invoke(*sdk_args, success=False))
+                self.assertEqual(sdk_binary.read_bytes(), sdk_original)
+                sdk_stub.write_text(stub); os.utime(sdk_stub, ns=stub_times)
+                invoke(*sdk_args)
+                self.assertEqual(sdk_binary.read_bytes(), sdk_original)
 
 
 if __name__ == "__main__":

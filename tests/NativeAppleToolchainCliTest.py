@@ -100,8 +100,18 @@ class NativeAppleToolchain(unittest.TestCase):
                 sdk_stub = sdk / "usr/lib/libSystem.tbd"
                 stub = ("--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos, arm64-macos ]\n"
                         "install-name: '/usr/lib/libSystem.dylib'\nexports:\n"
-                        "  - targets: [ x86_64-macos, arm64-macos ]\n    symbols: [ _sdk_value ]\n...\n")
+                        "  - targets: [ x86_64-macos, arm64-macos ]\n    symbols: [ _sdk_value ]\n"
+                        "reexported-libraries:\n  - targets: [ x86_64-macos, arm64-macos ]\n"
+                        "    libraries: [ '/usr/lib/libembedded.dylib' ]\n"
+                        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos, arm64-macos ]\n"
+                        "install-name: '/usr/lib/libembedded.dylib'\nexports:\n"
+                        "  - targets: [ x86_64-macos, arm64-macos ]\n    symbols: [ _embedded ]\n...\n")
                 sdk_stub.write_text(stub)
+                embedded_stub = sdk / "usr/lib/libembedded.tbd"
+                external_embedded = ("--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos, arm64-macos ]\n"
+                                     "install-name: '/usr/lib/libembedded.dylib'\nexports:\n"
+                                     "  - targets: [ x86_64-macos, arm64-macos ]\n    symbols: [ _embedded ]\n...\n")
+                embedded_stub.write_text(external_embedded)
                 framework = sdk / "System/Library/Frameworks/Fixture.framework/Fixture.tbd"
                 framework.parent.mkdir(parents=True)
                 framework.write_text("--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos, arm64-macos ]\n"
@@ -114,7 +124,7 @@ class NativeAppleToolchain(unittest.TestCase):
                 env["LDFLAGS"] = '-Wl,-fixup_chains -fuse-ld="' + str(linker) + '"'
                 (root / "vix.toml").write_text('format=2\n[project]\nname="sdk-consumer"\n'
                     '[[targets]]\nname="app"\nkind="executable"\nsources=["main.c"]\nsystem={private=["framework:Fixture"]}\n')
-                (root / "main.c").write_text('int sdk_value(void);int framework_value(void);int main(void){return sdk_value()+framework_value();}\n')
+                (root / "main.c").write_text('int sdk_value(void);int embedded(void);int framework_value(void);int main(void){return sdk_value()+embedded()+framework_value();}\n')
                 sdk_args = ("-r", "--sysroot", str(sdk), "-e", "artifact")
                 sdk_outputs = outputs(invoke(*sdk_args))
                 sdk_binary = next(path for kind, path in sdk_outputs if kind == "artifact")
@@ -127,6 +137,14 @@ class NativeAppleToolchain(unittest.TestCase):
                 self.assertIn("sdk_value", invoke(*sdk_args, success=False))
                 self.assertEqual(sdk_binary.read_bytes(), sdk_original)
                 sdk_stub.write_text(stub); os.utime(sdk_stub, ns=stub_times)
+                invoke(*sdk_args)
+                self.assertEqual(sdk_binary.read_bytes(), sdk_original)
+                embedded_times = (embedded_stub.stat().st_atime_ns, embedded_stub.stat().st_mtime_ns)
+                embedded_stub.write_text(external_embedded.replace("_embedded", "_missingx"))
+                os.utime(embedded_stub, ns=embedded_times)
+                self.assertIn("embedded", invoke(*sdk_args, success=False))
+                self.assertEqual(sdk_binary.read_bytes(), sdk_original)
+                embedded_stub.write_text(external_embedded); os.utime(embedded_stub, ns=embedded_times)
                 invoke(*sdk_args)
                 self.assertEqual(sdk_binary.read_bytes(), sdk_original)
                 ordered_sdk_args = (*sdk_args, "-l", "-Wl,-search_dylibs_first,-search_paths_first")

@@ -129,6 +129,14 @@ class NativeAppleToolchain(unittest.TestCase):
                 sdk_stub.write_text(stub); os.utime(sdk_stub, ns=stub_times)
                 invoke(*sdk_args)
                 self.assertEqual(sdk_binary.read_bytes(), sdk_original)
+                ordered_sdk_args = (*sdk_args, "-l", "-Wl,-search_dylibs_first,-search_paths_first")
+                ordered_outputs = outputs(invoke(*ordered_sdk_args))
+                self.assertEqual([kind for kind, _ in ordered_outputs], ["artifact"])
+                ordered_binary = ordered_outputs[0][1]
+                self.assertEqual(int.from_bytes(ordered_binary.read_bytes()[4:8], "little"), cpu)
+                ordered_time = ordered_binary.stat().st_mtime_ns
+                self.assertEqual(ordered_outputs, outputs(invoke(*ordered_sdk_args)))
+                self.assertEqual(ordered_binary.stat().st_mtime_ns, ordered_time)
 
 
 if __name__ == "__main__":

@@ -1299,8 +1299,12 @@ namespace vix::cli::project::native
       if (backend.verified->project.format == 1 && !std::any_of(backend.verified->graph.resolvedTargets.begin(),
           backend.verified->graph.resolvedTargets.end(), [](const auto &entry) { return entry.projectFormat >= 2; }))
       { languages.c = false; languages.cxx = true; } // Preserve format 1's C++ backend contract.
-      const bool androidLink = sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::android && languages.linkRequired;
-      const auto probeMode = foreignIntermediate && !androidLink ? vix::engine::native::NativeToolchainProbeMode::compiler_only :
+      const bool targetRuntimeLink = (sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::android ||
+          sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::wasi) && languages.linkRequired;
+      const bool runtimeFreeWasi = sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::wasi &&
+          vix::engine::native::native_disables_default_libraries(controls ? *controls : defaultControls,
+              vix::engine::split_compile_command(vix::engine::native::native_environment_value(nullptr, "LDFLAGS").value_or("")));
+      const auto probeMode = foreignIntermediate && (!targetRuntimeLink || runtimeFreeWasi) ? vix::engine::native::NativeToolchainProbeMode::compiler_only :
           vix::engine::native::NativeToolchainProbeMode::standard_library;
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
       vix::engine::InputFingerprintSession compilerInputs;
@@ -1315,8 +1319,10 @@ namespace vix::cli::project::native
       }
       if (!sysroot.empty() && toolchain.compilerFamily == "unknown")
         return failure("cannot qualify the selected native sysroot, compiler or target headers", 2, NativeDevelopmentErrorCode::build_failure);
-      if (androidLink && toolchain.compilerFamily == "unknown")
-        return failure("Android target SDK headers or compiler facts could not be observed; intermediate-only emission does not establish final-link support", 2,
+      if (targetRuntimeLink && !runtimeFreeWasi && toolchain.compilerFamily == "unknown")
+        return failure(sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::android ?
+            "Android target SDK headers or compiler facts could not be observed; intermediate-only emission does not establish final-link support" :
+            "WASI target SDK headers or compiler facts could not be observed; compiler-only emission does not establish final-link support", 2,
             NativeDevelopmentErrorCode::build_failure);
       if (toolchain.compilerFamily != "gcc" && toolchain.compilerFamily != "clang")
         return failure("cannot qualify native compiler " + toolchain.compilerPath +

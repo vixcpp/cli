@@ -42,7 +42,10 @@ class NativeForeignEmission(unittest.TestCase):
                             for kind, path in [line.split(": ", 1)] if kind in categories]
                 for emission in ("artifact", "all", "disassembly", "link-map"):
                     output = invoke("build", source.name, "-p", triple, "-e", emission, expected=2)
-                    self.assertIn("intermediate-only", output)
+                    if triple.startswith(("wasm", "aarch64-unknown-linux-android")):
+                        self.assertTrue(any(reason in output for reason in ("SDK", "runtime", "linker")), output)
+                    else:
+                        self.assertIn("intermediate-only", output)
                     self.assertEqual(outputs(output), [])
                 args = ("build", source.name, "-p", triple, "-e", "preprocessed,assembly,object,dependencies")
                 first = outputs(invoke(*args))

@@ -96,6 +96,22 @@ backend support.
 External CMake projects retain their own toolchain configuration; use their
 toolchain or `-m -DCMAKE_SYSROOT=PATH` rather than native `--sysroot`.
 
+WASI core-module targets can publish `.wasm` artifacts using an installed,
+compatible driver/linker and explicit target configuration. The native graph
+supports C/C++ static dependencies, profiles, warm reuse, link maps and standalone
+emission. `-l -nostdlib` (or inherited `LDFLAGS`) explicitly suppresses the driver's
+default libraries; the sources and declared dependencies must then supply the
+entry point and every required symbol. This is not an SDK or runtime substitute.
+For example, preconfigured `wasm32-wasi-clang`/`wasm32-wasi-clang++` drivers can use:
+
+```sh
+vix build app -p wasm32-unknown-wasi -l -nostdlib -fuse-ld=/path/to/wasm-ld -e artifact,link-map
+```
+
+No WASI program runs automatically. Shared libraries, unqualified thread or
+exception runtimes, and Preview2 components remain explicitly unsupported by this
+core-module backend; emitting an object or core module does not qualify them.
+
 Non-Linux triples support `preprocessed`, `assembly`, `object` and `dependencies`
 emission with GNU-compatible drivers. macOS, Android and WASI static targets
 also support archive publication (`artifact` and `all`). Explicit `AR` wins;

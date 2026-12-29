@@ -886,6 +886,16 @@ if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME vix_cli_native_foreign_emission
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeForeignEmissionCliTest.py ${CMAKE_BINARY_DIR}/vix ${VIX_CLI_TEST_FOREIGN_CLANG})
     set_tests_properties(vix_cli_native_foreign_emission PROPERTIES TIMEOUT 180)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      find_program(VIX_CLI_TEST_APPLE_LINKER NAMES ld64.lld lld lld-19 lld-18)
+      find_program(VIX_CLI_TEST_APPLE_ARCHIVER NAMES llvm-ar llvm-ar-19 llvm-ar-18)
+      if(VIX_CLI_TEST_APPLE_LINKER AND VIX_CLI_TEST_APPLE_ARCHIVER)
+        add_test(NAME vix_cli_native_apple_toolchain
+          COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeAppleToolchainCliTest.py
+            $<TARGET_FILE:vix_cli> ${VIX_CLI_TEST_FOREIGN_CLANG} ${VIX_CLI_TEST_APPLE_LINKER} ${VIX_CLI_TEST_APPLE_ARCHIVER})
+        set_tests_properties(vix_cli_native_apple_toolchain PROPERTIES TIMEOUT 90)
+      endif()
+    endif()
     find_program(VIX_CLI_TEST_WASM_LINKER NAMES wasm-ld wasm-ld-19 wasm-ld-18)
     find_program(VIX_CLI_TEST_WASI_ARCHIVER NAMES llvm-ar llvm-ar-19 llvm-ar-18)
     if(VIX_CLI_TEST_WASM_LINKER AND VIX_CLI_TEST_WASI_ARCHIVER)

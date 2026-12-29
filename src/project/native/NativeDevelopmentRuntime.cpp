@@ -1290,7 +1290,7 @@ namespace vix::cli::project::native
       if (const auto issue = vix::engine::native::gnu_native_target_capability_issue(sourcePlatform, controls ? *controls : defaultControls,
               diagnosticMode, compileTest != nullptr); !issue.empty())
         return failure(issue, 2, NativeDevelopmentErrorCode::build_failure);
-      if (foreignIntermediate && targetTriple.empty())
+      if (foreignIntermediate && sourcePlatform.operatingSystem != vix::engine::native::native_host_source_platform().operatingSystem && targetTriple.empty())
         return failure("non-Linux native emission requires an explicit -p/--platform assertion", 2, NativeDevelopmentErrorCode::build_failure);
       auto languages = vix::engine::native::native_source_languages(backend.verified->project,
           backend.verified->graph.resolvedTargets, requestedTarget, defaultTargets,
@@ -1300,11 +1300,13 @@ namespace vix::cli::project::native
           backend.verified->graph.resolvedTargets.end(), [](const auto &entry) { return entry.projectFormat >= 2; }))
       { languages.c = false; languages.cxx = true; } // Preserve format 1's C++ backend contract.
       const bool targetRuntimeLink = (sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::android ||
-          sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::wasi) && languages.linkRequired;
-      const bool runtimeFreeWasi = sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::wasi &&
+          sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::wasi ||
+          sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::macos) && languages.linkRequired;
+      const bool runtimeFreeTarget = (sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::wasi ||
+          sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::macos) &&
           vix::engine::native::native_disables_default_libraries(controls ? *controls : defaultControls,
               vix::engine::split_compile_command(vix::engine::native::native_environment_value(nullptr, "LDFLAGS").value_or("")));
-      const auto probeMode = foreignIntermediate && (!targetRuntimeLink || runtimeFreeWasi) ? vix::engine::native::NativeToolchainProbeMode::compiler_only :
+      const auto probeMode = foreignIntermediate && (!targetRuntimeLink || runtimeFreeTarget) ? vix::engine::native::NativeToolchainProbeMode::compiler_only :
           vix::engine::native::NativeToolchainProbeMode::standard_library;
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
       vix::engine::InputFingerprintSession compilerInputs;
@@ -1322,9 +1324,11 @@ namespace vix::cli::project::native
             NativeDevelopmentErrorCode::build_failure);
       if (!sysroot.empty() && toolchain.compilerFamily == "unknown")
         return failure("cannot qualify the selected native sysroot, compiler or target headers", 2, NativeDevelopmentErrorCode::build_failure);
-      if (targetRuntimeLink && !runtimeFreeWasi && toolchain.compilerFamily == "unknown")
+      if (targetRuntimeLink && !runtimeFreeTarget && toolchain.compilerFamily == "unknown")
         return failure(sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::android ?
             "Android target SDK headers or compiler facts could not be observed; intermediate-only emission does not establish final-link support" :
+            sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::macos ?
+            "macOS target SDK headers or compiler facts could not be observed; compiler-only emission does not establish final-link support" :
             "WASI target SDK headers or compiler facts could not be observed; compiler-only emission does not establish final-link support", 2,
             NativeDevelopmentErrorCode::build_failure);
       if (toolchain.compilerFamily != "gcc" && toolchain.compilerFamily != "clang")
@@ -1332,9 +1336,9 @@ namespace vix::cli::project::native
                        "; native Engine requires an identified GNU-compatible toolchain", 2,
                        NativeDevelopmentErrorCode::build_failure);
       const auto hostIdentity = native_platform_identity();
-      if (targetTriple.empty() ? !vix::engine::native::native_linux_host_toolchain_compatible(toolchain) :
+      if (targetTriple.empty() ? !vix::engine::native::native_host_toolchain_compatible(toolchain) :
           (!vix::engine::native::native_compiler_targets_equivalent(targetTriple, toolchain.compilerTarget) || !vix::engine::native::native_gnu_toolchain_matches(toolchain, sourcePlatform)))
-        return failure(targetTriple.empty() ? "native Engine planner currently requires a Linux compiler targeting the host architecture" :
+        return failure(targetTriple.empty() ? "native Engine planner requires a compiler targeting the supported host architecture" :
             "native -p/--platform must match the selected compiler target; configure CC and CXX for the declared triple", 2,
                        NativeDevelopmentErrorCode::build_failure);
       if (controls)
@@ -1359,7 +1363,7 @@ namespace vix::cli::project::native
               compiler, &observation, root, cTools ? &*cTools : nullptr, nullptr, &compilerInputs, nullptr, toolchain.compilerTarget, toolchain.sysroot));
       if (stopped()) return cancelled();
       const auto context = make_native_build_state_context(
-          root, profile, vix::engine::native::native_linux_host_toolchain_compatible(toolchain)
+          root, profile, vix::engine::native::native_host_toolchain_compatible(toolchain)
               ? hostIdentity : toolchain.compilerTarget, contextToolchain, "native-engine", diagnosticMode);
       if (clean && !reset_native_build_state_context(context, diagnostic))
         return failure(std::move(diagnostic), 1, NativeDevelopmentErrorCode::build_failure);

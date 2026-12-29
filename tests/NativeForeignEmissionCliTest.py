@@ -33,7 +33,10 @@ class NativeForeignEmission(unittest.TestCase):
                 source = root / "main file.cpp"
                 source.write_text("int main(){return 41;}\n")
                 def invoke(*args, expected=0):
-                    result = subprocess.run([VIX, *args], cwd=root, env=env, capture_output=True, text=True, timeout=45)
+                    command = [VIX, *args]
+                    if args[0] == "build":
+                        command[2:2] = ["--jobs", "2"]
+                    result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=45)
                     self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                     return result.stdout + result.stderr
                 def outputs(text):
@@ -42,7 +45,7 @@ class NativeForeignEmission(unittest.TestCase):
                             for kind, path in [line.split(": ", 1)] if kind in categories]
                 for emission in ("artifact", "all", "disassembly", "link-map"):
                     output = invoke("build", source.name, "-p", triple, "-e", emission, expected=2)
-                    if triple.startswith(("wasm", "aarch64-unknown-linux-android")):
+                    if triple.startswith(("wasm", "aarch64-unknown-linux-android", "arm64-apple")):
                         self.assertTrue(any(reason in output for reason in ("SDK", "runtime", "linker")), output)
                     else:
                         self.assertIn("intermediate-only", output)

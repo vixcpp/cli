@@ -1,0 +1,95 @@
+"""Exercise native Mach-O publication through real preconfigured Clang/LLD tools.
+
+This Linux-hosted cross test does not supply an Apple SDK or execute target code.
+"""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+VIX, CLANG, LINKER, ARCHIVER = (str(Path(sys.argv.pop(1)).absolute()) for _ in range(4))
+
+
+class NativeAppleToolchain(unittest.TestCase):
+    def test_native_graph_and_cache(self):
+        for triple, cpu in (("x86_64-apple-macos11.0", 0x01000007),
+                            ("arm64-apple-macos11.0", 0x0100000C)):
+            with self.subTest(triple=triple), tempfile.TemporaryDirectory(prefix="vix CLI Apple ") as temporary:
+                fixture = Path(temporary)
+                root = fixture / "project é files"
+                tools = fixture / "configured tools"
+                root.mkdir(); tools.mkdir()
+                compiler = tools / "selected compiler"
+                compiler.write_text("#!" + sys.executable + "\n" +
+                    "import os,sys\n" +
+                    "args=sys.argv[1:]\n" +
+                    "link=not any(a in ('-c','-E','-S','-fsyntax-only','-dumpmachine') or a.startswith('-print-') for a in args)\n" +
+                    "tool=" + repr(CLANG) + "\n" +
+                    "os.execv(tool,[tool," + repr("--target=" + triple) + "]+(['-mlinker-version=820'] if link else [])+args)\n")
+                compiler.chmod(0o755)
+                linker = tools / "ld64.lld"
+                linker.symlink_to(LINKER)  # Preserve LLD's argv[0] role.
+                env = dict(os.environ, CXX=str(compiler), CC=str(compiler), AR=ARCHIVER,
+                           CFLAGS="", CXXFLAGS="", CPPFLAGS="", NO_COLOR="1",
+                           HOME=str(fixture / "home"), XDG_CACHE_HOME=str(fixture / "cache"),
+                           LDFLAGS='-nostdlib -Wl,-fixup_chains -fuse-ld="' + str(linker) + '"')
+                for name in ("VIX_SELECTED_SDK_PREFIX", "VIX_NATIVE_ENGINE_PLANNER", "CPATH",
+                             "CPLUS_INCLUDE_PATH", "C_INCLUDE_PATH", "VIX_REGISTRY_TOKEN", "SDKROOT",
+                             "MACOSX_DEPLOYMENT_TARGET"):
+                    env.pop(name, None)
+                (root / "vix.toml").write_text('format=2\n[project]\nname="apple-cli"\n'
+                    '[[targets]]\nname="core"\nkind="static"\nsources=["value.c"]\n'
+                    '[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n'
+                    'uses={private=["core"]}\n')
+                (root / "main.cpp").write_text('extern "C" int value(void);int main(){return value();}\n')
+                (root / "value.c").write_text('#include "value.h"\nint value(void){return VALUE;}\n')
+                header = root / "value.h"
+                header.write_text("#define VALUE 41\n")
+
+                def invoke(*args, success=True):
+                    command = [VIX, "build", "app", "--jobs", "2", "--platform", triple, *args]
+                    result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=45)
+                    output = result.stdout + result.stderr
+                    self.assertEqual(result.returncode == 0, success, output)
+                    self.assertNotIn("not yet implemented", output)
+                    return output
+
+                def outputs(text):
+                    categories = {"preprocessed", "assembly", "object", "artifact", "dependencies", "link-map"}
+                    return [(kind, Path(path)) for line in text.splitlines() if ": " in line
+                            for kind, path in [line.split(": ", 1)] if kind in categories]
+
+                emitted = outputs(invoke("-r", "-e", "all,link-map"))
+                self.assertEqual({kind for kind, _ in emitted}, {"preprocessed", "assembly", "object", "artifact", "link-map"})
+                binary = next(path for kind, path in emitted if kind == "artifact")
+                self.assertEqual(binary.read_bytes()[:4], b"\xcf\xfa\xed\xfe")
+                self.assertEqual(int.from_bytes(binary.read_bytes()[4:8], "little"), cpu)
+                before = [(path, path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest()) for _, path in emitted]
+                self.assertEqual(emitted, outputs(invoke("-r", "-e", "all,link-map")))
+                self.assertEqual(before, [(path, path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest()) for _, path in emitted])
+                original = binary.read_bytes()
+                times = (header.stat().st_atime_ns, header.stat().st_mtime_ns)
+                header.write_text("#define VALUE 42\n"); os.utime(header, ns=times)
+                invoke("-r", "-e", "artifact")
+                self.assertNotEqual(binary.read_bytes(), original)
+                header.write_text("#define VALUE 41\n"); os.utime(header, ns=times)
+                invoke("-r", "-e", "artifact")
+                self.assertEqual(binary.read_bytes(), original)
+                (root / "main.cpp").write_text('int missing_symbol();int main(){return missing_symbol();}\n')
+                failure = invoke("-r", "-e", "artifact", success=False)
+                self.assertIn("missing_symbol", failure)
+                self.assertEqual(binary.read_bytes(), original)
+                (root / "main.cpp").write_text('extern "C" int value(void);int main(){return value();}\n')
+                invoke("-r", "-e", "artifact")
+                self.assertEqual(binary.read_bytes(), original)
+                debug = outputs(invoke("-e", "artifact"))
+                self.assertNotEqual(next(path for kind, path in debug if kind == "artifact"), binary)
+                invoke("-r", "-e", "artifact")
+                self.assertEqual(binary.read_bytes(), original)
+
+
+if __name__ == "__main__":
+    unittest.main()

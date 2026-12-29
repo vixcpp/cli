@@ -653,7 +653,14 @@ namespace vix::commands::RunCommand::detail
               vix::engine::native::NativeToolchainProbeMode::compiler_only);
           if (facts.compilerFamily == "unknown" || facts.predefinedMacrosIdentity.empty())
             tools->linkerSelectionsComplete = false;
-          else fp.compilerEnvironment.push_back("compiler_predefines=" + facts.predefinedMacrosIdentity);
+          else
+          {
+            // Reuse the facts already observed by Engine. The retired optional
+            // query mode must not replace an observed cross target with native.
+            fp.compilerVersion = facts.compilerVersion;
+            fp.targetTriple = facts.compilerTarget;
+            fp.compilerEnvironment.push_back("compiler_predefines=" + facts.predefinedMacrosIdentity);
+          }
           fp.toolPreparationCancelled = signals.signal() != 0;
         }
       }
@@ -694,7 +701,7 @@ namespace vix::commands::RunCommand::detail
       toolOptions.insert(toolOptions.end(), probe.linkOpts.begin(), probe.linkOpts.end());
       std::string linkerSelection;
       for (const auto &option : toolOptions) if (option.starts_with("-fuse-ld=")) linkerSelection = option.substr(9);
-      const auto compilerTarget = direct_compiler_queries_enabled(opt) && fp.targetTriple != "windows" ? fp.targetTriple : std::string{};
+      const auto compilerTarget = fp.targetTriple != "native" && fp.targetTriple != "windows" ? fp.targetTriple : std::string{};
       std::string linkerIdentity{"unresolved-compiler-linker"};
       if (!fp.toolPreparationCancelled)
       {
@@ -1624,6 +1631,14 @@ namespace vix::commands::RunCommand::detail
     {
       error("Selected C++ compiler does not support the GCC/Clang options used by direct builds: " +
             selectedCompiler.string());
+      return 2;
+    }
+    const auto selectedPlatform = vix::engine::native::native_source_platform_from_compiler_target(plan.fingerprint.targetTriple);
+    const auto hostPlatform = vix::engine::native::native_host_source_platform();
+    if (selectedPlatform.operatingSystem && selectedPlatform.architecture &&
+        (selectedPlatform.operatingSystem != hostPlatform.operatingSystem || selectedPlatform.architecture != hostPlatform.architecture))
+    {
+      error("Selected standalone compiler targets a different platform; use explicit --platform and --emit through the native Engine backend. Host SDK libraries cannot supply target dependencies.");
       return 2;
     }
     ec.clear();

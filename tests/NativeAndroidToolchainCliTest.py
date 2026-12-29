@@ -104,6 +104,8 @@ def main():
         standalone = root / "standalone"
         standalone.mkdir()
         (standalone / "main.cpp").write_text("int main(){return 41;}\n")
+        implicit = run("build", "main.cpp", cwd=standalone, ok=False)
+        assert "explicit --platform and --emit" in implicit and "Host SDK" in implicit, implicit
         emitted = run("main.cpp", "--platform=aarch64-unknown-linux-android21", "-e", "all", cwd=standalone)
         assert len(artifacts(emitted)) == 1 and not (standalone / ".vix").exists(), emitted
         host_sdk = root / "host SDK"

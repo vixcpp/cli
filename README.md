@@ -81,8 +81,11 @@ CC=aarch64-linux-gnu-gcc CXX=aarch64-linux-gnu-g++ AR=aarch64-linux-gnu-ar \
   vix build app -p aarch64-linux-gnu -e object
 ```
 
-Standalone cross builds require explicit `-e/--emit`. Target artifacts are
-never automatically executed. Workspace source conditions use target facts;
+Standalone cross builds require explicit `-p/--platform` and `-e/--emit`.
+The legacy standalone path rejects an observed compiler OS/architecture that
+differs from the host before compilation or cache reuse; host SDK libraries
+cannot supply its target dependencies. Target artifacts are never automatically
+executed. Workspace source conditions use target facts;
 generators declared as host tools use a separate host context (`HOST_CXX`,
 `HOST_CC`, `HOST_AR`). Explicit sysroot overrides, cross-target SDK usage,
 shared-library imports still require further backend support.

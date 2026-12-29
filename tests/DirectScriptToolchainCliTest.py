@@ -24,7 +24,7 @@ class DirectScriptToolchain(unittest.TestCase):
         self.source = self.root / "main file.cpp"
         self.source.write_text('#include <cstdio>\nint main(){std::printf("%d\\n",VIX_RELAY_VALUE);}\n')
         self.log = self.root / "actual compilations"
-        self.env = dict(os.environ, HOME=str(self.root / "home"), CXX=str(self.compiler),
+        self.env = dict(os.environ, HOME=str(self.root / "home"), XDG_CACHE_HOME=str(self.root / "cache"), CXX=str(self.compiler),
                         NO_COLOR="1", VIX_TEST_RELAY_LOG=str(self.log))
         for name in ("VIX_SELECTED_SDK_PREFIX", "VIX_REGISTRY_TOKEN", "CXXFLAGS", "CPPFLAGS", "CFLAGS", "LDFLAGS",
                      "CPATH", "CPLUS_INCLUDE_PATH", "C_INCLUDE_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
@@ -124,6 +124,57 @@ class DirectScriptToolchain(unittest.TestCase):
         self.assertEqual(len(self.compilations()), failed_count + 1)
         self.replace("B")
         self.run_script(value=42)
+
+    def test_system_headers_remain_observed_cache_inputs(self):
+        sdk = self.root / "SDK system headers"
+        sdk.mkdir()
+        header = sdk / "standalone_value.hpp"
+        header.write_text("inline constexpr int standalone_value=41;\n")
+        self.env["CPLUS_INCLUDE_PATH"] = str(sdk)
+        self.source.write_text('#include <cstdio>\n#include <standalone_value.hpp>\n'
+                               'int main(){std::printf("%d\\n",standalone_value);}\n')
+        for value in (41, 42, 41, 42):
+            stamp = header.stat()
+            header.write_text(f"inline constexpr int standalone_value={value};\n")
+            os.utime(header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.run_script(value=value)
+            before = len(self.compilations())
+            self.run_script(value=value)
+            self.assertEqual(len(self.compilations()), before, "unchanged system headers repeated compilation")
+
+    def test_missing_empty_header_does_not_match_its_old_content(self):
+        header = self.root / "empty.hpp"
+        header.write_text("")
+        self.source.write_text('#include "empty.hpp"\n#include <cstdio>\n'
+                               'int main(){std::printf("%d\\n",VIX_RELAY_VALUE);}\n')
+        self.run_script(value=41)
+        header.unlink()
+        self.run_script(failure="empty.hpp")
+        header.write_text("")
+        self.run_script(value=41)
+        before = len(self.compilations())
+        self.run_script(value=41)
+        self.assertEqual(len(self.compilations()), before, "restored empty header repeated compilation")
+
+    def test_logical_header_paths_keep_the_compilers_lookup_semantics(self):
+        (self.root / "real/child").mkdir(parents=True)
+        (self.root / "real/headers").mkdir()
+        (self.root / "headers").mkdir()
+        (self.root / "alias").symlink_to("real/child", target_is_directory=True)
+        header = self.root / "real/headers/standalone_value.hpp"
+        header.write_text("inline constexpr int standalone_value=41;\n")
+        (self.root / "headers/standalone_value.hpp").write_text("inline constexpr int standalone_value=41;\n")
+        self.source.write_text('#include <cstdio>\n#include <standalone_value.hpp>\n'
+                               'int main(){std::printf("%d\\n",standalone_value);}\n')
+        include = "--compiler-arg=-I" + str(self.root / "alias/../headers")
+        for value in (41, 42, 41, 42):
+            stamp = header.stat()
+            header.write_text(f"inline constexpr int standalone_value={value};\n")
+            os.utime(header, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.run_script(include, value=value)
+            before = len(self.compilations())
+            self.run_script(include, value=value)
+            self.assertEqual(len(self.compilations()), before, "unchanged logical headers repeated compilation")
 
     def test_metadata_cancellation_retires_the_compiler_process(self):
         delay = self.root / "metadata query gate"

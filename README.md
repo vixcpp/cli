@@ -40,6 +40,13 @@ The Vix 3 command surface is intentionally small:
 
 Use `vix help <command>` for command-specific usage, or `vix --help` for the command list. Global options are `--help`, `--version`, `--verbose`, and `--quiet`.
 
+Standalone GNU-compatible builds record compiler-observed dependencies,
+including system headers, and validate their contents before reusing an
+executable. Dependency paths preserve symbolic-link lookup semantics. Missing
+or unreadable headers invalidate reuse, including previously empty headers.
+Direct-script cache format 8 requires a first rebuild of older cached scripts;
+existing cache contents are not deleted.
+
 ## Native manifests
 
 Existing `vix.toml` format-1 projects retain their C++ declaration contract.

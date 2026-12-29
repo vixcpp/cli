@@ -495,7 +495,7 @@ namespace vix::commands::RunCommand::detail
     std::string path_fingerprint(const fs::path &p)
     {
       std::error_code ec;
-      const fs::path abs = fs::absolute(p, ec).lexically_normal();
+      const fs::path abs = vix::engine::normalize_dependency_path(fs::absolute(p, ec));
 
       const auto mtime = file_mtime_ns_local(abs);
 
@@ -512,15 +512,24 @@ namespace vix::commands::RunCommand::detail
     std::string header_content_fingerprint(const fs::path &p)
     {
       std::error_code ec;
-      const fs::path abs = fs::absolute(p, ec).lexically_normal();
-      return abs.string() + "|content=" + file_content_hash_hex(abs);
+      const fs::path abs = vix::engine::normalize_dependency_path(fs::absolute(p, ec));
+      const auto identity = ec ? std::nullopt
+                               : vix::engine::ObjectCache::file_content_identity(abs);
+      return abs.string() + "|content=" + identity.value_or("unavailable");
+    }
+
+    bool header_fingerprints_available(const std::vector<std::string> &fingerprints)
+    {
+      return std::none_of(fingerprints.begin(), fingerprints.end(), [](const auto &fingerprint)
+                          { return fingerprint == "compiler-dependency-file-missing" ||
+                                   fingerprint.ends_with("|content=unavailable"); });
     }
 
     std::vector<std::string> collect_direct_header_fingerprints(const fs::path &cppPath,
                                                                 const fs::path &depfilePath)
     {
       const auto depfile = vix::engine::read_dependency_file(depfilePath);
-      const fs::path source = fs::absolute(cppPath).lexically_normal();
+      const fs::path source = vix::engine::normalize_dependency_path(fs::absolute(cppPath));
       if (!depfile || !depfile->valid() || !depfile->has_dependency(source))
         return {"compiler-dependency-file-missing"};
 
@@ -529,8 +538,7 @@ namespace vix::commands::RunCommand::detail
       {
         std::error_code ec;
         const fs::path absolute =
-            fs::absolute(path.is_absolute() ? path : cppPath.parent_path() / path, ec)
-                .lexically_normal();
+            vix::engine::normalize_dependency_path(fs::absolute(path.is_absolute() ? path : cppPath.parent_path() / path, ec));
         if (ec || absolute == source)
           continue;
         out.push_back(header_content_fingerprint(absolute));
@@ -602,11 +610,11 @@ namespace vix::commands::RunCommand::detail
         const ScriptProbeResult &probe,
         const Options &opt)
     {
-      const fs::path abs = fs::absolute(cppPath).lexically_normal();
+      const fs::path abs = vix::engine::normalize_dependency_path(fs::absolute(cppPath));
       const std::string compiler = resolve_executable_path(choose_cxx_compiler());
 
       DirectBuildFingerprint fp{};
-      fp.formatVersion = "7";
+      fp.formatVersion = "8";
       fp.vixVersion = vix_version_string();
 
       fp.compilerPath = compiler;
@@ -970,6 +978,9 @@ namespace vix::commands::RunCommand::detail
       if (!file_exists(plan.scriptPath))
         return "source file missing";
 
+      if (!header_fingerprints_available(plan.fingerprint.headerFingerprints))
+        return "compiler dependency missing or unreadable";
+
       if (!file_exists(plan.binaryPath))
         return "binary missing";
 
@@ -1132,7 +1143,7 @@ namespace vix::commands::RunCommand::detail
     {
       std::vector<std::string> argv{plan.fingerprint.compilerPath, plan.scriptPath.string(), "-o",
                                     plan.pendingBinaryPath.string()};
-      argv.insert(argv.end(), {"-MMD", "-MF", plan.pendingDependenciesPath.string()});
+      argv.insert(argv.end(), {"-MD", "-MF", plan.pendingDependenciesPath.string()});
 
       bool hasStd = false;
       for (const auto &compileOpt : plan.probe.compileOpts)
@@ -1378,7 +1389,7 @@ namespace vix::commands::RunCommand::detail
       const ScriptProbeResult &probe)
   {
     DirectScriptPlan plan{};
-    plan.scriptPath = fs::absolute(opt.cppFile).lexically_normal();
+    plan.scriptPath = vix::engine::normalize_dependency_path(fs::absolute(opt.cppFile));
     plan.workingDir = plan.scriptPath.parent_path();
 
     const std::string stem = sanitize_exe_name(plan.scriptPath.stem().string());
@@ -1461,6 +1472,8 @@ namespace vix::commands::RunCommand::detail
                                                     dependencyHeaders.begin(),
                                                     dependencyHeaders.end());
     sort_unique(completed.fingerprint.headerFingerprints);
+    if (!header_fingerprints_available(completed.fingerprint.headerFingerprints))
+      return false;
     const std::string meta = make_direct_cache_meta(plan.scriptPath, completed);
 
     return text::write_text_file(

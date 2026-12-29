@@ -93,7 +93,8 @@ Standalone sysroot use requires `--emit`. Engine rejects missing roots and
 compilers that ignore the override. Target roots are not inherited by host tools.
 Cross-target Vix SDK usage and non-Android shared imports still require further
 backend support.
-External CMake projects retain their own toolchain configuration.
+External CMake projects retain their own toolchain configuration; use their
+toolchain or `-m -DCMAKE_SYSROOT=PATH` rather than native `--sysroot`.
 
 Non-Linux triples support `preprocessed`, `assembly`, `object` and `dependencies`
 emission with GNU-compatible drivers. macOS, Android and WASI static targets
@@ -102,8 +103,9 @@ otherwise these archives require `llvm-ar` beside the configured compiler or on
 its selected `PATH`.
 Linux-hosted Clang tests cover COFF, Mach-O, Android ELF and WebAssembly outputs.
 The compiler must already select the declared target (for example through its
-configured target-prefixed executable name). Standard-library/SDK identity is
-left unknown for compiler-only operations; Vix does not provision a target SDK.
+configured target-prefixed executable name). Standard-library identity is
+left unknown for compiler-only operations. A coherent Android SDK locator can
+be observed without claiming final-link support. Vix does not provision SDKs.
 An installed Android NDK-compatible Clang driver can also produce executable and
 shared ELF artifacts, with observed target headers, CRT and runtime library inputs.
 Native Registry dependencies are rebuilt in that target context. For example:

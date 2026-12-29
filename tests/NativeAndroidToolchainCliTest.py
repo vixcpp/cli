@@ -126,6 +126,14 @@ def main():
         assert "sysroot" in missing_sdk, missing_sdk
         assert (project / "vix.lock").read_bytes() == locked
         assert all(hashlib.sha256(p.read_bytes()).hexdigest() == identity for p, identity in sources.items())
+        direct_sdk = run("main.cpp", "--platform=aarch64-unknown-linux-android21",
+                         "--sysroot=" + str(sdk), "-e", "object", cwd=standalone)
+        assert "object:" in direct_sdk, direct_sdk
+        external = root / "external CMake"
+        external.mkdir()
+        (external / "CMakeLists.txt").write_text("cmake_minimum_required(VERSION 3.20)\nproject(sdk LANGUAGES CXX)\n")
+        external_sdk = run("build", "--sysroot", str(sdk), cwd=external, ok=False)
+        assert "CMAKE_SYSROOT" in external_sdk and not (external / ".vix").exists(), external_sdk
         host_sdk = root / "host SDK"
         (host_sdk / "include").mkdir(parents=True)
         env["VIX_SELECTED_SDK_PREFIX"] = str(host_sdk)

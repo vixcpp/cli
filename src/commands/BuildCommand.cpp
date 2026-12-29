@@ -5702,6 +5702,11 @@ namespace vix::commands::BuildCommand
       projectLocation.location->system == vix::cli::project::ProjectSystem::native_vix;
     const bool externalCmakeProject = !opt.singleCpp && projectLocation.success() &&
       projectLocation.location->system == vix::cli::project::ProjectSystem::cmake;
+    if (externalCmakeProject && !opt.sysroot.empty())
+    {
+      error("External CMake owns SDK selection; use its toolchain or -m -DCMAKE_SYSROOT=<path>.", vix::cli::diagnostics::Category::toolchain);
+      return 2;
+    }
     if (opt.singleCpp && !opt.emittedKinds && !opt.sysroot.empty())
     {
       error("Standalone sysroot selection requires explicit --emit so Engine controls the build.", vix::cli::diagnostics::Category::toolchain);

@@ -5708,14 +5708,10 @@ namespace vix::commands::BuildCommand
     if ((nativeProject || opt.singleCpp) && !opt.targetTriple.empty())
     {
       const auto platform = vix::engine::native::native_source_platform_from_compiler_target(opt.targetTriple);
-      const bool foreignIntermediate = platform.operatingSystem && platform.operatingSystem != vix::engine::native::NativeOperatingSystem::linux_;
       const vix::engine::native::NativeBuildControls controls{opt.emittedKinds, opt.compilerArgs, opt.linkerArgs};
-      if (!platform.architecture || !platform.operatingSystem ||
-          (foreignIntermediate && (!opt.emittedKinds || vix::engine::native::native_emission_requires_final_artifact(controls) ||
-              opt.sanitizerMode != vix::engine::SanitizerMode::None)))
+      if (const auto issue = vix::engine::native::gnu_native_target_capability_issue(platform, controls, opt.sanitizerMode); !issue.empty())
       {
-        error("Native -p/--platform requires a known compiler triple; non-Linux targets need intermediate-only emission without sanitizers.",
-            vix::cli::diagnostics::Category::toolchain);
+        error("Native -p/--platform: " + issue, vix::cli::diagnostics::Category::toolchain);
         return 2;
       }
       if (opt.singleCpp && !opt.emittedKinds)

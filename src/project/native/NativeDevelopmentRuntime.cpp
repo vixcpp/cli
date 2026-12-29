@@ -1286,11 +1286,12 @@ namespace vix::cli::project::native
           vix::engine::native::native_source_platform_from_compiler_target(targetTriple);
       const bool foreignIntermediate = sourcePlatform.operatingSystem &&
           sourcePlatform.operatingSystem != vix::engine::native::NativeOperatingSystem::linux_;
-      const bool intermediateOnly = controls && controls->emit && !vix::engine::native::native_emission_requires_final_artifact(*controls);
-      if (!sourcePlatform.architecture || !sourcePlatform.operatingSystem ||
-          (foreignIntermediate && (targetTriple.empty() || !intermediateOnly || diagnosticMode != vix::engine::SanitizerMode::None || compileTest)))
-        return failure("native -p/--platform requires a known compiler triple; non-Linux targets need intermediate-only emission without sanitizers", 2,
-            NativeDevelopmentErrorCode::build_failure);
+      const vix::engine::native::NativeBuildControls defaultControls;
+      if (const auto issue = vix::engine::native::gnu_native_target_capability_issue(sourcePlatform, controls ? *controls : defaultControls,
+              diagnosticMode, compileTest != nullptr); !issue.empty())
+        return failure(issue, 2, NativeDevelopmentErrorCode::build_failure);
+      if (foreignIntermediate && targetTriple.empty())
+        return failure("non-Linux native emission requires an explicit -p/--platform assertion", 2, NativeDevelopmentErrorCode::build_failure);
       const auto probeMode = foreignIntermediate ? vix::engine::native::NativeToolchainProbeMode::compiler_only :
           vix::engine::native::NativeToolchainProbeMode::standard_library;
       vix::engine::native::NativeSourceLanguages languages;

@@ -108,6 +108,40 @@ class NativeArtifactEmission(unittest.TestCase):
         os.utime(priority, ns=(timestamp.st_atime_ns, timestamp.st_mtime_ns))
         build_value(41)
 
+    def test_compiler_content_changes_with_restored_metadata(self):
+        compiler = os.environ.get("VIX_EMISSION_TEST_COMPILER") or shutil.which("g++")
+        wrapper = Path(self.env["CXX"])
+        prefix = "#!" + sys.executable + "\nimport os,sys,json\n" + (
+            "with open(" + repr(str(self.log)) + ", 'a') as log: log.write(json.dumps(sys.argv[1:])+'\\n')\n")
+        def configure(value):
+            wrapper.write_text(prefix + "os.execv(" + repr(compiler) + ",[" + repr(compiler) +
+                ",'" + "-DNATIVE_TOOL_BODY_CODE=" + str(value) + "']+sys.argv[1:])\n")
+        configure(41)
+        self.source.write_text("int main(){return NATIVE_TOOL_BODY_CODE;}\n")
+        (self.root / "vix.toml").write_text('format=2\n[project]\nname="compiler-bytes"\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main file.cpp"]\n')
+        initial = wrapper.stat()
+        def check_value(expected):
+            output = self.outputs(self.invoke("build", "app", "-r", "-e", "artifact"))
+            self.assertEqual(len(output), 1)
+            self.assertEqual(subprocess.run([str(output[0][1])], env=self.env, timeout=10).returncode, expected)
+            return output[0][1]
+        first = check_value(41)
+        configure(42)
+        os.utime(wrapper, ns=(initial.st_atime_ns, initial.st_mtime_ns))
+        self.assertEqual(wrapper.stat().st_size, initial.st_size)
+        self.assertEqual(wrapper.stat().st_mtime_ns, initial.st_mtime_ns)
+        second = check_value(42)
+        self.assertNotEqual(first, second, "compiler bytes did not separate native contexts")
+        before = len(self.actual_commands())
+        check_value(42)
+        self.assertEqual(len(self.actual_commands()), before, "unchanged compiler repeated build work")
+        configure(41)
+        os.utime(wrapper, ns=(initial.st_atime_ns, initial.st_mtime_ns))
+        restored_before = len(self.actual_commands())
+        self.assertEqual(check_value(41), first)
+        self.assertEqual(len(self.actual_commands()), restored_before, "restored compiler context was not reused")
+
     def test_first_compile_header_mutation_cannot_certify_cache(self):
         header = self.root / "include space/value.hpp"
         self.source.write_text('#include "include space/value.hpp"\nint main(){return value;}\n')

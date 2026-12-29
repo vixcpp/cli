@@ -46,7 +46,7 @@ namespace vix::cli::project::native
       const std::set<std::string> &defaultTargets,
       const vix::engine::process::ObservationOptions *observation,
       const TestRegistration *compileTest, const vix::engine::native::NativeGeneratedInputs *generated,
-      const vix::engine::native::NativeBuildControls *controls)
+      const vix::engine::native::NativeBuildControls *controls, vix::engine::InputFingerprintSession *compilerInputs)
   {
     if (!graph.valid()) { NativeBuildPlan failed; failed.issues.push_back(
         "verified native package graph is unavailable"); return failed; }
@@ -63,6 +63,6 @@ namespace vix::cli::project::native
     return vix::engine::native::plan_resolved_native_graph(project, graph.resolvedTargets,
         root, build, std::move(compiler), std::move(identity), profile, diagnostics,
         target, sdk, std::move(abi), usage, observation, cToolchain, defaultTargets, compileTest, generated,
-        nullptr, vix::engine::native::NativeBuildRole::target, controls);
+        nullptr, vix::engine::native::NativeBuildRole::target, controls, {}, compilerInputs);
   }
 }

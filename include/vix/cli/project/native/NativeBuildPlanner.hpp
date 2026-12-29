@@ -51,7 +51,8 @@ namespace vix::cli::project::native
       const vix::engine::process::ObservationOptions *observation = nullptr,
       const TestRegistration *compileTest = nullptr,
       const vix::engine::native::NativeGeneratedInputs *generated = nullptr,
-      const vix::engine::native::NativeBuildControls *controls = nullptr);
+      const vix::engine::native::NativeBuildControls *controls = nullptr,
+      vix::engine::InputFingerprintSession *compilerInputs = nullptr);
 
  } // namespace vix::cli::project::native
 #endif

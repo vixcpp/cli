@@ -9,6 +9,7 @@
 #include <vix/cli/build/CompilationPolicy.hpp>
 #include <vix/engine/NativeLinkOptions.hpp>
 #include <vix/engine/NativeTestInvocation.hpp>
+#include <vix/engine/ObjectCache.hpp>
 #include <vix/engine/CompileCommands.hpp>
 #include <vix/cli/project/native/CanonicalHash.hpp>
 
@@ -1290,7 +1291,8 @@ namespace vix::cli::project::native
             controls && controls->emit && !vix::engine::native::native_emission_requires_final_artifact(*controls));
       if (!languages.valid()) return failure(languages.issues.front(), 2);
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
-      const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage);
+      vix::engine::InputFingerprintSession compilerInputs;
+      const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage, nullptr, {}, &compilerInputs);
       if (stopped()) return cancelled();
       if (toolchain.compilerPath.starts_with("unresolved-sha256:"))
       {
@@ -1313,14 +1315,10 @@ namespace vix::cli::project::native
       std::optional<NativeToolchainIdentity> cTools;
       if (languages.c)
         cTools = primaryLanguage == NativeLanguage::c ? toolchain :
-            native_toolchain_identity(root, {}, &observation, NativeLanguage::c);
+            native_toolchain_identity(root, {}, &observation, NativeLanguage::c, nullptr, {}, &compilerInputs);
       if (stopped()) return cancelled();
       const std::string compiler = toolchain.compilerPath;
-      const std::string identity = toolchain.compilerPath + "\n" + toolchain.compilerFamily + "\n" +
-          toolchain.compilerVersion + "\n" + toolchain.compilerTarget + "\n" +
-          toolchain.cxxStandardLibrary + "\n" + toolchain.libstdcxxAbi + "\n" +
-          std::to_string(toolchain.executableSize) + ":" +
-          std::to_string(toolchain.executableMtimeTicks);
+      const auto identity = vix::engine::native::native_toolchain_identity_material(toolchain);
       const std::string profile = preset->buildType == "Release" ? "release" : "debug";
       auto contextToolchain = toolchain;
       contextToolchain.buildEnvironmentIdentity =
@@ -1361,12 +1359,23 @@ namespace vix::cli::project::native
           return failed;
         }
       }
+      if (needsPreparation) compilerInputs = vix::engine::InputFingerprintSession{};
+      if (compilerInputs.file_content_identity(toolchain.compilerPath) != toolchain.executableContentIdentity ||
+          (cTools && compilerInputs.file_content_identity(cTools->compilerPath) != cTools->executableContentIdentity))
+        return failure("selected native compiler changed after toolchain observation", 1, NativeDevelopmentErrorCode::build_failure);
       const char *sdk = vix::env::legacy::getenv("VIX_SELECTED_SDK_PREFIX");
       auto plan = plan_resolved_native_graph(backend.verified->project, backend.verified->graph,
           root, context.backendDir,
           compiler, identity, profile, diagnosticMode, requestedTarget,
           sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr, defaultTargets, &observation,
-          mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr, controls);
+          mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr, controls, &compilerInputs);
+      if (compilerInputs.file_content_identity(toolchain.compilerPath) != toolchain.executableContentIdentity ||
+          (cTools && compilerInputs.file_content_identity(cTools->compilerPath) != cTools->executableContentIdentity))
+      {
+        std::string ignored; vix::engine::ExecutionResult incomplete;
+        (void)publish_native_plan_outputs(plan, incomplete, ignored);
+        return failure("selected native compiler changed during planning", 1, NativeDevelopmentErrorCode::build_failure);
+      }
       plan.configurationInputs.insert(plan.configurationInputs.end(),
           backend.verified->configurationInputs.begin(), backend.verified->configurationInputs.end());
       if (backend.verified->workspace)

@@ -1198,7 +1198,8 @@ namespace vix::cli::project::native
         const NativeBackendDecision &backend, const NativeDevelopmentHooks *hooks,
         const std::set<std::string> &selectedRoots = {},
         const TestRegistration *compileTest = nullptr,
-        const vix::engine::native::NativeBuildControls *controls = nullptr)
+        const vix::engine::native::NativeBuildControls *controls = nullptr,
+        std::string_view targetTriple = {})
     {
       const fs::path root = fs::absolute(inputRoot).lexically_normal();
       std::string diagnostic;
@@ -1281,6 +1282,11 @@ namespace vix::cli::project::native
         mappedCompileTest = *compileTest;
         mappedCompileTest->target = requestedTarget.value_or(compileTest->target);
       }
+      const auto sourcePlatform = targetTriple.empty() ? vix::engine::native::native_host_source_platform() :
+          vix::engine::native::native_source_platform_from_compiler_target(targetTriple);
+      if (!sourcePlatform.architecture || sourcePlatform.operatingSystem != vix::engine::native::NativeOperatingSystem::linux_)
+        return failure("native -p/--platform requires a supported Linux compiler triple", 2,
+            NativeDevelopmentErrorCode::build_failure);
       vix::engine::native::NativeSourceLanguages languages;
       languages.cxx = true;
       if (backend.verified->project.format >= 2 ||
@@ -1288,7 +1294,7 @@ namespace vix::cli::project::native
               [](const auto &entry) { return entry.projectFormat >= 2; }))
         languages = vix::engine::native::native_source_languages(
             backend.verified->project, backend.verified->graph.resolvedTargets, requestedTarget, defaultTargets,
-            controls && controls->emit && !vix::engine::native::native_emission_requires_final_artifact(*controls));
+            controls && controls->emit && !vix::engine::native::native_emission_requires_final_artifact(*controls), &sourcePlatform);
       if (!languages.valid()) return failure(languages.issues.front(), 2);
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
       vix::engine::InputFingerprintSession compilerInputs;
@@ -1303,11 +1309,13 @@ namespace vix::cli::project::native
       }
       if (toolchain.compilerFamily != "gcc" && toolchain.compilerFamily != "clang")
         return failure("cannot qualify native compiler " + toolchain.compilerPath +
-                       "; native Engine supports GCC and Clang targeting this Linux host", 2,
+                       "; native Engine supports identified GCC and Clang Linux toolchains", 2,
                        NativeDevelopmentErrorCode::build_failure);
       const auto hostIdentity = native_platform_identity();
-      if (!vix::engine::native::native_linux_host_toolchain_compatible(toolchain))
-        return failure("native Engine planner currently requires a Linux compiler targeting the host architecture", 2,
+      if (targetTriple.empty() ? !vix::engine::native::native_linux_host_toolchain_compatible(toolchain) :
+          (toolchain.compilerTarget != targetTriple || !vix::engine::native::native_linux_toolchain_matches(toolchain, sourcePlatform)))
+        return failure(targetTriple.empty() ? "native Engine planner currently requires a Linux compiler targeting the host architecture" :
+            "native -p/--platform must match the selected compiler target; configure CC and CXX for the declared Linux triple", 2,
                        NativeDevelopmentErrorCode::build_failure);
       if (controls)
         if (const auto issue = vix::engine::native::gnu_native_build_controls_issue(*controls, diagnosticMode); !issue.empty())
@@ -1317,6 +1325,8 @@ namespace vix::cli::project::native
         cTools = primaryLanguage == NativeLanguage::c ? toolchain :
             native_toolchain_identity(root, {}, &observation, NativeLanguage::c, nullptr, {}, &compilerInputs);
       if (stopped()) return cancelled();
+      if (cTools && !targetTriple.empty() && cTools->compilerTarget != targetTriple)
+        return failure("native C compiler does not match -p/--platform", 2, NativeDevelopmentErrorCode::build_failure);
       const std::string compiler = toolchain.compilerPath;
       const auto identity = vix::engine::native::native_toolchain_identity_material(toolchain);
       const std::string profile = preset->buildType == "Release" ? "release" : "debug";
@@ -1326,7 +1336,8 @@ namespace vix::cli::project::native
               compiler, &observation, root, cTools ? &*cTools : nullptr, nullptr, &compilerInputs));
       if (stopped()) return cancelled();
       const auto context = make_native_build_state_context(
-          root, profile, native_platform_identity(), contextToolchain, "native-engine", diagnosticMode);
+          root, profile, vix::engine::native::native_linux_host_toolchain_compatible(toolchain)
+              ? hostIdentity : std::string{targetTriple}, contextToolchain, "native-engine", diagnosticMode);
       if (clean && !reset_native_build_state_context(context, diagnostic))
         return failure(std::move(diagnostic), 1, NativeDevelopmentErrorCode::build_failure);
       vix::engine::NativePreparationResult preparation;
@@ -1343,7 +1354,7 @@ namespace vix::cli::project::native
             !compileTest && (!controls || vix::engine::native::native_emission_requires_final_artifact(*controls)));
         request.projectRoot = root; request.stateRoot = context.backendDir / ".vix-generators";
         request.configurationIdentity = context.id;
-        request.targetPlatform = vix::engine::native::native_source_platform_from_identity(hostIdentity);
+        request.targetPlatform = sourcePlatform;
         request.configurationInputs = backend.verified->configurationInputs;
         vix::engine::Options options; options.jobs = jobs; options.stopRequested = observation.stopRequested;
         preparation = vix::engine::Engine{}.prepare_native_inputs(request, options, signals);
@@ -1368,7 +1379,7 @@ namespace vix::cli::project::native
           root, context.backendDir,
           compiler, identity, profile, diagnosticMode, requestedTarget,
           sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr, defaultTargets, &observation,
-          mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr, controls, &compilerInputs);
+          mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr, controls, &compilerInputs, targetTriple.empty() ? nullptr : &toolchain);
       if (compilerInputs.file_content_identity(toolchain.compilerPath) != toolchain.executableContentIdentity ||
           (cTools && compilerInputs.file_content_identity(cTools->compilerPath) != cTools->executableContentIdentity))
       {
@@ -1591,13 +1602,15 @@ namespace vix::cli::project::native
                                                const std::optional<std::string> &target, int jobs, std::string_view preset,
                                                AcquisitionMode mode, const NativeDevelopmentHooks *hooks,
                                                vix::engine::SanitizerMode diagnosticMode, bool clean,
-                                               const vix::engine::native::NativeBuildControls *controls)
+                                               const vix::engine::native::NativeBuildControls *controls, std::string_view targetTriple)
   {
     if (const auto error = native_link_environment_error()) return *error;
     const auto backend = select_native_backend(root, mode, hooks);
     if (backend.error) return *backend.error;
     if (backend.engine)
-      return build_native_with_engine(root, target, jobs, preset, diagnosticMode, clean, backend, hooks, {}, nullptr, controls);
+      return build_native_with_engine(root, target, jobs, preset, diagnosticMode, clean, backend, hooks, {}, nullptr, controls, targetTriple);
+    if (!targetTriple.empty())
+      return failure("native -p/--platform requires the native Engine backend", 2, NativeDevelopmentErrorCode::build_failure);
     if (controls && !controls->empty())
       return failure("native emission and temporary tool arguments require a compatible native Engine backend; external CMake retains its authority", 2,
           NativeDevelopmentErrorCode::build_failure);

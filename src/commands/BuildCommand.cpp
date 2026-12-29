@@ -92,6 +92,7 @@
 #include <vix/cli/commands/run/RunDetail.hpp>
 #include <vix/engine/BuildTools.hpp>
 #include <vix/engine/Engine.hpp>
+#include <vix/engine/NativeToolchain.hpp>
 #include <vix/engine/ContentHash.hpp>
 #include <vix/engine/CMakeConfiguration.hpp>
 #include <vix/engine/ConfigurationSignature.hpp>
@@ -5699,12 +5700,25 @@ namespace vix::commands::BuildCommand
       projectLocation.location->system == vix::cli::project::ProjectSystem::native_vix;
     const bool externalCmakeProject = !opt.singleCpp && projectLocation.success() &&
       projectLocation.location->system == vix::cli::project::ProjectSystem::cmake;
-    if ((nativeProject || opt.singleCpp) && (!opt.targetTriple.empty() || !opt.sysroot.empty()))
+    if ((nativeProject || opt.singleCpp) && !opt.sysroot.empty())
     {
-      error(opt.sysroot.empty() ? "Native -p/--platform selections are not yet supported by this frontend." :
-          "Native sysroot overrides are not yet supported by this frontend.",
-          vix::cli::diagnostics::Category::toolchain);
+      error("Native sysroot overrides are not yet supported by this frontend.", vix::cli::diagnostics::Category::toolchain);
       return 2;
+    }
+    if ((nativeProject || opt.singleCpp) && !opt.targetTriple.empty())
+    {
+      const auto platform = vix::engine::native::native_source_platform_from_compiler_target(opt.targetTriple);
+      if (!platform.architecture || platform.operatingSystem != vix::engine::native::NativeOperatingSystem::linux_)
+      {
+        error("Native -p/--platform requires a supported Linux compiler triple.", vix::cli::diagnostics::Category::toolchain);
+        return 2;
+      }
+      if (opt.singleCpp && !opt.emittedKinds)
+      {
+        error("Standalone -p/--platform requires explicit --emit; target artifacts are never executed automatically.",
+            vix::cli::diagnostics::Category::toolchain);
+        return 2;
+      }
     }
     if (!opt.cmakeArgs.empty() && !externalCmakeProject)
     {
@@ -5840,7 +5854,8 @@ namespace vix::commands::BuildCommand
       : vix::cli::project::dispatch_native_build(
           projectLocation, requestedBuildTarget, opt.jobs, opt.preset,
           [diagnosticMode = opt.sanitizerMode, clean = opt.clean, quiet = opt.quiet, verbose = opt.verbose,
-           controls = vix::engine::native::NativeBuildControls{opt.emittedKinds, opt.compilerArgs, opt.linkerArgs}](const vix::cli::project::ProjectLocation &location,
+           controls = vix::engine::native::NativeBuildControls{opt.emittedKinds, opt.compilerArgs, opt.linkerArgs},
+           targetTriple = opt.targetTriple](const vix::cli::project::ProjectLocation &location,
              const std::optional<std::string> &target, int jobs, std::string_view preset)
           {
             vix::cli::project::native::NativeDevelopmentHooks hooks;
@@ -5877,7 +5892,7 @@ namespace vix::commands::BuildCommand
             return vix::cli::project::native::build_native_project(
               location.root, target, jobs, preset,
               vix::cli::project::native::AcquisitionMode::online, &hooks,
-              diagnosticMode, clean, controls.empty() ? nullptr : &controls);
+              diagnosticMode, clean, controls.empty() ? nullptr : &controls, targetTriple);
           });
     if (nativeBuild)
     {
@@ -6018,6 +6033,7 @@ namespace vix::commands::BuildCommand
       namespace native = vix::engine::native;
       vix::engine::NativeBuildRequest request;
       request.controls = {opt_.emittedKinds, opt_.compilerArgs, opt_.linkerArgs};
+      if (!opt_.targetTriple.empty()) request.targetTriple = opt_.targetTriple;
       if (const auto issue = native::native_build_controls_issue(request.controls); !issue.empty())
       { error(issue, vix::cli::diagnostics::Category::arguments); return 2; }
       if (!opt_.outPath.empty() && opt_.emittedKinds->size() != 1)

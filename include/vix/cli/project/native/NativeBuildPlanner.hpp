@@ -52,7 +52,8 @@ namespace vix::cli::project::native
       const TestRegistration *compileTest = nullptr,
       const vix::engine::native::NativeGeneratedInputs *generated = nullptr,
       const vix::engine::native::NativeBuildControls *controls = nullptr,
-      vix::engine::InputFingerprintSession *compilerInputs = nullptr);
+      vix::engine::InputFingerprintSession *compilerInputs = nullptr,
+      const NativeToolchainIdentity *targetToolchain = nullptr);
 
  } // namespace vix::cli::project::native
 #endif

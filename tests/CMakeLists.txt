@@ -836,6 +836,17 @@ if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_native_artifact_emission
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeArtifactEmissionCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_artifact_emission PROPERTIES TIMEOUT 120)
+  if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    find_program(VIX_CLI_TEST_CROSS_CXX NAMES aarch64-linux-gnu-g++)
+    find_program(VIX_CLI_TEST_CROSS_C NAMES aarch64-linux-gnu-gcc)
+    find_program(VIX_CLI_TEST_CROSS_AR NAMES aarch64-linux-gnu-ar)
+    if(VIX_CLI_TEST_CROSS_CXX AND VIX_CLI_TEST_CROSS_C AND VIX_CLI_TEST_CROSS_AR)
+      add_test(NAME vix_cli_native_cross_target
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeCrossTargetCliTest.py ${CMAKE_BINARY_DIR}/vix
+          ${VIX_CLI_TEST_CROSS_CXX} ${VIX_CLI_TEST_CROSS_C} ${VIX_CLI_TEST_CROSS_AR} ${CMAKE_CXX_COMPILER})
+      set_tests_properties(vix_cli_native_cross_target PROPERTIES TIMEOUT 120)
+    endif()
+  endif()
   add_test(NAME vix_cli_native_compile_fail
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeCompileFailCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_compile_fail PROPERTIES TIMEOUT 180)

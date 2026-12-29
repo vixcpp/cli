@@ -57,6 +57,23 @@ manifest policy. Unknown versions, fields, types and language values are
 rejected. Format 2 cannot use the legacy native-to-CMake bridge; external
 CMake projects keep their own existing configuration contract.
 
+Native `vix build` accepts `-p/--platform <triple>` as an assertion about
+preconfigured Linux GCC/Clang drivers. Set `CC`, `CXX` and `AR` explicitly;
+Vix does not install or silently substitute a cross compiler. Each selected
+language driver must report the exact requested triple. For example:
+
+```sh
+CC=aarch64-linux-gnu-gcc CXX=aarch64-linux-gnu-g++ AR=aarch64-linux-gnu-ar \
+  vix build app -p aarch64-linux-gnu -e object
+```
+
+Standalone cross builds require explicit `-e/--emit`. Target artifacts are
+never automatically executed. Workspace source conditions use target facts;
+generators declared as host tools use a separate host context (`HOST_CXX`,
+`HOST_CC`, `HOST_AR`). Explicit sysroot overrides, cross-target SDK usage,
+shared-library imports and disassembly still require further backend support.
+External CMake projects retain their own toolchain configuration.
+
 Format 2 also supports flat local workspaces through `[[workspace.members]]`
 with `name` and relative `path`, and cross-member `[[targets.local-uses]]` with
 `member`, `target` and `visibility`. Each member owns its manifest and standards.

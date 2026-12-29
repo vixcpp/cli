@@ -89,7 +89,7 @@ namespace vix::cli::project::native
     std::string
         buildConfiguration{};     // Authoritative native context metadata for artifact consumers.
     bool runtimePresented{false}; // command-owned runner forwarded streams/status
-    std::vector<vix::engine::native::NativeEmittedArtifact> emittedArtifacts;
+    std::vector<vix::engine::native::NativeEmittedArtifact> emittedArtifacts{};
     [[nodiscard]] bool success() const noexcept { return exitCode == 0; }
   };
 
@@ -150,7 +150,8 @@ namespace vix::cli::project::native
     const NativeDevelopmentHooks *hooks = nullptr,
     vix::engine::SanitizerMode diagnosticMode = vix::engine::SanitizerMode::None,
     bool clean = false,
-    const vix::engine::native::NativeBuildControls *controls = nullptr);
+    const vix::engine::native::NativeBuildControls *controls = nullptr,
+    std::string_view targetTriple = {});
 
   [[nodiscard]] NativeDevelopmentResult run_native_project(
     const std::filesystem::path &projectRoot,

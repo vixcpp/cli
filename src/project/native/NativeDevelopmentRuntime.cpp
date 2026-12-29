@@ -1292,17 +1292,16 @@ namespace vix::cli::project::native
         return failure(issue, 2, NativeDevelopmentErrorCode::build_failure);
       if (foreignIntermediate && targetTriple.empty())
         return failure("non-Linux native emission requires an explicit -p/--platform assertion", 2, NativeDevelopmentErrorCode::build_failure);
-      const auto probeMode = foreignIntermediate ? vix::engine::native::NativeToolchainProbeMode::compiler_only :
-          vix::engine::native::NativeToolchainProbeMode::standard_library;
-      vix::engine::native::NativeSourceLanguages languages;
-      languages.cxx = true;
-      if (backend.verified->project.format >= 2 ||
-          std::any_of(backend.verified->graph.resolvedTargets.begin(), backend.verified->graph.resolvedTargets.end(),
-              [](const auto &entry) { return entry.projectFormat >= 2; }))
-        languages = vix::engine::native::native_source_languages(
-            backend.verified->project, backend.verified->graph.resolvedTargets, requestedTarget, defaultTargets,
-            controls && controls->emit && !vix::engine::native::native_emission_requires_final_artifact(*controls), &sourcePlatform);
+      auto languages = vix::engine::native::native_source_languages(backend.verified->project,
+          backend.verified->graph.resolvedTargets, requestedTarget, defaultTargets,
+          controls && controls->emit && !vix::engine::native::native_emission_requires_final_artifact(*controls), &sourcePlatform);
       if (!languages.valid()) return failure(languages.issues.front(), 2);
+      if (backend.verified->project.format == 1 && !std::any_of(backend.verified->graph.resolvedTargets.begin(),
+          backend.verified->graph.resolvedTargets.end(), [](const auto &entry) { return entry.projectFormat >= 2; }))
+      { languages.c = false; languages.cxx = true; } // Preserve format 1's C++ backend contract.
+      const bool androidLink = sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::android && languages.linkRequired;
+      const auto probeMode = foreignIntermediate && !androidLink ? vix::engine::native::NativeToolchainProbeMode::compiler_only :
+          vix::engine::native::NativeToolchainProbeMode::standard_library;
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
       vix::engine::InputFingerprintSession compilerInputs;
       const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage, nullptr, {}, &compilerInputs, probeMode);
@@ -1314,6 +1313,9 @@ namespace vix::cli::project::native
                        (configured.empty() ? (languages.cxx ? "c++" : "cc") : configured) +
                        " was not found", 2, NativeDevelopmentErrorCode::build_failure);
       }
+      if (androidLink && toolchain.compilerFamily == "unknown")
+        return failure("Android target SDK headers or compiler facts could not be observed; intermediate-only emission does not establish final-link support", 2,
+            NativeDevelopmentErrorCode::build_failure);
       if (toolchain.compilerFamily != "gcc" && toolchain.compilerFamily != "clang")
         return failure("cannot qualify native compiler " + toolchain.compilerPath +
                        "; native Engine requires an identified GNU-compatible toolchain", 2,

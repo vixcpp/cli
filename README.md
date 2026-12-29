@@ -96,9 +96,21 @@ its selected `PATH`.
 Linux-hosted Clang tests cover COFF, Mach-O, Android ELF and WebAssembly outputs.
 The compiler must already select the declared target (for example through its
 configured target-prefixed executable name). Standard-library/SDK identity is
-left unknown; Vix does not provide a target SDK. Executable/shared-library links
-for these targets, Windows final artifacts, link maps, sanitizers and IPO require
-further backend support. Cross disassembly uses compatible `llvm-objdump` for
+left unknown for compiler-only operations; Vix does not provision a target SDK.
+An installed Android NDK-compatible Clang driver can also produce executable and
+shared ELF artifacts, with observed target headers, CRT and runtime library inputs.
+Native Registry dependencies are rebuilt in that target context. For example:
+
+```sh
+CC=aarch64-linux-android21-clang CXX=aarch64-linux-android21-clang++ \
+  vix build app -p aarch64-unknown-linux-android21
+```
+
+The selected driver must report that exact triple. A host Vix SDK is never a
+fallback for an Android target; runtime deployment and target execution are not
+performed by this build operation. macOS/WASI executable/shared-library links,
+Windows final artifacts, cross-target sanitizers and IPO still require backend
+support. Android link maps come from the actual successful link operation. Cross disassembly uses compatible `llvm-objdump` for
 objects, archives, static imports and supported Linux cross-linked artifacts.
 These cross builds do not qualify native MSVC, Apple Clang, Android or WASI execution.
 

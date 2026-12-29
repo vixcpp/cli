@@ -18,6 +18,7 @@ def main():
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--signer", type=Path, required=True)
     parser.add_argument("--toolchain", type=Path, required=True)
+    parser.add_argument("--ipo", action="store_true")
     args = parser.parse_args()
     cli, signer, toolchain = args.cli.resolve(), args.signer.resolve(), args.toolchain.resolve()
     with tempfile.TemporaryDirectory(prefix="vix-cli-android-packages-") as temporary:
@@ -58,7 +59,8 @@ def main():
         Path(env["HOME"]).mkdir()
         for name in ("CXX", "CC", "AR", "VIX_REGISTRY_TOKEN", "VIX_SELECTED_SDK_PREFIX", "VIX_NATIVE_ENGINE_PLANNER"):
             env.pop(name, None)
-        (project / "vix.toml").write_text('format=1\n[project]\nname="consumer"\n[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n')
+        (project / "vix.toml").write_text(f'format={2 if args.ipo else 1}\n[project]\nname="consumer"\n[[targets]]\nname="app"\nkind="executable"\nsources=["main.cpp"]\n' +
+                                          ('interprocedural-optimization=true\n' if args.ipo else ''))
         (project / "main.cpp").write_text('#include <leaf.hpp>\nint main(){return leaf()-41;}\n')
 
         def run(*command, cwd=project, ok=True):
@@ -139,7 +141,7 @@ def main():
         env["VIX_SELECTED_SDK_PREFIX"] = str(host_sdk)
         rejected_sdk = run("build", "app", "--platform=aarch64-unknown-linux-android21", ok=False)
         assert "SDK" in rejected_sdk and not artifacts(rejected_sdk), rejected_sdk
-        print("Android CLI: locked signed Registry dependency, actual ARM64 artifacts, host/target isolation, warm reuse, --platform and standalone --emit passed; target execution NOT RUN")
+        print("Android CLI" + (" IPO/LTO" if args.ipo else "") + ": locked signed Registry dependency, actual ARM64 artifacts, host/target isolation, warm reuse, --platform and standalone --emit passed; target execution NOT RUN")
 
 
 if __name__ == "__main__":

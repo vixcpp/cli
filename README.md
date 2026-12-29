@@ -138,9 +138,13 @@ loader names and transitive imported providers; `libc++_shared.so` is not an OS
 library. Competing providers with the target driver's SONAME require identical
 contents. Runtime deployment, including loader search behavior on the selected
 Android API level, remains the caller's responsibility.
-macOS/WASI executable/shared-library links,
-Windows final artifacts, cross-target sanitizers and IPO still require backend
-support. Android link maps come from the actual successful link operation. Cross disassembly uses compatible `llvm-objdump` for
+Android IPO/LTO uses the observed NDK backend and archiver through the common
+native graph, including locked package consumers. Bitcode archives alone do not
+establish their final machine ABI; linked ELF artifacts retain target validation.
+macOS executable/shared-library links, WASI shared libraries/components,
+Windows final artifacts, cross-target sanitizers and non-Android cross IPO still
+require backend support. Android link maps come from the actual successful link
+operation. Cross disassembly uses compatible `llvm-objdump` for
 objects, archives, static imports and supported Linux cross-linked artifacts.
 These cross builds do not qualify native MSVC, Apple Clang, Android or WASI execution.
 

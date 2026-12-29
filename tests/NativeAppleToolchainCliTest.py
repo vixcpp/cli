@@ -3,6 +3,7 @@
 This Linux-hosted cross test does not supply an Apple SDK or execute target code.
 """
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -155,6 +156,30 @@ class NativeAppleToolchain(unittest.TestCase):
                 ordered_time = ordered_binary.stat().st_mtime_ns
                 self.assertEqual(ordered_outputs, outputs(invoke(*ordered_sdk_args)))
                 self.assertEqual(ordered_binary.stat().st_mtime_ns, ordered_time)
+                # The same SDK locator can supply JSON v5. Acquisition bytes
+                # stay authoritative; no platform-specific preparation occurs.
+                def json_library(name, symbol):
+                    return {"target_info": [{"target": "x86_64-macos"}, {"target": "arm64-macos"}],
+                            "install_names": [{"name": name}], "exported_symbols": [{"text": {"global": [symbol]}}]}
+                main_library = json_library("/usr/lib/libSystem.dylib", "_sdk_value")
+                main_library["reexported_libraries"] = [{"names": ["/usr/lib/libembedded.dylib"]}]
+                json_stub = json.dumps({"tapi_tbd_version": 5, "main_library": main_library,
+                                       "libraries": [json_library("/usr/lib/libembedded.dylib", "_embedded")]})
+                sdk_stub.write_text(json_stub); os.utime(sdk_stub, ns=stub_times)
+                json_outputs = outputs(invoke(*sdk_args))
+                self.assertEqual([kind for kind, _ in json_outputs], ["artifact"])
+                json_binary = json_outputs[0][1]
+                json_original = json_binary.read_bytes()
+                self.assertEqual(int.from_bytes(json_original[4:8], "little"), cpu)
+                json_time = json_binary.stat().st_mtime_ns
+                self.assertEqual(json_outputs, outputs(invoke(*sdk_args)))
+                self.assertEqual(json_binary.stat().st_mtime_ns, json_time)
+                sdk_stub.write_text(json_stub.replace("_sdk_value", "_bad_value")); os.utime(sdk_stub, ns=stub_times)
+                self.assertIn("sdk_value", invoke(*sdk_args, success=False))
+                self.assertEqual(json_binary.read_bytes(), json_original)
+                sdk_stub.write_text(json_stub); os.utime(sdk_stub, ns=stub_times)
+                invoke(*sdk_args)
+                self.assertEqual(json_binary.read_bytes(), json_original)
 
 
 if __name__ == "__main__":

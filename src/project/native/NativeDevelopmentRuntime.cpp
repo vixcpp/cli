@@ -1345,6 +1345,9 @@ namespace vix::cli::project::native
         cTools = primaryLanguage == NativeLanguage::c ? toolchain :
             native_toolchain_identity(root, {}, &observation, NativeLanguage::c, nullptr, {}, &compilerInputs, probeMode, sysroot);
       if (stopped()) return cancelled();
+      if (cTools)
+        if (const auto finding = vix::engine::native::native_toolchain_observation_diagnostic(*cTools, NativeLanguage::c))
+          return failure(finding->title, 2, NativeDevelopmentErrorCode::build_failure);
       if (cTools && !targetTriple.empty() && !vix::engine::native::native_compiler_targets_equivalent(targetTriple, cTools->compilerTarget))
         return failure("native C compiler does not match -p/--platform", 2, NativeDevelopmentErrorCode::build_failure);
       const std::string compiler = toolchain.compilerPath;

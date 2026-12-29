@@ -270,6 +270,11 @@ if (TARGET vix::engine)
   target_link_libraries(vix_cli_cmake_file_api_tests PRIVATE vix::engine)
 endif()
 add_test(NAME vix_cli_cmake_file_api_tests COMMAND vix_cli_cmake_file_api_tests)
+add_executable(vix_cli_cmake_toolchain_metadata_tests
+  CMakeToolchainMetadataTests.cpp ../src/project/cmake/CMakeFileApi.cpp)
+target_include_directories(vix_cli_cmake_toolchain_metadata_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(vix_cli_cmake_toolchain_metadata_tests PRIVATE vix::json)
+add_test(NAME vix_cli_cmake_toolchain_metadata_tests COMMAND vix_cli_cmake_toolchain_metadata_tests)
 
 add_executable(vix_cli_ctest_discovery_tests
   CTestDiscoveryTests.cpp
@@ -1300,6 +1305,10 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   endif()
   set(VIX_CLI_TEST_ANDROID_TOOLCHAIN "" CACHE PATH "Installed Android NDK prebuilt toolchain for targeted CLI tests")
   if(VIX_CLI_TEST_ANDROID_TOOLCHAIN)
+    add_test(NAME vix_cli_external_android_toolchain
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/ExternalAndroidToolchainCliTest.py
+        --cli $<TARGET_FILE:vix_cli> --toolchain "${VIX_CLI_TEST_ANDROID_TOOLCHAIN}")
+    set_tests_properties(vix_cli_external_android_toolchain PROPERTIES TIMEOUT 180)
     add_test(NAME vix_cli_native_android_toolchain
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeAndroidToolchainCliTest.py
         --cli $<TARGET_FILE:vix_cli> --signer $<TARGET_FILE:vix_cli_registry_reference_signer>

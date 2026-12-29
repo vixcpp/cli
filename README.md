@@ -182,6 +182,24 @@ For Vix-owned GCC and Clang builds, Debug defaults to `-O0 -g` and Release defau
 
 External CMake projects can keep their configuration in `CMakePresets.json` or `CMakeUserPresets.json`. `vix build`, `vix run`, and `vix test` use the project's `Debug` configure preset by default when present; `--release` selects `Release`. Use `--preset <name>` with any of these commands to select another configure preset. Vix keeps its backend directory separate from the preset's `binaryDir`, while preserving the preset's generator, toolchain, environment, and cache variables. Explicit `--cmake` arguments on build and run can override compatible preset cache values; CMake retains authority over its `toolchainFile` field. Projects without matching presets retain the existing Vix configuration defaults.
 
+For external CMake builds, `--platform` is also a target assertion: Vix checks
+CMake's configured C/C++ toolchains and inspects the produced machine artifacts.
+A project preset, explicit toolchain/compiler setting or `CC`/`CXX` selection
+retains authority; an NDK project does not require unrelated triplet GNU tools.
+Without such a selection the existing generated GNU cross-toolchain remains the
+fallback. Configuration-input metadata is labeled separately from the actual
+compiler facts in CMake's `toolchains-v1` reply under the selected backend.
+Unavailable target facts and demonstrated target contradictions fail explicitly.
+Only conventional vendor spelling differences are normalized; architecture,
+Android API, ABI and WASI environment differences remain significant. These
+checks do not establish complete ABI compatibility or execution on the target.
+
+```sh
+vix build --platform aarch64-none-linux-android21 \
+  -m -DCMAKE_TOOLCHAIN_FILE=/path/to/ndk/build/cmake/android.toolchain.cmake \
+     -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-21
+```
+
 Standalone run-cache identities include the selected compiler's bytes, even when
 its size and modification time are unchanged. GNU-compatible driver queries also
 identify the actual selected linker. Tool observations are checked before reuse

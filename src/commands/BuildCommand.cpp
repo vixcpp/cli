@@ -93,6 +93,7 @@
 #include <vix/engine/BuildTools.hpp>
 #include <vix/engine/Engine.hpp>
 #include <vix/engine/NativeToolchain.hpp>
+#include <vix/engine/NativeArtifactInfo.hpp>
 #include <vix/engine/ContentHash.hpp>
 #include <vix/engine/CMakeConfiguration.hpp>
 #include <vix/engine/ConfigurationSignature.hpp>
@@ -162,6 +163,7 @@ namespace vix::commands::BuildCommand
       bool projectGeneratorSpecified{false};
       std::set<std::string> projectCacheVariables;
       bool requiresFreshConfigure{false};
+      bool projectToolchain{false};
     };
 
     enum class WatchDisplayAction
@@ -2298,6 +2300,8 @@ namespace vix::commands::BuildCommand
       std::erase_if(variables, [&](const auto &variable)
       {
         if (variable.first == "CMAKE_AR" || variable.first == "CMAKE_RANLIB") return true;
+        if (variable.first == "CMAKE_TOOLCHAIN_FILE")
+          return projectCacheVariables.contains(variable.first);
         if (variable.first == "CMAKE_BUILD_TYPE" ||
             variable.first == "CMAKE_EXPORT_COMPILE_COMMANDS")
           return projectCacheVariables.contains(variable.first);
@@ -2348,13 +2352,18 @@ namespace vix::commands::BuildCommand
 
     static std::string external_cmake_toolchain_file_content(
         const fs::path &projectRoot,
-        const std::vector<std::string> &arguments)
+        const std::vector<std::string> &arguments,
+        bool *specified = nullptr)
     {
       std::ostringstream content;
       for (std::size_t i = 0; i < arguments.size(); ++i)
       {
         std::string assignment;
-        if (arguments[i] == "-D" && i + 1 < arguments.size())
+        if (arguments[i] == "--toolchain" && i + 1 < arguments.size())
+          assignment = "CMAKE_TOOLCHAIN_FILE=" + arguments[++i];
+        else if (arguments[i].starts_with("--toolchain="))
+          assignment = "CMAKE_TOOLCHAIN_FILE=" + arguments[i].substr(12);
+        else if (arguments[i] == "-D" && i + 1 < arguments.size())
           assignment = arguments[++i];
         else if (arguments[i].rfind("-D", 0) == 0)
           assignment = arguments[i].substr(2);
@@ -2368,8 +2377,12 @@ namespace vix::commands::BuildCommand
         const auto type = name.find(':');
         if (type != std::string::npos)
           name.resize(type);
+        if (name == "CMAKE_C_COMPILER" || name == "CMAKE_CXX_COMPILER" ||
+            name == "CMAKE_C_COMPILER_TARGET" || name == "CMAKE_CXX_COMPILER_TARGET")
+        { if (specified) *specified = true; continue; }
         if (name != "CMAKE_TOOLCHAIN_FILE")
           continue;
+        if (specified) *specified = true;
 
         fs::path toolchainPath{assignment.substr(equal + 1)};
         if (toolchainPath.is_relative())
@@ -2556,21 +2569,29 @@ namespace vix::commands::BuildCommand
       if (projectPreset.preset)
         plan.projectFingerprint += ":" + projectPreset.preset->inputIdentity;
 
-      std::string toolchainContent;
-
-      if (!opt.targetTriple.empty())
+      bool projectToolchain = false;
+      std::string toolchainContent = external_cmake_toolchain_file_content(userProjectDir, opt.cmakeArgs, &projectToolchain);
+      // A selected project preset owns its configuration even when it chooses
+      // compilers through inherited variables or its execution environment.
+      projectToolchain = projectToolchain || projectPreset.preset.has_value();
+      const auto environmentToolchain = vix::cli::project::cmake::external_environment_value("CMAKE_TOOLCHAIN_FILE");
+      projectToolchain = projectToolchain || (environmentToolchain && !environmentToolchain->empty());
+      for (const auto *name : {"CC", "CXX"})
       {
-        toolchainContent =
-            build::toolchain_contents_for_triple(opt.targetTriple, opt.sysroot);
+        const auto choice = vix::cli::project::cmake::external_environment_value(name);
+        projectToolchain = projectToolchain || (choice && !choice->empty());
       }
-      toolchainContent += external_cmake_toolchain_file_content(userProjectDir, opt.cmakeArgs);
+      if (projectToolchain) projectCacheVariables.insert("CMAKE_TOOLCHAIN_FILE");
+      if (!opt.targetTriple.empty() && !projectToolchain)
+      {
+        toolchainContent += build::toolchain_contents_for_triple(opt.targetTriple, opt.sysroot);
+      }
       if (projectPreset.preset && projectPreset.preset->toolchainFile)
         toolchainContent += external_cmake_toolchain_file_content(userProjectDir,
           {"-DCMAKE_TOOLCHAIN_FILE=" + projectPreset.preset->toolchainFile->string()});
       if (projectPreset.preset && projectPreset.preset->alternateToolchainFile)
         toolchainContent += external_cmake_toolchain_file_content(userProjectDir,
           {"-DCMAKE_TOOLCHAIN_FILE=" + projectPreset.preset->alternateToolchainFile->string()});
-      const auto environmentToolchain = vix::cli::project::cmake::external_environment_value("CMAKE_TOOLCHAIN_FILE");
       if (environmentToolchain && !environmentToolchain->empty())
         toolchainContent += external_cmake_toolchain_file_content(userProjectDir,
           {"-DCMAKE_TOOLCHAIN_FILE=" + *environmentToolchain});
@@ -2578,7 +2599,9 @@ namespace vix::commands::BuildCommand
           toolchainContent, !projectPreset.preset || !projectPreset.preset->generatorSpecified);
 
       std::ostringstream compilerIdentity;
-      compilerIdentity << detect_compiler_identity();
+      // Context identity records configuration inputs. Actual compiler facts
+      // remain CMake's toolchains-v1 reply, never a host compiler guess.
+      compilerIdentity << "cmake-configured";
       const auto cc = vix::cli::project::cmake::external_environment_value("CC");
       const auto cxx = vix::cli::project::cmake::external_environment_value("CXX");
       if (cc) compilerIdentity << ";CC=" << *cc;
@@ -2590,7 +2613,7 @@ namespace vix::commands::BuildCommand
         compilerIdentity << ";preset-alternate-CXX=" << *projectPreset.preset->alternateCxxCompiler << ':' <<
           build::executable_file_identity(*projectPreset.preset->alternateCxxCompiler);
       const std::string platform =
-          opt.targetTriple.empty() ? detect_native_target_triple() : opt.targetTriple;
+          opt.targetTriple.empty() ? "cmake-configured" : opt.targetTriple;
       auto context = vix::cli::project::cmake::make_external_cmake_build_state_context(
           userProjectDir, plan, platform, compilerIdentity.str(), opt.sysroot,
           opt.sanitizerMode, opt.cmakeArgs, toolchainContent);
@@ -2632,7 +2655,8 @@ namespace vix::commands::BuildCommand
           projectPreset.preset ? std::optional<std::string>{projectPreset.preset->name} : std::nullopt,
           projectPreset.preset && projectPreset.preset->generatorSpecified,
           std::move(projectCacheVariables),
-          projectPreset.preset && projectPreset.preset->requiresFreshConfigure};
+          projectPreset.preset && projectPreset.preset->requiresFreshConfigure,
+          projectToolchain};
     }
     static vix::engine::ConfigureDecision
     evaluate_configure_decision(
@@ -4175,6 +4199,7 @@ namespace vix::commands::BuildCommand
         projectPreset_ = resolvedPlanOpt->projectPreset;
         projectGeneratorSpecified_ = resolvedPlanOpt->projectGeneratorSpecified;
         projectCacheVariables_ = resolvedPlanOpt->projectCacheVariables;
+        projectToolchain_ = resolvedPlanOpt->projectToolchain;
         requiresFreshConfigure_ = resolvedPlanOpt->requiresFreshConfigure;
         if (resolvedBackendDirectory_)
           *resolvedBackendDirectory_ = plan_.buildDir;
@@ -4356,19 +4381,6 @@ namespace vix::commands::BuildCommand
         plan_.signature = build_configuration_signature(plan_, opt_, tc);
 #endif
 
-        if (!opt_.targetTriple.empty())
-        {
-          const std::string gcc = opt_.targetTriple + "-gcc";
-          const std::string gxx = opt_.targetTriple + "-g++";
-
-          if (!util::executable_on_path(gcc) ||
-              !util::executable_on_path(gxx))
-          {
-            error("Cross toolchain not found on PATH for target: " + opt_.targetTriple, vix::cli::diagnostics::Category::runtime, std::cerr, {"Install the cross compiler and ensure binaries exist:", "  " + gcc, "  " + gxx});
-            return 1;
-          }
-        }
-
         {
           std::string err;
           if (!util::ensure_dir(plan_.buildDir, err))
@@ -4408,7 +4420,7 @@ namespace vix::commands::BuildCommand
                 {
                   // Project-input and VerifyGlobs scans are Vix's fast
                   // no-op proof; they must not precede a normal Ninja build.
-                  return opt_.fast &&
+                  return opt_.fast && opt_.targetTriple.empty() &&
                          opt_.buildTarget.empty() &&
                          opt_.useCache &&
                          !opt_.clean &&
@@ -4490,7 +4502,7 @@ namespace vix::commands::BuildCommand
         }
 
         const bool buildStateHit =
-            opt_.fast &&
+            opt_.fast && opt_.targetTriple.empty() &&
             opt_.useCache &&
             !opt_.clean &&
             previousState &&
@@ -4546,7 +4558,7 @@ namespace vix::commands::BuildCommand
           out.print("\n");
         }
 
-        if (!opt_.targetTriple.empty())
+        if (!opt_.targetTriple.empty() && !projectToolchain_)
         {
           tc = build::toolchain_contents_for_triple(
               opt_.targetTriple,
@@ -4586,6 +4598,12 @@ namespace vix::commands::BuildCommand
             plan_.buildDir, plan_.preset.buildType};
         bool metadataRefreshRequired = false;
 
+        const auto toolchainQuery = vix::cli::project::cmake::prepare_cmake_file_api_query(plan_.buildDir);
+        if (!toolchainQuery.success())
+        { error("Unable to prepare configured CMake toolchain metadata."); return 1; }
+        if (!opt_.targetTriple.empty())
+          metadataRefreshRequired = !vix::cli::project::cmake::load_cmake_file_api_toolchains(plan_.buildDir).success();
+
         if (needsCmakeProjectMetadata)
         {
           const auto discovered =
@@ -4609,7 +4627,7 @@ namespace vix::commands::BuildCommand
           const auto existingSnapshot =
               vix::cli::project::cmake::load_cmake_target_snapshot(
                   *targetProject, targetSnapshotRequest);
-          metadataRefreshRequired = !existingSnapshot.success();
+          metadataRefreshRequired = metadataRefreshRequired || !existingSnapshot.success();
         }
 
         const vix::engine::ConfigureDecision configureDecision =
@@ -4745,6 +4763,30 @@ namespace vix::commands::BuildCommand
           {
             out.print("  Using existing configuration (cache-friendly).\n");
             out.print("    • " + plan_.buildDir.string() + "\n\n");
+          }
+        }
+
+        if (!opt_.targetTriple.empty())
+        {
+          const auto configured = vix::cli::project::cmake::load_cmake_file_api_toolchains(plan_.buildDir);
+          if (!configured.success() || configured.toolchains.empty())
+          { error("Cannot verify --platform: configured CMake C/C++ toolchain metadata is unavailable."); return 2; }
+          for (const auto &tool : configured.toolchains)
+          {
+            auto target = tool.target;
+            if (!target || tool.compilerId == "GNU")
+            {
+              // GCC does not expose a target in CMake's File API. Observe the
+              // configured driver through Engine; do not substitute PATH's CXX.
+              const auto identity = vix::engine::native::native_toolchain_identity(plan_.userProjectDir, tool.compiler.string(), nullptr,
+                  tool.language == "C" ? vix::engine::native::NativeLanguage::c : vix::engine::native::NativeLanguage::cxx,
+                  nullptr, plan_.buildDir / ".vix-toolchain-observations", nullptr,
+                  vix::engine::native::NativeToolchainProbeMode::compiler_only);
+              if (identity.compilerFamily != "unknown") target = identity.compilerTarget;
+            }
+            if (!target || !vix::engine::native::native_compiler_targets_equivalent(opt_.targetTriple, *target))
+            { error("Configured CMake " + tool.language + " compiler target '" + target.value_or("unavailable") +
+                "' does not match --platform '" + opt_.targetTriple + "'. Configure the project's own compatible toolchain."); return 2; }
           }
         }
 
@@ -5289,6 +5331,37 @@ namespace vix::commands::BuildCommand
             return exitCode;
           }
 
+          if (!opt_.targetTriple.empty())
+          {
+            const auto metadata = vix::cli::project::cmake::load_cmake_file_api_codemodel(plan_.buildDir);
+            if (!metadata.success())
+            { error("Cannot verify --platform artifacts: configured CMake target metadata is unavailable."); return 2; }
+            const auto platform = vix::engine::native::native_source_platform_from_compiler_target(opt_.targetTriple);
+            bool inspected = false;
+            for (const auto &configuration : metadata.codemodel->configurations)
+            {
+              if (metadata.codemodel->configurations.size() > 1 && configuration.name != plan_.preset.buildType) continue;
+              for (const auto &target : configuration.targets)
+              {
+                if (explicitCmakeTarget && target.name != opt_.buildTarget) continue;
+                if (target.type != "EXECUTABLE" && target.type != "STATIC_LIBRARY" && target.type != "SHARED_LIBRARY" && target.type != "MODULE_LIBRARY") continue;
+                for (const auto &artifact : target.artifacts)
+                {
+                  if (artifact.extension() == ".pdb") continue;
+                  std::error_code artifactError;
+                  if (!fs::is_regular_file(artifact, artifactError)) continue;
+                  const auto info = vix::engine::native::inspect_native_artifact(artifact);
+                  const auto issue = vix::engine::native::native_artifact_target_issue(info, platform, target.type == "STATIC_LIBRARY");
+                  if (!info.valid() || !issue.empty())
+                  { error("CMake artifact does not satisfy --platform: " + artifact.string() + ": " + (info.valid() ? issue : info.issue)); return 2; }
+                  inspected = true;
+                }
+              }
+            }
+            if (!inspected)
+            { error("Cannot verify --platform: CMake produced no inspectable selected machine artifact."); return 2; }
+          }
+
           if (liveBuild)
           {
             liveBuild->finish(0);
@@ -5456,6 +5529,7 @@ namespace vix::commands::BuildCommand
       std::optional<std::string> projectPreset_;
       bool projectGeneratorSpecified_{false};
       std::set<std::string> projectCacheVariables_;
+      bool projectToolchain_{false};
       bool requiresFreshConfigure_{false};
       bool forceBuildGraph_ = false;
       fs::path *resolvedBackendDirectory_{nullptr};

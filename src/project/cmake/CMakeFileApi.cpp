@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <fstream>
+#include <limits>
 #include <system_error>
 
 namespace vix::cli::project::cmake
@@ -119,7 +120,9 @@ namespace vix::cli::project::cmake
       const json *majorValue = object_member(*version, "major");
       const json *minorValue = object_member(*version, "minor");
       if (majorValue == nullptr || minorValue == nullptr ||
-          !majorValue->is_number_integer() || !minorValue->is_number_integer())
+          !majorValue->is_number_integer() || !minorValue->is_number_integer() ||
+          *majorValue < 0 || *minorValue < 0 || *majorValue > std::numeric_limits<int>::max() ||
+          *minorValue > std::numeric_limits<int>::max())
         return false;
       major = majorValue->get<int>();
       minor = minorValue->get<int>();
@@ -208,10 +211,53 @@ namespace vix::cli::project::cmake
     if (error)
       return {ProjectError::configured_metadata_unavailable};
 
-    std::ofstream query(queryRoot / "codemodel-v2", std::ios::binary | std::ios::trunc);
-    if (!query)
-      return {ProjectError::configured_metadata_unavailable};
+    for (const auto *name : {"codemodel-v2", "toolchains-v1"})
+    {
+      std::ofstream query(queryRoot / name, std::ios::binary | std::ios::trunc);
+      if (!query) return {ProjectError::configured_metadata_unavailable};
+    }
     return {};
+  }
+
+  CMakeFileApiToolchainsResult load_cmake_file_api_toolchains(const Path &buildRoot)
+  {
+    const auto unavailable = [] { return CMakeFileApiToolchainsResult{{}, ProjectError::configured_metadata_unavailable}; };
+    const Path replyRoot = normalize(buildRoot) / ".cmake" / "api" / "v1" / "reply";
+    const auto indexPath = current_index_path(replyRoot);
+    if (!indexPath) return unavailable();
+    const auto index = read_json(*indexPath);
+    const auto *reply = index ? object_member(*index, "reply") : nullptr;
+    const auto *client = reply ? object_member(*reply, "client-vix") : nullptr;
+    const auto *response = client ? object_member(*client, "toolchains-v1") : nullptr;
+    int major = 0, minor = 0;
+    const auto file = response ? string_value(*response, "jsonFile") : std::nullopt;
+    if (!file || file->empty() || Path(*file).filename() != Path(*file) ||
+        !codemodel_version(*response, major, minor) || major != 1) return unavailable();
+    const auto document = read_json(replyRoot / *file);
+    if (!document || !codemodel_version(*document, major, minor) || major != 1 ||
+        string_value(*document, "kind") != std::optional<std::string>{"toolchains"}) return unavailable();
+    const auto *entries = object_member(*document, "toolchains");
+    if (!entries || !entries->is_array() || entries->size() > 64) return unavailable();
+    CMakeFileApiToolchainsResult result;
+    for (const auto &entry : *entries)
+    {
+      const auto language = string_value(entry, "language");
+      if (!language || language->empty() || language->size() > 64) return unavailable();
+      // Other languages may legitimately have no compiler (e.g. custom tools).
+      if (*language != "C" && *language != "CXX") continue;
+      const auto *compiler = object_member(entry, "compiler");
+      const auto path = compiler ? json_path(*compiler, "path") : std::nullopt;
+      const auto id = compiler ? string_value(*compiler, "id") : std::nullopt;
+      const auto version = compiler ? string_value(*compiler, "version") : std::nullopt;
+      if (!path || !path->is_absolute() || path->native().size() > 32768 || !id || id->empty() || id->size() > 256 ||
+          !version || version->size() > 256 || std::any_of(result.toolchains.begin(), result.toolchains.end(),
+            [&](const auto &old) { return old.language == *language; })) return unavailable();
+      const auto *targetValue = object_member(*compiler, "target");
+      const auto target = string_value(*compiler, "target");
+      if (targetValue && (!target || target->empty() || target->size() > 256)) return unavailable();
+      result.toolchains.push_back({*language, *path, *id, *version, target});
+    }
+    return result;
   }
 
   CMakeFileApiCodemodelResult load_cmake_file_api_codemodel(const Path &buildRoot)

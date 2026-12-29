@@ -11,7 +11,7 @@ namespace vix::cli::project::cmake
   namespace fs = std::filesystem;
   namespace
   {
-    constexpr std::string_view schema = "external-cmake-build-state-v1";
+    constexpr std::string_view schema = "external-cmake-build-state-v2";
 
     void append_field(std::string &out, std::string_view value)
     {
@@ -182,6 +182,9 @@ namespace vix::cli::project::cmake
              << "configuration = " << toml_string(context.configuration) << "\n"
              << "platform = " << toml_string(context.platform) << "\n"
              << "compiler_identity = " << toml_string(context.compilerIdentity) << "\n"
+             << "platform_provenance = \"requested-or-unobserved\"\n"
+             << "compiler_identity_provenance = \"configuration-inputs\"\n"
+             << "configured_toolchains = \"backend/.cmake/api/v1/reply\"\n"
              << "generator = " << toml_string(context.generator) << "\n"
              << "diagnostic_mode = " << toml_string(vix::engine::sanitizer_mode_name(diagnosticMode)) << "\n"
              << "configuration_sha256 = " << toml_string(identityDigest) << "\n";

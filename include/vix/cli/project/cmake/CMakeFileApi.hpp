@@ -59,11 +59,31 @@ namespace vix::cli::project::cmake
     [[nodiscard]] bool success() const noexcept { return codemodel.has_value(); }
   };
 
-  /** Creates Vix's empty, stateless codemodel-v2 query without running CMake. */
+  struct CMakeFileApiToolchain
+  {
+    std::string language;
+    Path compiler;
+    std::string compilerId;
+    std::string version;
+    // Absent means CMake did not report a target, never the host target.
+    std::optional<std::string> target;
+  };
+
+  struct CMakeFileApiToolchainsResult
+  {
+    std::vector<CMakeFileApiToolchain> toolchains;
+    std::optional<ProjectError> error;
+    [[nodiscard]] bool success() const noexcept { return !error.has_value(); }
+  };
+
+  /** Creates Vix's stateless codemodel-v2 and toolchains-v1 queries. No execution. */
   [[nodiscard]] CMakeFileApiResult prepare_cmake_file_api_query(const Path &buildRoot);
 
   /** Reads the current Vix client reply and follows its JSON references. */
   [[nodiscard]] CMakeFileApiCodemodelResult load_cmake_file_api_codemodel(
+      const Path &buildRoot);
+  /** Bounded configured compiler facts, without executing or guessing tools. */
+  [[nodiscard]] CMakeFileApiToolchainsResult load_cmake_file_api_toolchains(
       const Path &buildRoot);
 } // namespace vix::cli::project::cmake
 

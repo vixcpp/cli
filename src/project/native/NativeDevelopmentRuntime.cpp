@@ -9,6 +9,7 @@
 #include <vix/cli/build/CompilationPolicy.hpp>
 #include <vix/engine/NativeLinkOptions.hpp>
 #include <vix/engine/NativeTestInvocation.hpp>
+#include <vix/engine/NativeRuntime.hpp>
 #include <vix/engine/ObjectCache.hpp>
 #include <vix/engine/CompileCommands.hpp>
 #include <vix/cli/project/native/CanonicalHash.hpp>
@@ -1814,22 +1815,36 @@ namespace vix::cli::project::native
           ? failure("selected runnable target has no configured TargetArtifact", 1,
                     NativeDevelopmentErrorCode::artifact_unavailable)
           : prepared;
-    std::vector<std::string> argv{prepared.artifactPath->string()};
+    const auto executableBytes = prepared.artifactPath->u8string();
+    std::vector<std::string> argv{std::string{executableBytes.begin(), executableBytes.end()}};
     argv.insert(argv.end(), arguments.begin(), arguments.end());
-    if (hooks && hooks->launch)
+    auto command = execution_command(argv,
+        runtimeWorkingDirectory.empty() ? root : runtimeWorkingDirectory, diagnosticMode);
+    const auto artifact = std::find_if(prepared.artifacts.begin(), prepared.artifacts.end(),
+        [&](const auto &candidate) { return candidate.path == *prepared.artifactPath; });
+    const bool managedRuntime = artifact != prepared.artifacts.end() && !artifact->runtimeLibraryDirectories.empty();
+    std::string runtimeIssue;
+    if (managedRuntime && !vix::engine::native::prepare_native_runtime_environment(command,
+        vix::engine::native::native_host_source_platform().operatingSystem, artifact->runtimeLibraryDirectories, runtimeIssue))
+      return failure(runtimeIssue, 1, NativeDevelopmentErrorCode::process_execution_failure);
+    if (hooks && hooks->launch && !hooks->launchCommand && managedRuntime)
+      return failure("native runtime libraries require an environment-aware launchCommand hook", 1,
+          NativeDevelopmentErrorCode::process_execution_failure);
+    if (hooks && (hooks->launchCommand || hooks->launch))
     {
-      auto execution = hooks->launch(argv,
-          runtimeWorkingDirectory.empty() ? root : runtimeWorkingDirectory, diagnosticMode);
+      auto execution = hooks->launchCommand ? hooks->launchCommand(command, diagnosticMode) :
+          hooks->launch(argv, command.workingDirectory, diagnosticMode);
       execution.output = std::move(prepared.output);
       execution.stderrOutput = std::move(prepared.stderrOutput);
       execution.captureComplete = execution.captureComplete && prepared.captureComplete;
       execution.compatibilityReason = std::move(prepared.compatibilityReason);
       return execution;
     }
-    if (!hooks || !hooks->execute)
+    if (hooks && hooks->execute && !hooks->executeCommand && managedRuntime)
+      return failure("native runtime libraries require an environment-aware executeCommand hook", 1,
+          NativeDevelopmentErrorCode::process_execution_failure);
+    if (!hooks || (!hooks->execute && !hooks->executeCommand))
     {
-      auto command = execution_command(std::move(argv),
-          runtimeWorkingDirectory.empty() ? root : runtimeWorkingDirectory, diagnosticMode);
       command.mergeStdErr = false;
       const auto observed = vix::engine::process::observe(command);
       // The hook-less API is bounded capture-only. Interactive command callers
@@ -1845,9 +1860,14 @@ namespace vix::cli::project::native
           NativeDevelopmentErrorCode::process_execution_failure;
       return prepared;
     }
-    const auto execution = execute(std::move(argv),
-                                   runtimeWorkingDirectory.empty() ? root : runtimeWorkingDirectory,
-                                   hooks, diagnosticMode);
+    const auto execution = [&]() -> vix::engine::process::Result {
+      if (hooks->executeCommand)
+      {
+        const auto result = hooks->executeCommand(command, diagnosticMode);
+        return {result.success, result.exitCode, {}, result.output, result.diagnostic, !result.output.empty()};
+      }
+      return execute(std::move(argv), command.workingDirectory, hooks, diagnosticMode);
+    }();
     std::string output = prepared.output;
     output += execution.output;
     const int exitCode = execution.success() ? execution.exitCode : (execution.exitCode == 0 ? 1 : execution.exitCode);
@@ -1963,6 +1983,7 @@ namespace vix::cli::project::native
           NativeDevelopmentErrorCode::invalid_test_registration);
 
     std::map<std::string, fs::path> artifacts;
+    std::map<std::string, std::vector<fs::path>> runtimeDirectories;
     std::string compatibilityReason;
     auto backend = select_native_backend(root, mode, hooks, std::move(sources));
     if (backend.error) return *backend.error;
@@ -2017,7 +2038,11 @@ namespace vix::cli::project::native
       if (built.cancelled) { built.exitCode = 130; return built; }
       if (!built.success()) { built.exitCode = 2; return built; }
       for (const auto &artifact : built.artifacts)
-        if (roots.contains(artifact.target)) artifacts.emplace(artifact.target, artifact.path);
+        if (roots.contains(artifact.target))
+        {
+          artifacts.emplace(artifact.target, artifact.path);
+          runtimeDirectories.emplace(artifact.target, artifact.runtimeLibraryDirectories);
+        }
       if (artifacts.size() != roots.size())
         return failure("registered test or artifact argument target has no available artifact", 2, NativeDevelopmentErrorCode::artifact_unavailable);
     }
@@ -2071,8 +2096,19 @@ namespace vix::cli::project::native
       auto command = execution_command(std::move(invocation.arguments),
                                        workingDirectories.at(selected[index]->target), diagnosticMode,
                                        selected[index]->environment);
+      if (const auto runtime = runtimeDirectories.find(selected[index]->target); runtime != runtimeDirectories.end())
+      {
+        std::string runtimeIssue;
+        if (!vix::engine::native::prepare_native_runtime_environment(command,
+            vix::engine::native::native_host_source_platform().operatingSystem, runtime->second, runtimeIssue))
+          return failure(runtimeIssue, 2, NativeDevelopmentErrorCode::process_execution_failure);
+        if (!runtime->second.empty() && hooks && hooks->execute && !hooks->executeCommand)
+          return failure("native runtime libraries require an environment-aware executeCommand hook", 2,
+              NativeDevelopmentErrorCode::process_execution_failure);
+      }
       task.command = std::move(command.argv);
       task.environment = std::move(command.environment);
+      task.inheritEnvironment = command.inheritEnvironment;
       task.workingDirectory = workingDirectories.at(selected[index]->target);
       task.expectedExitCode = selected[index]->expectedExitCode;
       task.timeout = selected[index]->timeout.value_or(std::chrono::milliseconds{0});

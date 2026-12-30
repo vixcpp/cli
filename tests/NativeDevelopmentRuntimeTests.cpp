@@ -376,6 +376,18 @@ namespace
     CHECK(launched && ownedResult.exitCode == 143 && ownedResult.terminatingSignal == 15);
     CHECK(ownedResult.runtimeProcessId == 123 && ownedResult.runtimePresented && !ownedResult.captureComplete);
 
+    auto typedLaunch = ownedLaunch;
+    bool typedLaunched = false;
+    typedLaunch.launchCommand = [&](const vix::engine::process::Command &command, vix::engine::SanitizerMode) {
+      typedLaunched = true;
+      CHECK(command.argv == std::vector<std::string>({artifact.string(), "one", "two words"}));
+      CHECK(command.workingDirectory == root.path && command.inheritEnvironment);
+      NativeDevelopmentResult result; result.exitCode = 0; return result;
+    };
+    launched = false;
+    const auto typedResult = run_native_project(root.path, std::nullopt, args, "dev", AcquisitionMode::online, &typedLaunch);
+    CHECK(typedResult.success() && typedLaunched && !launched);
+
     auto noRunnable = hooks_for(artifact, {{"utility", {true, false}}}, configureCalls, buildCalls, executed);
     executed.clear();
     set_test_phase("root runnable missing from injected snapshot");

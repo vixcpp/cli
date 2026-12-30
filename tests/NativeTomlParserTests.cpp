@@ -476,6 +476,13 @@ visibility="private"
   assert(importedParsed.value->targets.front().runtime->system == std::vector<std::string>{"libc.so.6"});
   assert(importedParsed.value->targets.front().artifact == "vendor/library.data");
   assert(serialize_native_manifest(*importedParsed.value).text == importedText.text);
+  naming.targets.front().artifact = "vendor/provider.lib";
+  naming.targets.front().runtime = vix::engine::native::NativeImportedRuntime{"provider.dll", {}, "vendor/provider.dll"};
+  const auto windowsImportText = serialize_native_manifest(naming); assert(windowsImportText.valid());
+  const auto windowsImportParsed = parse_native_manifest_text(*windowsImportText.text); assert(windowsImportParsed.valid());
+  assert(windowsImportParsed.value->targets.front().runtime->file == "vendor/provider.dll");
+  assert(serialize_native_manifest(*windowsImportParsed.value).text == windowsImportText.text);
+  naming.targets.front().artifact = "vendor/library.data";
   naming.targets.front().kind = TargetKind::static_library; naming.targets.front().runtime.reset();
   const auto staticText = serialize_native_manifest(naming); assert(staticText.valid());
   const auto staticParsed = parse_native_manifest_text(*staticText.text); assert(staticParsed.valid());

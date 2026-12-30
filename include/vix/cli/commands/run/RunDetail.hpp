@@ -405,6 +405,8 @@ namespace vix::commands::RunCommand::detail
     bool lineBufferedVixOutput = false; // legacy script child environment only
     DiagnosticMode diagnosticMode = DiagnosticMode::None;
     std::vector<std::string> runtimeLibraryDirs;
+    std::vector<std::pair<std::string, std::string>> environment;
+    bool inheritEnvironment{true};
   };
 
   struct LiveRunResult

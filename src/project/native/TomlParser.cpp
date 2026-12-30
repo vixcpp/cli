@@ -369,6 +369,7 @@ namespace vix::cli::project::native
         if (target.runtime)
         {
           toml::table runtime; runtime.insert("name", target.runtime->name);
+          if (target.runtime->file) runtime.insert("file", *target.runtime->file);
           toml::array system; for (const auto &name : target.runtime->system) system.push_back(name);
           runtime.insert("system", std::move(system)); item.insert("runtime", std::move(runtime));
         }

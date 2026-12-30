@@ -14,6 +14,8 @@
 #include <vix/cli/commands/run/RunDetail.hpp>
 #include <vix/cli/Style.hpp>
 #include <vix/engine/Process.hpp>
+#include <vix/engine/NativeRuntime.hpp>
+#include <vix/engine/NativeToolchainEnvironment.hpp>
 #include <atomic>
 #include <mutex>
 #include <vix/env/Legacy.hpp>
@@ -68,6 +70,40 @@ using namespace vix::cli::style;
 
 namespace vix::commands::RunCommand::detail
 {
+  namespace
+  {
+    std::optional<std::string> child_environment_value(const vix::engine::process::Command &command, std::string_view name)
+    {
+      namespace native = vix::engine::native;
+      const native::NativeToolchainEnvironment overrides{command.environment};
+      if (const auto value = overrides.value(name)) return value;
+      return command.inheritEnvironment ? native::native_environment_value(nullptr, name) : std::nullopt;
+    }
+    bool prepare_runtime_context(vix::engine::process::Command &command,
+        const RuntimeLaunch &launch, LiveRunResult &failure)
+    {
+      namespace native = vix::engine::native;
+      command.environment = launch.environment;
+      command.inheritEnvironment = launch.inheritEnvironment;
+      std::vector<std::filesystem::path> directories;
+      for (const auto &directory : launch.runtimeLibraryDirs)
+      {
+        std::error_code error;
+        const auto path = std::filesystem::absolute(std::filesystem::path{std::u8string{directory.begin(), directory.end()}}, error);
+        if (error) { failure.exitCode = 127; failure.stderrText = "Cannot resolve runtime library directory: " + error.message(); return false; }
+        directories.push_back(path);
+      }
+      const auto platform = native::native_host_source_platform().operatingSystem;
+      std::string issue;
+      // Preserve the established Linux SDK search priority. Windows and macOS
+      // use their actual loader variable rather than a Linux-only override.
+      const auto order = platform == native::NativeOperatingSystem::linux_ ? native::NativeRuntimeSearchOrder::append :
+          native::NativeRuntimeSearchOrder::prepend;
+      if (!native::prepare_native_runtime_environment(command, platform, directories, issue, order))
+      { failure.exitCode = 127; failure.stderrText = "Cannot prepare runtime environment: " + issue; return false; }
+      return true;
+    }
+  }
 #ifdef _WIN32
 
   namespace
@@ -118,8 +154,10 @@ namespace vix::commands::RunCommand::detail
     command.mergeStdErr = false;
     if (directLaunch)
     {
-      command.workingDirectory = directLaunch->cwd;
-      if (directLaunch->lineBufferedVixOutput)
+      command.workingDirectory = fs::path{std::u8string{directLaunch->cwd.begin(), directLaunch->cwd.end()}};
+      LiveRunResult invalid;
+      if (!prepare_runtime_context(command, *directLaunch, invalid)) return invalid;
+      if (directLaunch->lineBufferedVixOutput && !child_environment_value(command, "VIX_STDOUT_MODE"))
         command.environment.emplace_back("VIX_STDOUT_MODE", "line");
     }
     struct Context
@@ -1360,21 +1398,12 @@ namespace vix::commands::RunCommand::detail
       { result.exitCode = 127; result.stderrText = "Missing runtime executable."; return result; }
       process::Command command;
       command.argv = directLaunch->arguments;
-      command.workingDirectory = directLaunch->cwd;
+      command.workingDirectory = fs::path{std::u8string{directLaunch->cwd.begin(), directLaunch->cwd.end()}};
       command.mergeStdErr = false;
-      if (!directLaunch->runtimeLibraryDirs.empty())
-      {
-        std::string libraryPath = vix::env::get_or("LD_LIBRARY_PATH");
-        for (const auto &directory : directLaunch->runtimeLibraryDirs)
-        {
-          if (!libraryPath.empty()) libraryPath.push_back(':');
-          libraryPath += directory;
-        }
-        command.environment.emplace_back("LD_LIBRARY_PATH", std::move(libraryPath));
-      }
-      if (directLaunch->lineBufferedVixOutput)
+      if (!prepare_runtime_context(command, *directLaunch, result)) return result;
+      if (directLaunch->lineBufferedVixOutput && !child_environment_value(command, "VIX_STDOUT_MODE"))
         command.environment.emplace_back("VIX_STDOUT_MODE", "line");
-      if (!vix::env::has("VIX_MODE")) command.environment.emplace_back("VIX_MODE", "run");
+      if (!child_environment_value(command, "VIX_MODE")) command.environment.emplace_back("VIX_MODE", "run");
 
       std::unique_ptr<vix::cli::diagnostics::SanitizerReportDestination> reports;
       std::string reportPrefix;
@@ -1388,9 +1417,9 @@ namespace vix::commands::RunCommand::detail
           reports = std::make_unique<vix::cli::diagnostics::SanitizerReportDestination>(parent);
           if (reports->available()) reportPrefix = reports->log_prefix().string();
         }
-        const bool asanSet = vix::env::has("ASAN_OPTIONS");
-        const bool ubsanSet = vix::env::has("UBSAN_OPTIONS");
-        if (directLaunch->diagnosticMode == DiagnosticMode::Thread && !vix::env::has("TSAN_OPTIONS"))
+        const bool asanSet = child_environment_value(command, "ASAN_OPTIONS").has_value();
+        const bool ubsanSet = child_environment_value(command, "UBSAN_OPTIONS").has_value();
+        if (directLaunch->diagnosticMode == DiagnosticMode::Thread && !child_environment_value(command, "TSAN_OPTIONS"))
           command.environment.emplace_back("TSAN_OPTIONS",
               "halt_on_error=1:second_deadlock_stack=1:history_size=7:color=never");
         if (!asanSet && (directLaunch->diagnosticMode == DiagnosticMode::Address ||
@@ -1417,14 +1446,8 @@ namespace vix::commands::RunCommand::detail
                        directLaunch->diagnosticMode == DiagnosticMode::AddressUndefined)
                     : directLaunch->diagnosticMode == DiagnosticMode::Thread;
             if (!active) continue;
-            const auto previous = vix::env::get(name);
-            std::string value = previous ? previous.value() : "";
-            if (value.empty())
-            {
-              const auto base = std::find_if(command.environment.begin(),
-                  command.environment.end(), [&](const auto &entry) { return entry.first == name; });
-              if (base != command.environment.end()) value = base->second;
-            }
+            const auto previous = child_environment_value(command, name);
+            std::string value = previous.value_or("");
             const auto hasOption = [&](std::string_view key)
             {
               std::size_t start = 0;

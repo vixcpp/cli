@@ -139,6 +139,10 @@ namespace vix::cli::project::native
     // supersedes the legacy argv-only test hook; it must honor command data.
     std::function<NativeDevelopmentCallbackResult(
         const vix::engine::process::Command &, vix::engine::SanitizerMode)> executeCommand;
+    // Owned interactive launch retaining the child runtime environment. This
+    // supersedes launch when supplied; no callback is invoked under a lock.
+    std::function<NativeDevelopmentResult(
+        const vix::engine::process::Command &, vix::engine::SanitizerMode)> launchCommand;
   };
 
   [[nodiscard]] NativeDevelopmentResult build_native_project(

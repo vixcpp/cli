@@ -90,7 +90,8 @@ namespace
       const std::string &failureContext,
       int timeoutSec,
       bool instrumentedBinary = false,
-      std::function<bool()> cancelForWatch = {});
+      std::function<bool()> cancelForWatch = {},
+      const std::vector<fs::path> &runtimeDirectories = {});
   bool is_executable_file(const fs::path &p);
 
   enum class RunTargetKind
@@ -386,7 +387,8 @@ namespace
       const std::string &failureContext,
       [[maybe_unused]] int timeoutSec,
       [[maybe_unused]] bool instrumentedBinary,
-      std::function<bool()> cancelForWatch)
+      std::function<bool()> cancelForWatch,
+      const std::vector<fs::path> &runtimeDirectories)
   {
     std::string runCmd = vix::commands::RunCommand::detail::quote(exePath.string());
     runCmd += vix::commands::RunCommand::detail::join_quoted_args_local(opt.runArgs);
@@ -403,6 +405,11 @@ namespace
     launch.cwd = vix::commands::RunCommand::detail::normalize_cwd_if_needed(opt.cwd);
     launch.verboseEvidence = opt.verbose;
     launch.diagnosticMode = opt.diagnosticMode;
+    for (const auto &directory : runtimeDirectories)
+    {
+      const auto bytes = directory.u8string();
+      launch.runtimeLibraryDirs.emplace_back(bytes.begin(), bytes.end());
+    }
     const LiveRunResult rr =
         vix::commands::RunCommand::detail::run_cmd_live_filtered_capture(
             runCmd,
@@ -787,6 +794,9 @@ namespace vix::commands::RunCommand
           continue;
         }
 
+        std::vector<fs::path> runtimeDirectories;
+        for (const auto &artifact : built.artifacts)
+          if (artifact.path == *built.artifactPath) runtimeDirectories = artifact.runtimeLibraryDirectories;
         bool restartRequested = false;
         const int runCode = run_executable_direct(
             *built.artifactPath, opt, "native dev program failed", opt.timeoutSec,
@@ -800,7 +810,7 @@ namespace vix::commands::RunCommand
                 return true;
               }
               return false;
-            });
+            }, runtimeDirectories);
         if (g_native_dev_stop_requested || runCode == 130)
           break;
         if (restartRequested)
@@ -1155,15 +1165,17 @@ namespace vix::commands::RunCommand
             { std::cerr << description; };
           vix::cli::util::OperationProgress buildProgress{"Building", std::cerr, opt.quiet, opt.verbose,
                                                           false, false};
-          hooks.launch = [&opt, &buildProgress](const std::vector<std::string> &argv,
-                                const fs::path &childDirectory, vix::engine::SanitizerMode mode)
+          hooks.launchCommand = [&opt, &buildProgress](const vix::engine::process::Command &command,
+                                vix::engine::SanitizerMode mode)
           {
             buildProgress.finish();
             using namespace vix::commands::RunCommand::detail;
             RuntimeLaunch launch;
-            launch.arguments = argv;
-            launch.arguments[0] = fs::absolute(argv[0]).string();
-            launch.cwd = childDirectory.string();
+            launch.arguments = command.argv;
+            const auto cwdBytes = command.workingDirectory.u8string();
+            launch.cwd.assign(cwdBytes.begin(), cwdBytes.end());
+            launch.environment = command.environment;
+            launch.inheritEnvironment = command.inheritEnvironment;
             launch.verboseEvidence = opt.verbose;
             launch.diagnosticMode = mode;
             const auto observed = run_cmd_live_filtered_capture(

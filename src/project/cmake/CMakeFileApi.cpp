@@ -78,7 +78,17 @@ namespace vix::cli::project::cmake
     [[nodiscard]] std::optional<Path> json_path(const json &value, const char *name)
     {
       const auto raw = string_value(value, name);
-      return raw ? std::optional<Path>{Path{*raw}} : std::nullopt;
+      if (!raw || raw->find('\0') != std::string::npos)
+        return std::nullopt;
+      // File API strings are JSON UTF-8, not the Windows active code page.
+      try
+      {
+        return Path{std::u8string{raw->begin(), raw->end()}};
+      }
+      catch (const std::filesystem::filesystem_error &)
+      {
+        return std::nullopt;
+      }
     }
 
     [[nodiscard]] std::optional<Path> current_index_path(const Path &replyRoot)
@@ -134,8 +144,8 @@ namespace vix::cli::project::cmake
                                                                  const Path &metadataBuildRoot,
                                                                  const Path &metadataSourceRoot)
     {
-      const auto jsonFile = string_value(targetReference, "jsonFile");
-      if (!jsonFile || Path(*jsonFile).filename() != Path(*jsonFile))
+      const auto jsonFile = json_path(targetReference, "jsonFile");
+      if (!jsonFile || jsonFile->filename() != *jsonFile)
         return std::nullopt;
       const auto target = read_json(replyRoot / *jsonFile);
       if (!target || target->is_discarded() || !target->is_object())
@@ -230,8 +240,8 @@ namespace vix::cli::project::cmake
     const auto *client = reply ? object_member(*reply, "client-vix") : nullptr;
     const auto *response = client ? object_member(*client, "toolchains-v1") : nullptr;
     int major = 0, minor = 0;
-    const auto file = response ? string_value(*response, "jsonFile") : std::nullopt;
-    if (!file || file->empty() || Path(*file).filename() != Path(*file) ||
+    const auto file = response ? json_path(*response, "jsonFile") : std::nullopt;
+    if (!file || file->empty() || file->filename() != *file ||
         !codemodel_version(*response, major, minor) || major != 1) return unavailable();
     const auto document = read_json(replyRoot / *file);
     if (!document || !codemodel_version(*document, major, minor) || major != 1 ||
@@ -272,8 +282,8 @@ namespace vix::cli::project::cmake
     if (!index || index->is_discarded() || !index->is_object())
       return {std::nullopt, ProjectError::configured_metadata_unavailable};
     const json *response = client_codemodel_response(*index);
-    const auto codemodelFile = response == nullptr ? std::nullopt : string_value(*response, "jsonFile");
-    if (!codemodelFile || Path(*codemodelFile).filename() != Path(*codemodelFile))
+    const auto codemodelFile = response == nullptr ? std::nullopt : json_path(*response, "jsonFile");
+    if (!codemodelFile || codemodelFile->filename() != *codemodelFile)
       return {std::nullopt, ProjectError::configured_metadata_unavailable};
 
     int major = 0;

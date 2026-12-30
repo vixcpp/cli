@@ -40,8 +40,10 @@ int main()
     const auto index = reply / "index-test.json", document = reply / "toolchains.json";
     const std::string validIndex = R"({"reply":{"client-vix":{"toolchains-v1":{"version":{"major":1,"minor":0},"jsonFile":"toolchains.json"}}}})";
     write(index, validIndex);
-    const auto compilerPath = root.path / "configured tools/clang++";
-    const auto compilerJson = nlohmann::json{{"language", "CXX"}, {"compiler", {{"path", compilerPath.generic_string()},
+    const auto compilerPath = root.path / fs::path{u8"configured tools \u00e9 \u03bb/clang++"};
+    const auto encodedCompilerPath = compilerPath.generic_u8string();
+    const std::string compilerText{reinterpret_cast<const char *>(encodedCompilerPath.data()), encodedCompilerPath.size()};
+    const auto compilerJson = nlohmann::json{{"language", "CXX"}, {"compiler", {{"path", compilerText},
         {"id", "Clang"}, {"version", "18.0.3"}, {"target", "aarch64-none-linux-android21"}}}};
     const std::string compiler = compilerJson.dump();
     const auto wrap = [](const std::string &entries) { return "{\"kind\":\"toolchains\",\"version\":{\"major\":1,\"minor\":0},\"toolchains\":[" + entries + "]}"; };
@@ -49,6 +51,20 @@ int main()
     const auto observed = cm::load_cmake_file_api_toolchains(root.path);
     require(observed.success() && observed.toolchains.size() == 1 && observed.toolchains[0].target == "aarch64-none-linux-android21" &&
         observed.toolchains[0].compiler == compilerPath, "configured compiler facts were replaced by host guesses");
+    auto nulPath = compilerJson;
+    nulPath["compiler"]["path"] = compilerText + std::string{"\0ignored", 8};
+    write(document, wrap(nulPath.dump()));
+    require(!cm::load_cmake_file_api_toolchains(root.path).success(), "configured compiler path contained a hidden NUL suffix");
+    write(document, wrap(compiler));
+    auto unicodeIndex = nlohmann::json::parse(validIndex);
+    unicodeIndex["reply"]["client-vix"]["toolchains-v1"]["jsonFile"] = "toolchains-\xc3\xa9.json";
+    write(reply / fs::path{u8"toolchains-\u00e9.json"}, wrap(compiler));
+    write(index, unicodeIndex.dump());
+    require(cm::load_cmake_file_api_toolchains(root.path).success(), "UTF-8 metadata reference was interpreted with a native code page");
+    unicodeIndex["reply"]["client-vix"]["toolchains-v1"]["jsonFile"] = std::string{"toolchains.json\0ignored", 23};
+    write(index, unicodeIndex.dump());
+    require(!cm::load_cmake_file_api_toolchains(root.path).success(), "metadata reference contained a hidden NUL suffix");
+    write(index, validIndex);
     auto noTarget = compilerJson; noTarget["compiler"].erase("target");
     write(document, wrap(noTarget.dump()));
     const auto unknown = cm::load_cmake_file_api_toolchains(root.path);

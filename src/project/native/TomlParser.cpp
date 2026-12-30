@@ -149,6 +149,7 @@ namespace vix::cli::project::native
           if (options.rtti) group.insert_or_assign("rtti", *options.rtti);
           if (options.pic) group.insert_or_assign("pic", *options.pic);
           if (options.assertions) group.insert_or_assign("assertions", *options.assertions);
+          if (options.msvcRuntime) group.insert_or_assign("msvc-runtime", std::string{vix::engine::native::to_string(*options.msvcRuntime)});
           if (options.warningsAsErrors) group.insert_or_assign("warnings-as-errors", *options.warningsAsErrors);
           if (options.warnings) group.insert_or_assign("warnings", *options.warnings == NativeWarningMode::strict ?
               "strict" : *options.warnings == NativeWarningMode::omit ? "omit" : "default");

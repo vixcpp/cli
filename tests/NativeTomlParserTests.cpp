@@ -495,6 +495,7 @@ visibility="private"
       {UsageVisibility::private_, SystemRequirementKind::math}, {UsageVisibility::private_, SystemRequirementKind::apple_framework, "Foundation"}};
   NativeCompileOptions compileOptions;
   compileOptions.exceptions = false; compileOptions.rtti = true; compileOptions.pic = false;
+  compileOptions.msvcRuntime = vix::engine::native::NativeMsvcRuntime::static_debug;
   compileOptions.warnings = NativeWarningMode::strict; compileOptions.warningsAsErrors = false; compileOptions.assertions = true;
   testProject.targets.front().compileRequirements = {{UsageVisibility::private_, compileOptions}};
   testProject.targets.front().configuredHeaders = {{UsageVisibility::private_, "config.in", "public/config.hpp",
@@ -544,6 +545,7 @@ visibility="private"
   const auto &compileRoundTrip = testRoundTrip.value->targets.front().compileRequirements.front();
   assert(compileRoundTrip.visibility == UsageVisibility::private_);
   assert(compileRoundTrip.options.exceptions == false && compileRoundTrip.options.rtti == true && compileRoundTrip.options.pic == false);
+  assert(compileRoundTrip.options.msvcRuntime == vix::engine::native::NativeMsvcRuntime::static_debug);
   assert(compileRoundTrip.options.warnings == NativeWarningMode::strict && compileRoundTrip.options.warningsAsErrors == false);
   const auto &headerRoundTrip = testRoundTrip.value->targets.front().configuredHeaders.front();
   assert(headerRoundTrip.visibility == UsageVisibility::private_);

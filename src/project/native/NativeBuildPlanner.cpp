@@ -2,6 +2,7 @@
 #include <set>
 #include <vix/engine/NativeTargetResolution.hpp>
 #include <vix/engine/NativeToolchain.hpp>
+#include <vix/engine/NativeSourceSelection.hpp>
 namespace vix::cli::project::native
 {
   std::string native_compiler_environment_identity(std::string_view compiler,
@@ -14,8 +15,20 @@ namespace vix::cli::project::native
         const std::optional<std::string> &requested, const std::set<std::string> &roots = {},
         const NativeToolchainIdentity *toolchain = nullptr)
     {
+      if (std::none_of(targets.begin(), targets.end(), [](const auto &target) { return !target.sdkRequirements.empty(); }))
+        return std::nullopt;
       std::vector<std::string> components;
-      const auto selection = vix::engine::native::resolve_targets(targets, requested, roots);
+      auto projected = targets;
+      for (auto &target : projected)
+        if (!target.artifactUses.empty())
+        {
+          auto selected = vix::engine::native::select_native_artifact_uses(target, toolchain ?
+              vix::engine::native::native_source_platform_from_compiler_target(toolchain->compilerTarget) :
+              vix::engine::native::native_host_source_platform());
+          if (!selected.valid()) { error = selected.issues.front(); return std::nullopt; }
+          target = std::move(*selected.target);
+        }
+      const auto selection = vix::engine::native::resolve_targets(projected, requested, roots);
       if (!selection.valid()) return std::nullopt;
       for (const auto &target : targets)
         if (selection.selected.contains(target.name))
@@ -54,14 +67,14 @@ namespace vix::cli::project::native
   {
     if (!graph.valid()) { NativeBuildPlan failed; failed.issues.push_back(
         "verified native package graph is unavailable"); return failed; }
-    std::vector<NativeTarget> targets;
-    for (const auto &entry : graph.resolvedTargets)
-    { auto value = entry.target; value.name = entry.buildName;
-      value.uses = entry.resolvedUses; targets.push_back(std::move(value)); }
+    auto bound = vix::engine::native::resolve_native_target_bindings(graph.resolvedTargets);
+    if (!bound.valid()) { NativeBuildPlan failed; failed.issues = std::move(bound.issues); return failed; }
     std::set<std::string> roots;
-    for (const auto &value : project.targets) if (value.defaultBuild && !value.hostTool) roots.insert(value.name);
+    for (const auto &value : project.targets)
+      if (value.defaultBuild && !value.hostTool && !vix::engine::native::native_target_is_imported(value) && value.kind != TargetKind::interface_library)
+        roots.insert(value.name);
     std::string error;
-    auto usage = resolve_usage(targets, sdk, error, target, defaultTargets.empty() ? roots : defaultTargets, targetToolchain);
+    auto usage = resolve_usage(bound.targets, sdk, error, target, defaultTargets.empty() ? roots : defaultTargets, targetToolchain);
     if (!error.empty()) { NativeBuildPlan failed; failed.issues.push_back(
         "native SDK usage metadata is unavailable: " + error); return failed; }
     return vix::engine::native::plan_resolved_native_graph(project, graph.resolvedTargets,

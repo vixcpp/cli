@@ -831,5 +831,19 @@ when={os=["android"],triple=["aarch64-linux-android21"],android-api-min=21}
       excludedAgain.value->targets.front().featureUses.front().excludesFeatures == std::vector<std::string>{"backend"});
   const auto excludedStable = serialize_native_manifest(*excludedAgain.value);
   assert(excludedStable.valid() && excludedStable.text == excludedText.text);
+  auto availabilityProject = excludedProject;
+  availabilityProject.targets.front().artifactUses = {{"producer", {NativeOperatingSystem::linux_}, {NativeArchitecture::x86_64}}};
+  NativeTarget producer; producer.name = "producer"; producer.kind = TargetKind::executable; producer.sources = {"producer.cpp"};
+  availabilityProject.targets.push_back(producer);
+  const auto availabilityText = serialize_native_manifest(availabilityProject);
+  assert(availabilityText.valid());
+  const auto availabilityAgain = parse_native_manifest_text(*availabilityText.text);
+  assert(availabilityAgain.valid());
+  const auto &availability = availabilityAgain.value->targets.front().artifactUses;
+  assert(availability.size() == 1 && availability.front().target == "producer" &&
+      availability.front().operatingSystems == std::vector<NativeOperatingSystem>{NativeOperatingSystem::linux_} &&
+      availability.front().architectures == std::vector<NativeArchitecture>{NativeArchitecture::x86_64});
+  const auto availabilityStable = serialize_native_manifest(*availabilityAgain.value);
+  assert(availabilityStable.valid() && availabilityStable.text == availabilityText.text);
 
 }

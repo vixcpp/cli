@@ -1382,7 +1382,7 @@ namespace vix::cli::project::native
         vix::engine::NativePreparationRequest request;
         request.plan = vix::engine::native::plan_native_generation(backend.verified->project,
             backend.verified->graph.resolvedTargets, root, requestedTarget, defaultTargets,
-            !compileTest && (!controls || vix::engine::native::native_emission_requires_final_artifact(*controls)));
+            !compileTest && (!controls || vix::engine::native::native_emission_requires_final_artifact(*controls)), &sourcePlatform);
         request.projectRoot = root; request.stateRoot = context.backendDir / ".vix-generators";
         request.configurationIdentity = context.id;
         request.targetPlatform = sourcePlatform;

@@ -4,6 +4,7 @@
 #include <vix/cli/project/native/ProjectLockState.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/engine/NativeToolchain.hpp>
+#include <vix/engine/NativeTargetResolution.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -47,6 +48,21 @@ int main()
     Root temporary;
     const auto root = temporary.path / "app", package = temporary.path / "package";
     write(root / "main.cpp", "int main(){return 0;}\n");
+    write(root / "companion.cpp", "int main(){return 0;}\n");
+    const auto companionProject = n::parse_native_manifest_text("format=2\n[project]\nname='companion-owner'\n"
+        "[[targets]]\nname='app'\nkind='executable'\nsources=['main.cpp']\nartifact-uses=[{target='companion',when={os=['linux']}}]\n"
+        "[[targets]]\nname='companion'\nkind='executable'\nsources=['companion.cpp']\n");
+    require(companionProject.valid(), "companion provider fixture rejected");
+    n::Lockfile companionLock;
+    companionLock.rootRequirementsDigest = n::project_requirements_digest(*companionProject.value);
+    const auto companionGraph = n::resolve_package_build_graph(*companionProject.value, root, companionLock, {});
+    require(companionGraph.valid() && companionGraph.resolvedTargets.size() == 2 &&
+        vix::engine::native::resolve_native_target_bindings(companionGraph.resolvedTargets).valid(),
+        "package adapter did not preserve complete companion source-owner bindings");
+    const auto companionBridge = n::generate_package_build_graph(*companionProject.value, root, companionLock, {});
+    require(!companionBridge.valid() && std::any_of(companionBridge.issues.begin(), companionBridge.issues.end(), [](const auto &issue) {
+        return issue.message.find("artifact availability dependencies") != std::string::npos;
+      }), "CMake bridge silently discarded an unsupported companion requirement");
     const auto systemProject = n::parse_native_manifest_text("format=2\n[project]\nname='system-bridge'\n"
         "[[targets]]\nname='app'\nkind='executable'\nsources=['main.cpp']\nsystem={private=['dynamic-loader']}\n");
     require(systemProject.valid(), "system bridge fixture rejected");

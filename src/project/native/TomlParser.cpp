@@ -335,6 +335,23 @@ namespace vix::cli::project::native
           item.insert("platform-artifacts", std::move(variants));
         }
         if (!target.defaultBuild) item.insert("default-build", false);
+        if (!target.artifactUses.empty())
+        {
+          toml::array uses;
+          for (const auto &use : target.artifactUses)
+          {
+            toml::table value, when;
+            value.insert("target", use.target);
+            std::vector<std::string> systems, architectures;
+            for (const auto system : use.operatingSystems) systems.emplace_back(vix::engine::native::to_string(system));
+            for (const auto architecture : use.architectures) architectures.emplace_back(vix::engine::native::to_string(architecture));
+            if (!systems.empty()) when.insert("os", string_array(systems));
+            if (!architectures.empty()) when.insert("architecture", string_array(architectures));
+            if (!when.empty()) value.insert("when", std::move(when));
+            uses.push_back(std::move(value));
+          }
+          item.insert("artifact-uses", std::move(uses));
+        }
         if (!target.requiresFeatures.empty()) item.insert("requires-features", string_array(target.requiresFeatures));
         if (!target.featureUses.empty())
         {

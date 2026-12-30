@@ -55,7 +55,8 @@ extern "C" void __ubsan_on_report()
     const char *marker = std::strstr(record, "runtime error: ");
     if (marker)
     {
-      char &first = record[marker - record + sizeof("runtime error: ") - 1];
+      const auto offset = static_cast<std::size_t>(marker - record);
+      char &first = record[offset + sizeof("runtime error: ") - 1];
       if (first >= 'A' && first <= 'Z') first = static_cast<char>(first - 'A' + 'a');
     }
     for (int i = 0; i < length - 1; ++i)

@@ -1,0 +1,135 @@
+#include <vix/cli/project/native/CanonicalHash.hpp>
+#include <vix/cli/project/native/PackageBuildGraph.hpp>
+#include <vix/cli/project/native/PackageContentDigest.hpp>
+#include <vix/cli/project/native/ProjectLockState.hpp>
+#include <vix/cli/project/native/TomlParser.hpp>
+#include <vix/engine/NativeToolchain.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+
+namespace fs = std::filesystem;
+namespace n = vix::cli::project::native;
+namespace
+{
+  void require(bool value, const char *message)
+  { if (!value) throw std::runtime_error(message); }
+  struct Root
+  {
+    fs::path path;
+    Root()
+    {
+      for (unsigned attempt = 0; attempt < 100; ++attempt)
+      {
+        const auto candidate = fs::temp_directory_path() / ("vix package platform " +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" + std::to_string(attempt));
+        if (fs::create_directory(candidate)) { path = fs::canonical(candidate); return; }
+      }
+      throw std::runtime_error("cannot claim package platform fixture");
+    }
+    ~Root() { std::error_code ignored; fs::remove_all(path, ignored); }
+  };
+  void write(const fs::path &file, std::string_view bytes)
+  { fs::create_directories(file.parent_path()); std::ofstream out(file, std::ios::binary); out << bytes; require(out.good(), "fixture write failed"); }
+  bool missing_source(const n::PackageBuildGraphResult &graph)
+  { return !graph.valid() && std::any_of(graph.issues.begin(), graph.issues.end(), [](const auto &issue) {
+      return issue.message.find("source file does not exist") != std::string::npos; }); }
+}
+int main()
+{
+  try
+  {
+    Root temporary;
+    const auto root = temporary.path / "app", package = temporary.path / "package";
+    write(root / "main.cpp", "int main(){return 0;}\n");
+    const auto project = n::parse_native_manifest_text(R"(format=2
+[project]
+name="consumer"
+[[packages]]
+alias="dep"
+source="registry"
+registry="vix"
+publisher="test"
+name="platform-provider"
+requirement={exact="1.0.0"}
+[[targets]]
+name="app"
+kind="executable"
+sources=["main.cpp"]
+[[targets.package-uses]]
+package="dep"
+target="core"
+visibility="private"
+)");
+    require(project.valid(), "fixture root manifest rejected");
+    n::CanonicalPackageTree tree;
+    const auto add = [&](std::string name, std::string_view text) {
+      n::CanonicalPackageEntry entry; entry.path = std::move(name);
+      for (const char value : text) entry.content.push_back(static_cast<std::byte>(static_cast<unsigned char>(value)));
+      write(package / entry.path, text); tree.entries.push_back(std::move(entry));
+    };
+    add("vix.package.toml", R"(format=1
+[package]
+source="registry"
+registry="vix"
+publisher="test"
+name="platform-provider"
+version="1.0.0"
+[integration]
+type="native-vix"
+include-roots=["include"]
+[[exports]]
+name="core"
+project-target="provider"
+)");
+    add("vix.toml", R"(format=2
+[project]
+name="platform-provider"
+[[targets]]
+name="provider"
+kind="static"
+includes={public=["include"]}
+[[targets.source-groups]]
+sources=["src/provider.cpp"]
+when={os=["android"],architecture=["aarch64"],android-api-min=21}
+[[targets.source-groups]]
+sources=["missing-host.cpp"]
+when={os=["linux","windows","macos","wasi"]}
+)");
+    add("include/provider.hpp", "int provider();\n");
+    add("src/provider.cpp", "int provider(){return 41;}\n");
+    const auto canonical = n::canonicalize_package_content_tree(tree);
+    require(canonical.valid(), "fixture content canonicalization failed");
+    const auto verified = n::CanonicalPackageContentVerifier{}.verify(
+        std::make_shared<n::CanonicalPackageContentCandidate>(tree), *canonical.contentId);
+    require(verified.valid(), "fixture content verification failed");
+    const n::RegistryPackageIdentity identity{"vix", "test", "platform-provider"};
+    const n::Version version{1, 0, 0, {}};
+    n::RegistryLockNode node;
+    node.identity = identity; node.version = version;
+    node.id = n::registry_node_id({identity, version}); node.contentDigest = verified.value->id().digest();
+    n::Lockfile lock;
+    lock.rootRequirementsDigest = n::project_requirements_digest(*project.value);
+    lock.roots.push_back({"dep", n::NormalizedDeclaredRegistry{identity, n::ExactVersion{version}}, node.id});
+    lock.nodes.emplace_back(node);
+    const std::vector<n::MaterializedLockedPackage> materialized{{node.id, verified.value->id(), package}};
+    const auto platform = vix::engine::native::native_source_platform_from_compiler_target("aarch64-linux-android21");
+    const auto graph = n::resolve_package_build_graph(*project.value, root, lock, materialized,
+        n::RootImportAvailability::deferred_to_native_plan, &platform);
+    if (!graph.valid()) for (const auto &issue : graph.issues) std::cerr << issue.message << '\n';
+    require(graph.valid() && graph.resolvedTargets.size() == 2 && !graph.cmakeLists, "package graph selected host sources for Android");
+    const auto host = vix::engine::native::native_source_platform_from_compiler_target("x86_64-linux-gnu");
+    require(missing_source(n::resolve_package_build_graph(*project.value, root, lock, materialized,
+        n::RootImportAvailability::deferred_to_native_plan, &host)), "host context ignored its required missing source");
+    fs::remove(package / "src/provider.cpp");
+    require(missing_source(n::resolve_package_build_graph(*project.value, root, lock, materialized,
+        n::RootImportAvailability::deferred_to_native_plan, &platform)), "verified old identity bypassed current source availability");
+    return 0;
+  }
+  catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+}

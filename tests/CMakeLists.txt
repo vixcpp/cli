@@ -686,6 +686,22 @@ target_compile_definitions(vix_cli_native_package_build_graph_tests PRIVATE
 add_test(NAME vix_cli_native_package_build_graph_tests
   COMMAND vix_cli_native_package_build_graph_tests)
 
+add_executable(vix_cli_native_package_platform_context_tests
+  NativePackagePlatformContextTests.cpp
+  ../src/project/native/PackageBuildGraph.cpp
+  ../src/project/native/PackageContentStore.cpp
+  ../src/project/native/PackageContentDigest.cpp
+  ../src/project/native/ProjectLockState.cpp
+  ../src/project/native/Lockfile.cpp
+  ../src/project/native/CanonicalHash.cpp
+  ../src/project/native/TomlParser.cpp
+  ../src/project/native/Validation.cpp
+)
+target_include_directories(vix_cli_native_package_platform_context_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(vix_cli_native_package_platform_context_tests PRIVATE vix::engine)
+add_test(NAME vix_cli_native_package_platform_context_tests COMMAND vix_cli_native_package_platform_context_tests)
+set_tests_properties(vix_cli_native_package_platform_context_tests PROPERTIES TIMEOUT 30)
+
 add_executable(vix_cli_native_package_content_acquisition_tests
   NativePackageContentAcquisitionTests.cpp
   ../src/project/native/PackageContentAcquisition.cpp

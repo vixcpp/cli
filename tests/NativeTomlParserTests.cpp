@@ -711,4 +711,42 @@ generated-includes=[{generator="schema",path="include",visibility="private"}]
   const auto stdoutRoundTrip = parse_native_manifest_text(*stdoutText.text);
   assert(stdoutRoundTrip.valid() && stdoutRoundTrip.value->generators.front().stdoutOutput == stdoutProject.generators.front().stdoutOutput);
 
+  const auto tripleConditions = parse_native_manifest_text(R"toml(format=2
+[project]
+name="compiler-target-conditions"
+[[targets]]
+name="provider"
+kind="static"
+[[targets.source-groups]]
+sources=["provider.cpp"]
+when={triple=["wasm32-wasip2","wasm32-wasip1"]}
+[[targets.platform-requirements]]
+when={os=["wasi"],triple=["wasm32-wasip2","wasm32-wasip1"]}
+compile={public={exceptions=false}}
+)toml");
+  assert(tripleConditions.valid());
+  const auto serializedTriples = serialize_native_manifest(*tripleConditions.value);
+  assert(serializedTriples.valid());
+  const auto restoredTriples = parse_native_manifest_text(*serializedTriples.text);
+  assert(restoredTriples.valid());
+  assert(restoredTriples.value->targets.front().sourceGroups.front().compilerTargets ==
+      tripleConditions.value->targets.front().sourceGroups.front().compilerTargets);
+  assert(restoredTriples.value->targets.front().platformRequirements.front().compilerTargets ==
+      tripleConditions.value->targets.front().platformRequirements.front().compilerTargets);
+  const auto stableTriples = serialize_native_manifest(*restoredTriples.value);
+  assert(stableTriples.valid() && stableTriples.text == serializedTriples.text);
+
+  auto androidConditions = *tripleConditions.value;
+  auto &androidSource = androidConditions.targets.front().sourceGroups.front();
+  androidSource.operatingSystems = {NativeOperatingSystem::android};
+  androidSource.compilerTargets.clear(); androidSource.minimumAndroidApi = 21;
+  auto &androidRequirements = androidConditions.targets.front().platformRequirements.front();
+  androidRequirements.operatingSystems = {NativeOperatingSystem::android};
+  androidRequirements.compilerTargets.clear(); androidRequirements.minimumAndroidApi = 21;
+  const auto androidText = serialize_native_manifest(androidConditions);
+  assert(androidText.valid());
+  const auto androidRoundTrip = parse_native_manifest_text(*androidText.text);
+  assert(androidRoundTrip.valid() && androidRoundTrip.value->targets.front().sourceGroups.front().minimumAndroidApi == 21 &&
+      androidRoundTrip.value->targets.front().platformRequirements.front().minimumAndroidApi == 21);
+
 }

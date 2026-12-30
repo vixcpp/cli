@@ -13,9 +13,13 @@
 
 #include <vix/cli/project/native/Models.hpp>
 #include <vix/engine/NativeManifest.hpp>
+#include <vix/engine/NativeValidation.hpp>
+
+namespace vix::engine::native { struct NativeSourcePlatform; }
 
 namespace vix::cli::project::native
 {
+  using vix::engine::native::ConditionalInputAvailability;
   [[nodiscard]] bool valid_git_repository_identity(std::string_view repository) noexcept;
 
   enum class ValidationCode
@@ -95,10 +99,14 @@ namespace vix::cli::project::native
   [[nodiscard]] ValidationResult validate_native_project_paths(
       const NativeProject &project,
       const std::filesystem::path &projectRoot,
-      bool requireExistingSources = true);
+      bool requireExistingSources = true,
+      const vix::engine::native::NativeSourcePlatform *platform = nullptr,
+      ConditionalInputAvailability conditional = ConditionalInputAvailability::selected_platform);
 
   [[nodiscard]] ValidationResult validate_native_build_paths(
-      const NativeProject &project, const std::filesystem::path &projectRoot);
+      const NativeProject &project, const std::filesystem::path &projectRoot,
+      const vix::engine::native::NativeSourcePlatform *platform = nullptr,
+      ConditionalInputAvailability conditional = ConditionalInputAvailability::selected_platform);
 
   [[nodiscard]] ValidationResult validate_package_contract(const PackageContract &contract);
   [[nodiscard]] ValidationResult validate_package_contract_paths(

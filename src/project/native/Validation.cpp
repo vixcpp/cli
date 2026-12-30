@@ -498,16 +498,20 @@ namespace vix::cli::project::native
 
   ValidationResult validate_native_project_paths(const NativeProject &project,
                                                  const std::filesystem::path &projectRoot,
-                                                 bool requireExistingSources)
+                                                 bool requireExistingSources,
+                                                 const vix::engine::native::NativeSourcePlatform *platform,
+                                                 ConditionalInputAvailability conditional)
   {
     return adapt_native_validation(vix::engine::native::validate_native_project_paths(
-        project, projectRoot, requireExistingSources));
+        project, projectRoot, requireExistingSources, platform, conditional));
   }
 
   ValidationResult validate_native_build_paths(const NativeProject &project,
-                                               const std::filesystem::path &projectRoot)
+                                               const std::filesystem::path &projectRoot,
+                                               const vix::engine::native::NativeSourcePlatform *platform,
+                                               ConditionalInputAvailability conditional)
   {
-    return adapt_native_validation(vix::engine::native::validate_native_build_paths(project, projectRoot));
+    return adapt_native_validation(vix::engine::native::validate_native_build_paths(project, projectRoot, platform, conditional));
   }
 
   ValidationResult validate_package_contract(const PackageContract &contract)

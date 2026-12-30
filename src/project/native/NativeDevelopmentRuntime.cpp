@@ -1014,7 +1014,8 @@ namespace vix::cli::project::native
     }
 
     std::optional<NativeLocalSourceInputs> load_native_sources(const fs::path &root,
-        const NativeDevelopmentHooks *hooks, NativeDevelopmentResult &error)
+        const NativeDevelopmentHooks *hooks, NativeDevelopmentResult &error,
+        const vix::engine::native::NativeSourcePlatform *platform = nullptr)
     {
       vix::engine::process::ObservationOptions observation;
       if (hooks) observation.stopRequested = hooks->stopRequested;
@@ -1061,7 +1062,8 @@ namespace vix::cli::project::native
       if (workspaceDeclared)
       {
         auto loaded = vix::engine::native::resolve_native_workspace(
-            {".", root, parsed, manifestDigest, document.value->manifestBytes}, &observation);
+            {".", root, parsed, manifestDigest, document.value->manifestBytes}, &observation, platform,
+            ConditionalInputAvailability::deferred_to_native_plan);
         if (loaded.cancelled)
         {
           error = failure("native workspace loading cancelled", 130, NativeDevelopmentErrorCode::process_execution_failure);
@@ -1085,7 +1087,8 @@ namespace vix::cli::project::native
 
     NativeBackendDecision select_native_backend(const fs::path &root,
         AcquisitionMode mode, const NativeDevelopmentHooks *hooks,
-        std::optional<NativeLocalSourceInputs> sources = std::nullopt)
+        std::optional<NativeLocalSourceInputs> sources = std::nullopt,
+        const vix::engine::native::NativeSourcePlatform *platform = nullptr)
     {
       if (!native_engine_planner_enabled())
       {
@@ -1099,7 +1102,7 @@ namespace vix::cli::project::native
       if (!sources)
       {
         NativeDevelopmentResult error;
-        sources = load_native_sources(root, hooks, error);
+        sources = load_native_sources(root, hooks, error, platform);
         if (!sources) { decision.error = std::move(error); return decision; }
       }
       auto &parsed = sources->project;
@@ -1135,7 +1138,7 @@ namespace vix::cli::project::native
       PackageBuildGraphResult graph;
       if (workspace) graph.resolvedTargets = workspace->targets;
       else graph = resolve_package_build_graph(parsed, root, *lock, *packages,
-          RootImportAvailability::deferred_to_native_plan);
+          RootImportAvailability::deferred_to_native_plan, platform, ConditionalInputAvailability::deferred_to_native_plan);
       if (!graph.valid())
       {
         decision.error = failure(graph.issues.empty() ? "verified native package graph is invalid" :
@@ -1634,7 +1637,9 @@ namespace vix::cli::project::native
                                                const vix::engine::native::NativeBuildControls *controls, std::string_view targetTriple, const fs::path &sysroot)
   {
     if (const auto error = native_link_environment_error()) return *error;
-    const auto backend = select_native_backend(root, mode, hooks);
+    const auto platform = targetTriple.empty() ? vix::engine::native::native_host_source_platform() :
+        vix::engine::native::native_source_platform_from_compiler_target(targetTriple);
+    const auto backend = select_native_backend(root, mode, hooks, std::nullopt, &platform);
     if (backend.error) return *backend.error;
     if (backend.engine)
       return build_native_with_engine(root, target, jobs, preset, diagnosticMode, clean, backend, hooks, {}, nullptr, controls, targetTriple, sysroot);

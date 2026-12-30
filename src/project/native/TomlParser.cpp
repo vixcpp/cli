@@ -330,6 +330,8 @@ namespace vix::cli::project::native
             for (const auto architecture : group.architectures) architectures.emplace_back(vix::engine::native::to_string(architecture));
             if (!systems.empty()) when.insert("os", string_array(systems));
             if (!architectures.empty()) when.insert("architecture", string_array(architectures));
+            if (!group.compilerTargets.empty()) when.insert("triple", string_array(group.compilerTargets));
+            if (group.minimumAndroidApi) when.insert("android-api-min", static_cast<std::int64_t>(*group.minimumAndroidApi));
             value.insert("when", std::move(when));
             groups.push_back(std::move(value));
           }
@@ -347,6 +349,8 @@ namespace vix::cli::project::native
             for (const auto architecture : requirements.architectures) architectures.emplace_back(vix::engine::native::to_string(architecture));
             if (!systems.empty()) when.insert("os", string_array(systems));
             if (!architectures.empty()) when.insert("architecture", string_array(architectures));
+            if (!requirements.compilerTargets.empty()) when.insert("triple", string_array(requirements.compilerTargets));
+            if (requirements.minimumAndroidApi) when.insert("android-api-min", static_cast<std::int64_t>(*requirements.minimumAndroidApi));
             value.insert("when", std::move(when));
             append_usage_table(value, requirements);
             groups.push_back(std::move(value));

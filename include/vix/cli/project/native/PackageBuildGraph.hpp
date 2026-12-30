@@ -13,6 +13,8 @@
 #include <vix/cli/project/native/PackageContentStore.hpp>
 #include <vix/engine/SanitizerMode.hpp>
 #include <vix/engine/NativeBuildGraph.hpp>
+#include <vix/engine/NativePlatform.hpp>
+#include <vix/engine/NativeValidation.hpp>
 
 namespace vix::cli::project::native
 {
@@ -68,7 +70,9 @@ namespace vix::cli::project::native
   [[nodiscard]] PackageBuildGraphResult resolve_package_build_graph(
     const NativeProject &project, const std::filesystem::path &projectRoot,
     const Lockfile &lockfile, const std::vector<MaterializedLockedPackage> &packages,
-    RootImportAvailability imports);
+    RootImportAvailability imports,
+    const vix::engine::native::NativeSourcePlatform *platform = nullptr,
+    vix::engine::native::ConditionalInputAvailability conditional = vix::engine::native::ConditionalInputAvailability::selected_platform);
 
   // Validates the exact locked, materialized graph and resolves package-scoped
   // target edges without emitting backend configuration or running a build.

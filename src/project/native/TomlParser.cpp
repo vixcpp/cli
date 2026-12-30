@@ -315,6 +315,25 @@ namespace vix::cli::project::native
         item.insert("name", target.name);
         item.insert("kind", target_kind_name(target.kind));
         if (target.artifact) item.insert("artifact", *target.artifact);
+        if (!target.platformArtifacts.empty())
+        {
+          toml::array variants;
+          for (const auto &candidate : target.platformArtifacts)
+          {
+            toml::table value, when;
+            value.insert("file", candidate.file);
+            std::vector<std::string> systems, architectures;
+            for (const auto system : candidate.operatingSystems) systems.emplace_back(vix::engine::native::to_string(system));
+            for (const auto architecture : candidate.architectures) architectures.emplace_back(vix::engine::native::to_string(architecture));
+            if (!systems.empty()) when.insert("os", string_array(systems));
+            if (!architectures.empty()) when.insert("architecture", string_array(architectures));
+            if (!candidate.compilerTargets.empty()) when.insert("triple", string_array(candidate.compilerTargets));
+            if (candidate.minimumAndroidApi) when.insert("android-api-min", static_cast<std::int64_t>(*candidate.minimumAndroidApi));
+            value.insert("when", std::move(when));
+            variants.push_back(std::move(value));
+          }
+          item.insert("platform-artifacts", std::move(variants));
+        }
         if (!target.defaultBuild) item.insert("default-build", false);
         if (!target.requiresFeatures.empty()) item.insert("requires-features", string_array(target.requiresFeatures));
         if (!target.featureUses.empty())

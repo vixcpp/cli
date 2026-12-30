@@ -759,7 +759,7 @@ namespace vix::cli::project::native
       if (!entry.target.localUses.empty())
         issue(result, PackageBuildGraphIssueCode::invalid_project, entry.buildName,
             "resolved native target retains unresolved local target uses; resolve workspace edges before projecting the graph");
-      if (entry.target.artifact)
+      if (vix::engine::native::native_target_is_imported(entry.target))
       {
         // The CMake bridge does not yet own content-based publication receipts
         // for prebuilt native inputs. Never silently discard their declaration.

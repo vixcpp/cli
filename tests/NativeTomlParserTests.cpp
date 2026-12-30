@@ -780,4 +780,28 @@ compile={private={warning-options={gnu=["-Wundef"],msvc=["/we4242"]}}}
       std::vector<std::string>({"-Wundef", "-Wshadow"}) &&
       combinedAgain.value->targets.front().compileRequirements.front().options.msvcWarningOptions == std::vector<std::string>({"/we4242"}));
 
+  const auto platformImports = parse_native_manifest_text(R"(format=2
+[project]
+name="platform-imports"
+[[targets]]
+name="core"
+kind="static"
+[[targets.platform-artifacts]]
+file="lib/core.lib"
+when={os=["windows"],architecture=["x86_64"]}
+[[targets.platform-artifacts]]
+file="lib/libcore.a"
+when={os=["android"],triple=["aarch64-linux-android21"],android-api-min=21}
+)");
+  assert(platformImports.valid());
+  const auto importsText = serialize_native_manifest(*platformImports.value);
+  assert(importsText.valid());
+  const auto importsAgain = parse_native_manifest_text(*importsText.text);
+  assert(importsAgain.valid() && importsAgain.value->targets.front().platformArtifacts.size() == 2);
+  assert(importsAgain.value->targets.front().platformArtifacts.front().file == "lib/core.lib" &&
+      importsAgain.value->targets.front().platformArtifacts.back().minimumAndroidApi == 21 &&
+      importsAgain.value->targets.front().platformArtifacts.back().compilerTargets == std::vector<std::string>({"aarch64-linux-android21"}));
+  const auto importsStable = serialize_native_manifest(*importsAgain.value);
+  assert(importsStable.valid() && importsStable.text == importsText.text);
+
 }

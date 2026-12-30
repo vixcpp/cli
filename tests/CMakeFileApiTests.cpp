@@ -2,12 +2,14 @@
 #include <vix/cli/project/cmake/CMakeProjectAdapter.hpp>
 #include <vix/cli/project/cmake/CTestDiscovery.hpp>
 #include <vix/cli/project/TargetSelection.hpp>
+#include <vix/engine/Process.hpp>
 
 #include <cassert>
 #include <chrono>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <string>
 #include <type_traits>
 
 namespace fs = std::filesystem;
@@ -22,10 +24,13 @@ namespace
     TemporaryDirectory()
     {
       const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-      path = fs::temp_directory_path() / ("vix-p3-file-api-" + std::to_string(stamp));
+      const auto suffix = std::to_string(stamp);
+      std::u8string name{u8"vix file-api \u00e9 ' "};
+      name.append(suffix.begin(), suffix.end());
+      path = fs::temp_directory_path() / fs::path{name};
       std::error_code error;
-      fs::create_directories(path, error);
-      assert(!error);
+      const bool created = fs::create_directory(path, error);
+      assert(created && !error);
     }
     ~TemporaryDirectory()
     {
@@ -129,16 +134,26 @@ namespace
   void test_real_file_api_fixture()
   {
     TemporaryDirectory temporary;
-    const fs::path source = VIX_P3_FIXTURE_SOURCE;
+    const std::string sourceText = VIX_P3_FIXTURE_SOURCE;
+    const fs::path source{std::u8string{sourceText.begin(), sourceText.end()}};
     const fs::path build = temporary.path / "build";
     assert(cmake_adapter::prepare_cmake_file_api_query(build).success());
     const fs::path query = build / ".cmake/api/v1/query/client-vix/codemodel-v2";
     assert(fs::exists(query));
     assert(fs::file_size(query) == 0);
 
-    const std::string command = std::string{"\""} + VIX_P3_CMAKE_COMMAND + "\" -S \"" +
-        source.string() + "\" -B \"" + build.string() + "\" -G Ninja";
-    assert(std::system(command.c_str()) == 0);
+    const auto buildBytes = build.u8string();
+    vix::engine::process::Command command;
+    command.argv = {VIX_P3_CMAKE_COMMAND, "-S", sourceText, "-B",
+        std::string{reinterpret_cast<const char *>(buildBytes.data()), buildBytes.size()}, "-G", "Ninja"};
+    vix::engine::process::ObservationOptions options;
+    options.ownProcessGroup = true;
+    options.timeout = std::chrono::seconds{30};
+    const auto observed = vix::engine::process::observe(command, options);
+    if (!observed.started || observed.exitCode != 0)
+      std::cerr << observed.errorMessage << observed.stdoutEvidence << observed.stderrEvidence;
+    assert(observed.started && observed.exitCode == 0 && !observed.interrupted &&
+        !observed.timedOut && observed.captureComplete);
 
     const project::ProjectLocation location{source, project::ProjectSystem::cmake};
     const auto loaded = cmake_adapter::load_cmake_project_snapshot(location, {build, std::nullopt});

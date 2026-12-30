@@ -65,7 +65,7 @@ def invoke(argv, cwd, env):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--compiler", default="g++")
+    parser.add_argument("--compiler", default=os.environ.get("VIX_CLI_TEST_COMPILER", "g++"))
     args = parser.parse_args()
     compiler = shutil.which(args.compiler)
     assert compiler, f"requested compiler is unavailable: {args.compiler}"

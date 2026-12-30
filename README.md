@@ -276,6 +276,11 @@ paths:
 | Cross C++, C, archiver, host C++ | `VIX_CLI_TEST_CROSS_CXX`, `VIX_CLI_TEST_CROSS_C`, `VIX_CLI_TEST_CROSS_AR`, `VIX_CLI_TEST_HOST_CXX` |
 | NDK prebuilt toolchain directory | `VIX_CLI_TEST_ANDROID_TOOLCHAIN` |
 
+The GCC-style compiler, warning-policy and runtime matrices also accept
+`VIX_CLI_TEST_COMPILER` as their default compiler selection; an existing explicit
+compiler argument takes precedence. Native Clang registrations set that value
+without rewriting the individual diagnostic or sanitizer cases.
+
 Missing configuration returns 77, meaning **not run**, rather than qualifying
 a backend. Explicit arguments take precedence and still undergo the original
 fixture and Engine validation. Configuration presence is not evidence of tool

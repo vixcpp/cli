@@ -65,7 +65,7 @@ def no_core():
 
 def main():
     cli = pathlib.Path(sys.argv[1]).resolve(strict=True)
-    compiler = sys.argv[2] if len(sys.argv) > 2 else 'g++'
+    compiler = sys.argv[2] if len(sys.argv) > 2 else os.environ.get('VIX_CLI_TEST_COMPILER', 'g++')
     if not shutil.which(compiler):
         return 77
     env = os.environ.copy()

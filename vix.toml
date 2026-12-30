@@ -1877,6 +1877,7 @@ run-serial = true
 environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 when = { os = ["linux"] }
 timeout-ms = 180000
+skip-exit-code = 77
 
 [[tests]]
 name = "compiler-diagnostic-matrix-msvc-workflow"
@@ -2673,3 +2674,42 @@ runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/Dia
 arguments = ["--input", "CLI_SOURCE_DIR=.", "--input", "ENGINE_SOURCE_DIR=../engine"]
 run-serial = true
 environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+
+[[tests]]
+name = "compiler-diagnostic-matrix-clang-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CompilerDiagnosticMatrixCliTest.py", "--cli"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1", VIX_CLI_TEST_COMPILER = "clang++" }
+timeout-ms = 180000
+
+[[tests]]
+name = "compiler-warning-policy-clang-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CompilerWarningPolicyCliTest.py", "--cli"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1", VIX_CLI_TEST_COMPILER = "clang++" }
+timeout-ms = 180000
+skip-exit-code = 77
+
+[[tests]]
+name = "runtime-sanitizer-matrix-clang-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/RuntimeSanitizerMatrixTest.py"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1", VIX_CLI_TEST_COMPILER = "clang++" }
+timeout-ms = 900000
+skip-exit-code = 77
+
+[[tests]]
+name = "managed-plugins-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/ManagedPluginsTest.py"]
+arguments = ["--fixture"]
+artifact-arguments = [{position = 1, target = "plugin-activation-fixture"}]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000

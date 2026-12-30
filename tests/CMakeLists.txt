@@ -105,7 +105,7 @@ if(Python3_EXECUTABLE)
     add_test(NAME vix_cli_compiler_warning_policy
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerWarningPolicyCliTest.py
         --cli $<TARGET_FILE:vix_cli>)
-    set_tests_properties(vix_cli_compiler_warning_policy PROPERTIES TIMEOUT 180)
+    set_tests_properties(vix_cli_compiler_warning_policy PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
     find_program(VIX_CLI_WARNING_CLANGXX NAMES clang++)
     if(VIX_CLI_WARNING_CLANGXX)
       add_test(NAME vix_cli_compiler_diagnostic_matrix_clang
@@ -115,7 +115,7 @@ if(Python3_EXECUTABLE)
       add_test(NAME vix_cli_compiler_warning_policy_clang
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerWarningPolicyCliTest.py
           --cli $<TARGET_FILE:vix_cli> --compiler ${VIX_CLI_WARNING_CLANGXX})
-      set_tests_properties(vix_cli_compiler_warning_policy_clang PROPERTIES TIMEOUT 180)
+      set_tests_properties(vix_cli_compiler_warning_policy_clang PROPERTIES TIMEOUT 180 SKIP_RETURN_CODE 77)
     endif()
   endif()
   if(MSVC)

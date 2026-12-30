@@ -1,4 +1,5 @@
 """Actual-command managed plugin regression. No production Registry or credentials."""
+import argparse
 import concurrent.futures
 import hashlib
 import json
@@ -12,8 +13,17 @@ import tempfile
 import time
 import tomllib
 
-cli = str(Path(sys.argv[1]).resolve())
-base = Path(tempfile.mkdtemp(prefix="managed-plugins-", dir=sys.argv[2] if len(sys.argv) > 2 else None)).resolve()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("cli", type=Path)
+parser.add_argument("legacy_parent", nargs="?", type=Path)
+parser.add_argument("legacy_fixture", nargs="?", type=Path)
+parser.add_argument("--fixture", type=Path)
+arguments = parser.parse_args()
+if arguments.fixture is not None and arguments.legacy_fixture is not None:
+    parser.error("select either the legacy fixture argument or --fixture")
+activation_fixture = arguments.fixture if arguments.fixture is not None else arguments.legacy_fixture
+cli = str(arguments.cli.resolve())
+base = Path(tempfile.mkdtemp(prefix="managed-plugins-", dir=arguments.legacy_parent)).resolve()
 env = dict(os.environ, HOME=str(base / "home"), XDG_DATA_HOME=str(base / "data"),
            XDG_CACHE_HOME=str(base / "cache"), XDG_STATE_HOME=str(base / "state"),
            XDG_CONFIG_HOME=str(base / "config"), LOCALAPPDATA=str(base / "data"),
@@ -212,9 +222,9 @@ if os.name != "nt":
     os.kill(direct_signal.pid, signal.SIGINT)
     assert direct_signal.wait(timeout=10) == 130
 
-    if len(sys.argv) > 3:
+    if activation_fixture is not None:
         previous = record_path.read_bytes()
-        subprocess.run([str(Path(sys.argv[3]).resolve()), str(managed)], check=True)
+        subprocess.run([str(activation_fixture.resolve()), str(managed)], check=True)
         assert record_path.read_bytes() != previous
         assert b"Installed plugin" in run("help", "atlas").stdout
         assert record_path.read_bytes() == previous

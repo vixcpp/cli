@@ -72,12 +72,12 @@ def has_warning(result):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--compiler", default="g++")
+    parser.add_argument("--compiler", default=os.environ.get("VIX_CLI_TEST_COMPILER", "g++"))
     args = parser.parse_args()
     compiler = shutil.which(args.compiler)
     if not compiler:
         print(f"{args.compiler} is unavailable; warning matrix is not qualified")
-        return
+        return 77
     version_text = invoke([compiler, "--version"], Path.cwd(), os.environ).stdout
     is_clang = "clang" in version_text.lower()
     if is_clang:
@@ -205,4 +205,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -972,14 +972,13 @@ namespace vix::cli::project::native
 
     bool native_engine_planner_enabled()
     {
-      const char *value = vix::env::legacy::getenv("VIX_NATIVE_ENGINE_PLANNER");
-#if defined(__linux__) && defined(__x86_64__)
+      const auto value = vix::env::get_or("VIX_NATIVE_ENGINE_PLANNER");
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
       // Only the exact internal compatibility override selects legacy native
-      // generation. An empty or unrecognized value cannot silently demote a
-      // supported Linux native project away from the production Engine path.
-      return !value || std::string_view{value} != "0";
+      // generation on a supported host. Toolchain admission remains in Engine.
+      return value != "0";
 #else
-      return value && std::string_view{value} == "1";
+      return value == "1";
 #endif
     }
 
@@ -1236,7 +1235,7 @@ namespace vix::cli::project::native
         return result;
       };
       if (stopped()) return cancelled();
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
       NativeBuildLock buildLock(root, observation.stopRequested, &signals);
       if (!buildLock.valid())
       {
@@ -1301,7 +1300,8 @@ namespace vix::cli::project::native
       { languages.c = false; languages.cxx = true; } // Preserve format 1's C++ backend contract.
       const bool targetRuntimeLink = (sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::android ||
           sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::wasi ||
-          sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::macos) && languages.linkRequired;
+          sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::macos ||
+          sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::windows) && languages.linkRequired;
       const bool runtimeFreeTarget = (sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::wasi ||
           sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::macos) &&
           vix::engine::native::native_disables_default_libraries(controls ? *controls : defaultControls,
@@ -1331,18 +1331,18 @@ namespace vix::cli::project::native
             "macOS target SDK headers or compiler facts could not be observed; compiler-only emission does not establish final-link support" :
             "WASI target SDK headers or compiler facts could not be observed; compiler-only emission does not establish final-link support", 2,
             NativeDevelopmentErrorCode::build_failure);
-      if (toolchain.compilerFamily != "gcc" && toolchain.compilerFamily != "clang")
+      if (toolchain.compilerFamily != "gcc" && toolchain.compilerFamily != "clang" && toolchain.compilerFamily != "apple-clang" && toolchain.compilerFamily != "msvc")
         return failure("cannot qualify native compiler " + toolchain.compilerPath +
-                       "; native Engine requires an identified GNU-compatible toolchain", 2,
+                       "; native Engine requires an identified supported compiler dialect", 2,
                        NativeDevelopmentErrorCode::build_failure);
       const auto hostIdentity = native_platform_identity();
       if (targetTriple.empty() ? !vix::engine::native::native_host_toolchain_compatible(toolchain) :
-          (!vix::engine::native::native_compiler_targets_equivalent(targetTriple, toolchain.compilerTarget) || !vix::engine::native::native_gnu_toolchain_matches(toolchain, sourcePlatform)))
+          (!vix::engine::native::native_compiler_targets_equivalent(targetTriple, toolchain.compilerTarget) || !vix::engine::native::native_toolchain_matches(toolchain, sourcePlatform)))
         return failure(targetTriple.empty() ? "native Engine planner requires a compiler targeting the supported host architecture" :
             "native -p/--platform must match the selected compiler target; configure CC and CXX for the declared triple", 2,
                        NativeDevelopmentErrorCode::build_failure);
       if (controls)
-        if (const auto issue = vix::engine::native::gnu_native_build_controls_issue(*controls, diagnosticMode); !issue.empty())
+        if (const auto issue = vix::engine::native::native_toolchain_build_controls_issue(*controls, diagnosticMode, toolchain.compilerFamily); !issue.empty())
           return failure(issue, 2, NativeDevelopmentErrorCode::build_failure);
       std::optional<NativeToolchainIdentity> cTools;
       if (languages.c)
@@ -1432,8 +1432,9 @@ namespace vix::cli::project::native
                        2, NativeDevelopmentErrorCode::build_failure);
       if (hooks && hooks->buildConfiguration)
       {
-        const auto policy = vix::cli::build::resolve_gnu_compilation_policy(
-            profile, diagnosticMode);
+        const auto selectedPolicy = vix::engine::resolve_native_compilation_policy(toolchain.compilerFamily, profile, diagnosticMode);
+        if (!selectedPolicy) return failure("selected native compilation policy is unavailable", 2, NativeDevelopmentErrorCode::build_failure);
+        const auto &policy = *selectedPolicy;
         const char *sanitizer =
             diagnosticMode == vix::engine::SanitizerMode::Address ? "Address"
             : diagnosticMode == vix::engine::SanitizerMode::Undefined ? "Undefined"

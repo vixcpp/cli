@@ -1360,7 +1360,7 @@ namespace vix::cli::project::native
       auto contextToolchain = toolchain;
       contextToolchain.buildEnvironmentIdentity =
           sha256_hex(vix::engine::native::native_compiler_environment_identity(
-              compiler, &observation, root, cTools ? &*cTools : nullptr, nullptr, &compilerInputs, nullptr, toolchain.compilerTarget, toolchain.sysroot));
+              compiler, &observation, root, cTools ? &*cTools : nullptr, nullptr, &compilerInputs, nullptr, toolchain.compilerTarget, toolchain.sysroot, toolchain.compilerFamily));
       if (stopped()) return cancelled();
       const auto context = make_native_build_state_context(
           root, profile, vix::engine::native::native_host_toolchain_compatible(toolchain)

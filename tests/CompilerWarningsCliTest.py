@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -12,12 +13,14 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
     args = parser.parse_args()
+    compilers = [(name, shutil.which(name)) for name in ("g++", "clang++")]
+    compilers = [(name, path) for name, path in compilers if path]
+    if not compilers:
+        print("NOT RUN: compiler warning presentation requires GCC or Clang")
+        return 77
     with tempfile.TemporaryDirectory(prefix="vix-warnings-") as temp:
         root = Path(temp)
-        for compiler_name in ("g++", "clang++"):
-            compiler = shutil.which(compiler_name)
-            if not compiler:
-                continue
+        for compiler_name, compiler in compilers:
             project = root / compiler_name
             project.mkdir()
             source = project / "main.cpp"
@@ -68,7 +71,9 @@ def main():
             assert template_run.returncode == 0, (compiler_name, template_run.stderr)
             assert template_run.stderr.count("warning[C5001]") == 2, template_run.stderr
             assert "int" in template_run.stderr and "double" in template_run.stderr
+    print(f"Compiler warning presentation: {len(compilers)} compiler(s) passed")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

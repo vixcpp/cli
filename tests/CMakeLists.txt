@@ -96,7 +96,7 @@ if(Python3_EXECUTABLE)
   add_test(NAME vix_cli_compiler_warnings_workflow
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerWarningsCliTest.py
       --cli $<TARGET_FILE:vix_cli>)
-  set_tests_properties(vix_cli_compiler_warnings_workflow PROPERTIES TIMEOUT 120)
+  set_tests_properties(vix_cli_compiler_warnings_workflow PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME vix_cli_compiler_diagnostic_matrix
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerDiagnosticMatrixCliTest.py

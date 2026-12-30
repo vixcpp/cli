@@ -2217,3 +2217,40 @@ target = "cli"
 runner = ["python3", "-B", "tests/UpgradeCommandOwnershipTest.py"]
 run-serial = true
 environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+
+[[tests]]
+name = "progress-history-pty"
+target = "progress-history-fixture"
+runner = ["python3", "-B", "tests/ProgressHistoryPtyTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 30000
+when = { os = ["linux", "macos"] }
+
+[[tests]]
+name = "progress-resize-pty"
+target = "progress-history-fixture"
+runner = ["python3", "-B", "tests/ProgressResizePtyTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 30000
+when = { os = ["linux", "macos"] }
+
+[[tests]]
+name = "compiler-warnings-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CompilerWarningsCliTest.py", "--cli"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 120000
+skip-exit-code = 77
+
+[[tests]]
+name = "direct-script-toolchain-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/DirectScriptToolchainCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 120000
+when = { os = ["linux"] }
+artifact-arguments = [{position = 0, target = "compiler-relay-fixture"}]

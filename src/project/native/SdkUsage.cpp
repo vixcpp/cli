@@ -2,7 +2,7 @@
 
 #include <vix/cli/project/native/CanonicalHash.hpp>
 #include <vix/cli/project/native/SdkComponentContract.hpp>
-#include <vix/cli/build/ElfDynamicInfo.hpp>
+#include <vix/engine/NativeRuntime.hpp>
 #include <vix/engine/ContentHash.hpp>
 
 #include <nlohmann/json.hpp>
@@ -173,6 +173,32 @@ namespace vix::cli::project::native
           select(it.key());
 
       std::string fingerprint = source;
+      const auto readRuntime = [&](const nlohmann::json &data, const fs::path &library,
+          const std::string &libraryDigest, bool shared) -> std::optional<native::NativeSdkRuntime> {
+        const bool declared = data.contains("runtime") && !data.at("runtime").is_null();
+        if (!declared && !shared) return std::nullopt;
+        const bool windows = *platform == native::NativeOperatingSystem::windows;
+        if (windows && !declared) throw std::runtime_error("Windows shared SDK component requires its runtime DLL locator");
+        const auto file = declared ? checked_path(absolutePrefix, data.at("runtime").get<std::string>()) : library;
+        const auto digest = digest_file(file);
+        const auto expected = file == library ? libraryDigest : data.value("runtime_sha256", std::string{});
+        if (digest != expected) throw std::runtime_error("SDK runtime image changed or lacks its expected SHA-256");
+        std::string issue;
+        const auto image = native::inspect_native_runtime(file, usage.targetPlatform, issue);
+        if (!image || !image->sharedLibrary) throw std::runtime_error("SDK shared runtime image is incompatible: " + issue);
+        std::string name = windows ? path_text(file.filename()) : image->name.value_or(std::string{});
+        if (*platform == native::NativeOperatingSystem::macos)
+          for (const auto *origin : {"@rpath/", "@loader_path/"})
+            if (name.starts_with(origin)) { name.erase(0, std::char_traits<char>::length(origin)); break; }
+        if (name.empty() || name == "." || name == ".." || name.size() > 255 || name.find_first_of("/\\:") != name.npos ||
+            std::any_of(name.begin(), name.end(), [](unsigned char byte) { return byte < 32 || byte == 127; }))
+          throw std::runtime_error("SDK runtime has no safe relocatable loader identity");
+        if (data.contains("runtime_identity") && !data.at("runtime_identity").is_null() &&
+            data.at("runtime_identity").get<std::string>() != name)
+          throw std::runtime_error("SDK runtime loader identity differs from metadata");
+        fingerprint += digest;
+        return native::NativeSdkRuntime{file, name, digest};
+      };
       for (const auto &name : closure)
       {
         const auto &data = components.at(name);
@@ -195,6 +221,8 @@ namespace vix::cli::project::native
         }
         else if (component.kind != "interface")
           throw std::runtime_error("SDK compiled component has no library: " + name);
+        if (component.kind == "shared")
+          component.runtime = readRuntime(data, component.library, data.at("library_sha256").get<std::string>(), true);
         component.definitions = strings(data, "definitions");
         component.compileOptions = strings(data, "compile_options");
         component.requiresComponents = strings(data, "requires");
@@ -222,33 +250,11 @@ namespace vix::cli::project::native
           const auto digest = digest_file(library);
           if (digest != entry.at("sha256").get<std::string>())
             throw std::runtime_error("SDK-managed library changed: " + dependency);
-          if (!entry.at("runtime").is_null() &&
-              checked_path(absolutePrefix,
-                  entry.at("runtime").get<std::string>()) != library)
-            throw std::runtime_error("SDK-managed runtime library is incompatible: " + dependency);
-#if defined(__linux__)
-          if (!entry.at("runtime").is_null())
+          if (const auto runtime = readRuntime(entry, library, digest, false))
           {
-            std::string inspectionError;
-            const auto dynamic = build::inspect_elf_dynamic(library, inspectionError);
-            if (!dynamic || !dynamic->soname)
-              throw std::runtime_error("SDK-managed library has no valid ELF SONAME: " +
-                                       dependency + ": " + inspectionError);
-            const auto &runtimeName = *dynamic->soname;
-            if (runtimeName.empty() || runtimeName == "." || runtimeName == ".." ||
-                runtimeName.find('/') != std::string::npos ||
-                runtimeName.find('\\') != std::string::npos ||
-                runtimeName.find(':') != std::string::npos)
-              throw std::runtime_error("SDK-managed library has an unsafe ELF SONAME: " + dependency);
-            if (entry.contains("runtime_identity") &&
-                entry.at("runtime_identity").get<std::string>() != runtimeName)
-              throw std::runtime_error("SDK-managed ELF SONAME differs from metadata: " + dependency);
-            for (const auto &[other, existing] : usage.managedRuntimeNames)
-              if (existing == runtimeName && other != dependency)
-                throw std::runtime_error("SDK-managed libraries have conflicting ELF SONAMEs");
-            usage.managedRuntimeNames.emplace(dependency, runtimeName);
+            usage.managedRuntimes.emplace(dependency, *runtime);
+            usage.managedRuntimeNames.emplace(dependency, runtime->name);
           }
-#endif
           usage.managedLibraries.emplace(dependency, library);
           usage.managedLibraryDigests.emplace(dependency, digest);
           fingerprint += digest;

@@ -1,5 +1,7 @@
 #include <vix/cli/project/native/SdkUsage.hpp>
 #include <vix/engine/NativeToolchain.hpp>
+#include <vix/engine/Process.hpp>
+#include <vix/engine/ContentHash.hpp>
 #include <nlohmann/json.hpp>
 #include <chrono>
 #include <fstream>
@@ -10,7 +12,7 @@ namespace n = vix::engine::native;
 namespace
 {
   unsigned checks = 0;
-  void require(bool value, const char *message) { ++checks; if (!value) throw std::runtime_error(message); }
+  void require(bool value, const std::string &message) { ++checks; if (!value) throw std::runtime_error(message); }
   struct Root
   {
     fs::path path;
@@ -37,6 +39,7 @@ int main()
     fs::create_directories(prefix / "include"); fs::create_directories(prefix / "share/vix");
     const auto metadata = prefix / "share/vix/native-sdk-usage.json";
     struct Case { const char *platform; const char *architecture; const char *triple; const char *abi; const char *library; };
+    nlohmann::json hostDocument;
     for (const auto &test : {
         Case{"Linux", "x86_64", "x86_64-pc-linux-gnu", "ELF", "libstdc++"},
         Case{"Windows", "x86_64", "x86_64-pc-windows-msvc", "MSVC", "msvc"},
@@ -53,6 +56,7 @@ int main()
           {"compiler_target", test.triple}, {"binary_abi", test.abi}, {"library_architecture", ""},
           {"cxx_standard_library", test.library}, {"libstdcxx_abi", std::string_view{test.library} == "libstdc++" ? "1" : "not-applicable"},
           {"components", {{"Standard", component}}}, {"managed", Json::object()}};
+      if (std::string_view{test.platform} == "Linux") hostDocument = document;
       write(metadata, document.dump());
       const auto target = n::native_source_platform_from_compiler_target(test.triple);
       std::string issue{"stale caller issue"};
@@ -72,6 +76,39 @@ int main()
       require(!vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false, target) && issue.find("format") != issue.npos,
           "unknown SDK metadata format was silently accepted");
     }
+#if defined(__linux__)
+    {
+      fs::create_directory(prefix / "lib");
+      const auto source = prefix / "value.cpp", image = prefix / "lib/provider.so";
+      write(source, "extern \"C\" int sdk_value(){return 41;}\n");
+      const auto text = [](const fs::path &file) { const auto bytes = file.u8string(); return std::string{bytes.begin(), bytes.end()}; };
+      vix::engine::process::Command command;
+      command.argv = {VIX_CLI_TEST_COMPILER, "-shared", "-fPIC", "-Wl,-soname,libfixture.so", text(source), "-o", text(image)};
+      command.workingDirectory = prefix;
+      vix::engine::process::ObservationOptions options; options.timeout = std::chrono::seconds{15}; options.retainedBytes = 1024 * 1024;
+      options.ownProcessGroup = true; options.retireDescendantsOnExit = true;
+      const auto compiled = vix::engine::process::observe(command, options);
+      require(compiled.started && compiled.exitCode == 0 && compiled.captureComplete && !compiled.timedOut,
+          "cannot produce real SDK provider image: " + compiled.stderrEvidence);
+      const auto digest = vix::engine::sha256_file(image); require(digest.has_value(), "cannot fingerprint real SDK image");
+      const auto host = n::native_host_source_platform();
+      hostDocument["architecture"] = n::to_string(*host.architecture); hostDocument["compiler_target"] = "";
+      auto &component = hostDocument["components"]["Standard"];
+      component["kind"] = "shared"; component["library"] = "lib/provider.so"; component["library_sha256"] = *digest;
+      write(metadata, hostDocument.dump());
+      std::string issue;
+      const auto usage = vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false,
+          host);
+      require(usage && issue.empty() && usage->components.at("Standard").runtime &&
+          usage->components.at("Standard").runtime->name == "libfixture.so" && usage->components.at("Standard").runtime->sha256 == *digest,
+          "SDK shared component lost its actual image identity: " + issue);
+      component["runtime"] = "lib/provider.so"; component["runtime_identity"] = "incorrect.so";
+      write(metadata, hostDocument.dump());
+      require(!vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false,
+          host) && issue.find("loader identity") != issue.npos,
+          "contradictory SDK runtime identity reached the native planner");
+    }
+#endif
     write(metadata, std::string(2 * 1024 * 1024 + 1, ' '));
     std::string issue;
     require(!vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue) && issue.find("bounded") != issue.npos,

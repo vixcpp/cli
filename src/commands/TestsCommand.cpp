@@ -498,28 +498,39 @@ namespace
                                                  "Native test build failed", opt.verbose);
         return 2;
       }
+      if (!opt.quiet)
+        for (const auto &name : result.platformExcludedTests)
+          info("Not run on this host: " + name);
+      if (result.testObservations.empty() && !result.platformExcludedTests.empty() && result.exitCode == 77)
+      {
+        if (!opt.quiet) info("Finished 0 passed, 0 failed, " + std::to_string(result.platformExcludedTests.size()) + " not run");
+        return 77;
+      }
       if (!result.testObservations.empty())
       {
         if (!opt.quiet) info("Testing " + result.testProjectName);
         std::size_t passed = 0;
         std::size_t failed = 0;
+        std::size_t skipped = 0;
         for (const auto &test : result.testObservations)
         {
           const bool complete = test.started && test.evidenceComplete &&
                                 test.captureComplete && test.errorMessage.empty();
-          const bool succeeded = complete && !test.timedOut && test.terminatingSignal == 0 &&
+          const bool wasSkipped = complete && !test.timedOut && test.terminatingSignal == 0 && test.skipped;
+          const bool succeeded = !wasSkipped && complete && !test.timedOut && test.terminatingSignal == 0 &&
               (test.compileCheck ? test.acceptedCompileCheck : test.exitCode == test.expectedExitCode);
-          if (succeeded) ++passed; else ++failed;
+          if (wasSkipped) ++skipped; else if (succeeded) ++passed; else ++failed;
           if (!opt.quiet)
           {
             std::cout << "    " << test.name << " ... "
-                      << (succeeded ? "ok" : "FAILED");
+                      << (wasSkipped ? "skipped" : succeeded ? "ok" : "FAILED");
+            if (wasSkipped) std::cout << " (exit " << test.exitCode << ")";
             if (succeeded && test.compileCheck)
               std::cout << (test.compileCheckKind == vix::engine::native::NativeTestKind::compile_pass
                   ? " (expected compiler acceptance)" : " (expected compiler rejection)");
             else if (succeeded && test.expectedExitCode != 0)
               std::cout << " (expected exit " << test.exitCode << ")";
-            if (!succeeded)
+            if (!succeeded && !wasSkipped)
             {
               if (test.timedOut)
                 std::cout << " (time limit exceeded; incomplete process evidence)";
@@ -552,10 +563,11 @@ namespace
         }
         if (!opt.quiet)
           info("Finished " + std::to_string(passed) + " passed, " +
-               std::to_string(failed) + " failed");
+               std::to_string(failed) + " failed" + (skipped ? ", " + std::to_string(skipped) + " skipped" : "") +
+               (result.platformExcludedTests.empty() ? "" : ", " + std::to_string(result.platformExcludedTests.size()) + " not run"));
         std::cout.flush();
         std::cerr.flush();
-        if (result.exitCode == 0 || result.exitCode == 1)
+        if (result.exitCode == 0 || result.exitCode == 1 || (result.exitCode == 77 && skipped == result.testObservations.size()))
           return result.exitCode;
       }
       if (!result.output.empty()) std::cout << result.output;

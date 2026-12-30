@@ -1969,6 +1969,22 @@ namespace vix::cli::project::native
     if (selected.empty())
       return success("No tests matched the selected filter.\n");
 
+    const auto eligible = vix::engine::native::select_native_tests(selected, vix::engine::native::native_host_source_platform());
+    if (!eligible.valid()) return failure(eligible.issue, 2, NativeDevelopmentErrorCode::invalid_test_registration);
+    std::vector<std::string> excludedTests;
+    for (const auto index : eligible.excluded) excludedTests.push_back(selected[index]->name);
+    std::vector<const TestRegistration *> active;
+    active.reserve(eligible.selected.size());
+    for (const auto index : eligible.selected) active.push_back(selected[index]);
+    selected = std::move(active);
+    if (selected.empty())
+    {
+      auto unavailable = success("No tests are eligible for this native execution host.\n");
+      unavailable.exitCode = 77; unavailable.testProjectName = testProjectName;
+      unavailable.platformExcludedTests = std::move(excludedTests);
+      return unavailable;
+    }
+
     if (diagnosticMode != vix::engine::SanitizerMode::None &&
         std::any_of(selected.begin(), selected.end(), [](const auto *test) { return !test->runner.empty(); }))
       return failure("native test runners require a configuration without a sanitizer; runner instrumentation and report provenance are not established", 2,
@@ -1982,7 +1998,7 @@ namespace vix::cli::project::native
           NativeDevelopmentErrorCode::invalid_test_registration);
     if (hooks && (hooks->execute || hooks->executeCommand) &&
         std::any_of(selected.begin(), selected.end(), [](const auto *test) {
-          return test->kind != NativeTestKind::run || test->expectedExitCode != 0 || (test->timeout && test->timeout->count() > 0);
+          return test->kind != NativeTestKind::run || test->expectedExitCode != 0 || test->skipExitCode || (test->timeout && test->timeout->count() > 0);
         }))
       return failure("test time limits and expected exit codes require Engine-owned process execution", 2,
           NativeDevelopmentErrorCode::invalid_test_registration);
@@ -2021,6 +2037,7 @@ namespace vix::cli::project::native
       {
         auto checked = success();
         checked.testProjectName = testProjectName;
+        checked.platformExcludedTests = std::move(excludedTests);
         checked.testObservations = std::move(compileObservations);
         if (compileFailed)
         {
@@ -2030,6 +2047,9 @@ namespace vix::cli::project::native
         return checked;
       }
     }
+    const auto testDependencies = vix::engine::native::make_native_test_dependencies(selected);
+    if (!testDependencies.valid())
+      return failure(testDependencies.issue, 2, NativeDevelopmentErrorCode::invalid_test_registration);
     if (backend.engine)
     {
       std::set<std::string> roots;
@@ -2116,6 +2136,8 @@ namespace vix::cli::project::native
       task.inheritEnvironment = command.inheritEnvironment;
       task.workingDirectory = workingDirectories.at(selected[index]->target);
       task.expectedExitCode = selected[index]->expectedExitCode;
+      task.alternateExitCode = selected[index]->skipExitCode;
+      for (const auto dependency : testDependencies.dependencies[index]) task.deps.push_back(taskIds.at(dependency));
       task.timeout = selected[index]->timeout.value_or(std::chrono::milliseconds{0});
       options.tasks.push_back(std::move(task));
     }
@@ -2161,11 +2183,13 @@ namespace vix::cli::project::native
     const auto executed = vix::engine::Engine{}.execute(options);
     NativeDevelopmentResult result = success();
     result.testProjectName = testProjectName;
+    result.platformExcludedTests = std::move(excludedTests);
     result.compatibilityReason = std::move(compatibilityReason);
     std::map<std::string, const vix::engine::BuildTaskResult *> byId;
     for (const auto &item : executed.taskResults) byId.emplace(item.taskId, &item);
     bool incomplete = executed.status == vix::engine::ExecutionStatus::Unsupported;
     bool failed = compileFailed;
+    bool allSkipped = !selected.empty() && compileObservations.empty();
     for (std::size_t index = 0; index < selected.size(); ++index)
     {
       const auto found = byId.find(taskIds[index]);
@@ -2184,11 +2208,15 @@ namespace vix::cli::project::native
       observation.errorMessage = item.errorMessage;
       observation.timedOut = item.timedOut;
       observation.expectedExitCode = selected[index]->expectedExitCode;
+      observation.skipped = item.started && item.evidenceComplete && item.captureComplete && item.errorMessage.empty() &&
+          !item.timedOut && item.terminatingSignal == 0 &&
+          vix::engine::native::native_test_exit_is_skipped(*selected[index], item.exitCode);
+      allSkipped = allSkipped && observation.skipped;
       result.captureComplete = result.captureComplete && item.captureComplete;
       incomplete = incomplete || !item.started || !item.evidenceComplete ||
                    (!item.captureComplete && !item.timedOut) || !item.errorMessage.empty();
       failed = failed || item.state != vix::engine::BuildTaskState::Done || item.timedOut ||
-          item.terminatingSignal != 0 || item.exitCode != selected[index]->expectedExitCode;
+          item.terminatingSignal != 0 || (item.exitCode != selected[index]->expectedExitCode && !observation.skipped);
       result.testObservations.push_back(std::move(observation));
     }
     if (!failFast && result.testObservations.size() != selected.size()) incomplete = true;
@@ -2213,6 +2241,11 @@ namespace vix::cli::project::native
     {
       result.exitCode = 1;
       result.code = NativeDevelopmentErrorCode::process_execution_failure;
+    }
+    else if (allSkipped)
+    {
+      result.exitCode = 77;
+      result.diagnostic = "all selected native run tests were skipped";
     }
     return result;
   }

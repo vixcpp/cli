@@ -563,6 +563,18 @@ namespace vix::cli::project::native
         if (!test.expectedDiagnostic.empty()) item.insert("expected-diagnostic", test.expectedDiagnostic);
         if (test.timeout) item.insert("timeout-ms", static_cast<std::int64_t>(test.timeout->count()));
         if (test.expectedExitCode != 0) item.insert("expected-exit-code", test.expectedExitCode);
+        if (test.skipExitCode) item.insert("skip-exit-code", *test.skipExitCode);
+        if (test.runSerial) item.insert("run-serial", true);
+        if (!test.operatingSystems.empty() || !test.architectures.empty())
+        {
+          toml::table when;
+          std::vector<std::string> systems, architectures;
+          for (const auto system : test.operatingSystems) systems.emplace_back(vix::engine::native::to_string(system));
+          for (const auto architecture : test.architectures) architectures.emplace_back(vix::engine::native::to_string(architecture));
+          if (!systems.empty()) when.insert("os", string_array(systems));
+          if (!architectures.empty()) when.insert("architecture", string_array(architectures));
+          item.insert("when", std::move(when));
+        }
         if (!test.arguments.empty()) item.insert("arguments", string_array(test.arguments));
         if (!test.artifactArguments.empty())
         {

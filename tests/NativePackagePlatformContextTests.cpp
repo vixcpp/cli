@@ -74,6 +74,25 @@ int main()
         systemBridge.cmakeLists->find("A dynamic-loader system capability requires Linux, macOS or Android") != std::string::npos &&
         systemBridge.cmakeLists->find("A Windows system capability") == std::string::npos,
         "CMake bridge lost target-owned dynamic loader discovery or classified it as Windows");
+    auto skipProject = *systemProject.value;
+    n::TestRegistration skipTest{"skip", "app"}; skipTest.skipExitCode = 77; skipTest.runSerial = true;
+    skipProject.tests.push_back(skipTest);
+    n::Lockfile skipLock; skipLock.rootRequirementsDigest = n::project_requirements_digest(skipProject);
+    const auto skipBridge = n::generate_package_build_graph(skipProject, root, skipLock, {});
+    require(skipBridge.valid() && skipBridge.cmakeLists &&
+        skipBridge.cmakeLists->find("SKIP_RETURN_CODE 77") != std::string::npos &&
+        skipBridge.cmakeLists->find("RUN_SERIAL TRUE") != std::string::npos,
+        "CMake bridge lost direct skip observation or serial execution");
+    skipProject.tests.front().environment = {{"VIX_TEST_POLICY", "one"}};
+    const auto proxySkip = n::generate_package_build_graph(skipProject, root, skipLock, {});
+    require(!proxySkip.valid() && std::any_of(proxySkip.issues.begin(), proxySkip.issues.end(), [](const auto &issue) {
+        return issue.message.find("native Engine process observation") != std::string::npos;
+      }), "CMake environment proxy could turn a child signal into a normal skip status");
+    skipProject.tests.front().environment.clear(); skipProject.tests.front().expectedExitCode = 17;
+    require(!n::generate_package_build_graph(skipProject, root, skipLock, {}).valid(), "CMake nonzero adapter silently lost a skip outcome");
+    skipProject.tests.front().expectedExitCode = 0; skipProject.tests.front().skipExitCode.reset();
+    skipProject.tests.front().operatingSystems = {vix::engine::native::NativeOperatingSystem::linux_};
+    require(!n::generate_package_build_graph(skipProject, root, skipLock, {}).valid(), "CMake projection guessed native host test eligibility");
     const auto project = n::parse_native_manifest_text(R"(format=2
 [project]
 name="consumer"

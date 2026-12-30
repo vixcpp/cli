@@ -845,5 +845,17 @@ when={os=["android"],triple=["aarch64-linux-android21"],android-api-min=21}
       availability.front().architectures == std::vector<NativeArchitecture>{NativeArchitecture::x86_64});
   const auto availabilityStable = serialize_native_manifest(*availabilityAgain.value);
   assert(availabilityStable.valid() && availabilityStable.text == availabilityText.text);
+  auto policyProject = availabilityProject;
+  TestRegistration policyTest{"policy", "producer"}; policyTest.skipExitCode = 77; policyTest.runSerial = true;
+  policyTest.operatingSystems = {NativeOperatingSystem::linux_}; policyTest.architectures = {NativeArchitecture::x86_64};
+  policyProject.tests.push_back(policyTest);
+  const auto policyText = serialize_native_manifest(policyProject);
+  assert(policyText.valid());
+  const auto policyAgain = parse_native_manifest_text(*policyText.text);
+  assert(policyAgain.valid() && policyAgain.value->tests.back().skipExitCode == 77 && policyAgain.value->tests.back().runSerial &&
+      policyAgain.value->tests.back().operatingSystems == policyTest.operatingSystems &&
+      policyAgain.value->tests.back().architectures == policyTest.architectures);
+  const auto policyStable = serialize_native_manifest(*policyAgain.value);
+  assert(policyStable.valid() && policyStable.text == policyText.text);
 
 }

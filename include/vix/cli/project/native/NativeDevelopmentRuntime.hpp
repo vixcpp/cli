@@ -63,6 +63,7 @@ namespace vix::cli::project::native
     bool acceptedCompileCheck{false};
     std::string compileCheckFailure;
     vix::engine::native::NativeTestKind compileCheckKind{vix::engine::native::NativeTestKind::compile_fail};
+    bool skipped{false}; // Declared normal skip status, never a passed test.
   };
 
   struct NativeDevelopmentResult
@@ -90,6 +91,7 @@ namespace vix::cli::project::native
         buildConfiguration{};     // Authoritative native context metadata for artifact consumers.
     bool runtimePresented{false}; // command-owned runner forwarded streams/status
     std::vector<vix::engine::native::NativeEmittedArtifact> emittedArtifacts{};
+    std::vector<std::string> platformExcludedTests{}; // Declarations not executed; no fabricated process observation.
     [[nodiscard]] bool success() const noexcept { return exitCode == 0; }
   };
 

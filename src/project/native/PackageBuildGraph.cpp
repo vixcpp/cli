@@ -730,6 +730,14 @@ namespace vix::cli::project::native
     if (!result.valid()) return result;
     result.cmakeLists.reset();
     for (const auto &test : project.tests)
+      if (!test.operatingSystems.empty() || !test.architectures.empty())
+        issue(result, PackageBuildGraphIssueCode::invalid_project, test.name + ".when",
+            "native execution-host test eligibility requires the native Engine backend");
+    for (const auto &test : project.tests)
+      if (test.skipExitCode && (test.expectedExitCode != 0 || !test.environment.empty()))
+        issue(result, PackageBuildGraphIssueCode::invalid_project, test.name + ".skip-exit-code",
+            "combined skip status, nonzero expectations or environment proxies require native Engine process observation");
+    for (const auto &test : project.tests)
       if (!test.artifactArguments.empty())
         issue(result, PackageBuildGraphIssueCode::invalid_project, test.name + ".artifact-arguments",
             "test artifact arguments require the native Engine backend; the CMake compatibility bridge cannot preserve them");
@@ -913,6 +921,8 @@ namespace vix::cli::project::native
           }
           out << "${CMAKE_COMMAND} \"-DVIX_TEST_PROGRAM:STRING=$<TARGET_FILE:" << test.target << ">\" -P "
               << "\"${CMAKE_CURRENT_BINARY_DIR}/" << filename << "\")\n";
+          if (test.runSerial)
+            out << "set_tests_properties(" << bracket(test.name) << " PROPERTIES RUN_SERIAL TRUE)\n";
           continue;
         }
         out << "add_test(NAME " << bracket(test.name) << " COMMAND ";
@@ -930,6 +940,10 @@ namespace vix::cli::project::native
         out << ")\n";
         if (test.timeout)
           out << "set_tests_properties(" << bracket(test.name) << " PROPERTIES TIMEOUT " << test_seconds(*test.timeout) << ")\n";
+        if (test.runSerial)
+          out << "set_tests_properties(" << bracket(test.name) << " PROPERTIES RUN_SERIAL TRUE)\n";
+        if (test.skipExitCode)
+          out << "set_tests_properties(" << bracket(test.name) << " PROPERTIES SKIP_RETURN_CODE " << *test.skipExitCode << ")\n";
       }
     }
     result.cmakeLists = out.str();

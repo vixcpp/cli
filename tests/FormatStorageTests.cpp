@@ -56,11 +56,12 @@ int main(int argc, char **argv)
   fs::path root;
   try
   {
-    require(argc == 2, "test requires writable fixture parent");
+    require(argc == 1 || argc == 2, "test accepts one writable fixture parent");
+    const auto parent = argc == 2 ? fs::path{argv[1]} : fs::temp_directory_path();
     // create_directory is exclusive; never overwrite another test's artifacts.
     for (unsigned i = 0; i < 100; ++i)
     {
-      auto candidate = fs::absolute(fs::path(argv[1]) / ("format-storage-" + std::to_string(i)));
+      auto candidate = fs::absolute(parent / ("format-storage-" + std::to_string(i)));
       if (fs::create_directory(candidate))
       {
         root = candidate;

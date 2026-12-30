@@ -305,3 +305,1553 @@ visibility = "private"
 member = "zlib"
 target = "zlib"
 visibility = "private"
+
+[[targets]]
+name = "cmake-build-errors-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/CMakeBuildErrorsTests.cpp", "src/diagnostics/Presentation.cpp", "src/errors/build/CMakeBuildErrors.cpp", "src/build/BuildStyle.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "core"
+target = "core"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "json"
+target = "json"
+visibility = "private"
+
+[[tests]]
+name = "cmake-build-errors-tests"
+target = "cmake-build-errors-tests"
+
+[[targets]]
+name = "code-frame-style-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/CodeFrameStyleTests.cpp", "src/errors/CodeFrame.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "code-frame-style-tests"
+target = "code-frame-style-tests"
+
+[[targets]]
+name = "style-windows-macro-compile-test"
+kind = "executable"
+default-build = false
+sources = ["tests/StyleWindowsMacroCompileTest.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "style-windows-macro-compile-test"
+target = "style-windows-macro-compile-test"
+
+[[targets]]
+name = "operation-progress-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/OperationProgressTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "operation-progress-tests"
+target = "operation-progress-tests"
+
+[[targets]]
+name = "clang-gcc-parser-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/ClangGccParserTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "clang-gcc-parser-tests"
+target = "clang-gcc-parser-tests"
+
+[[targets]]
+name = "diagnostic-foundations-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/DiagnosticFoundationsTests.cpp", "src/diagnostics/CompilerRulePresentation.cpp", "src/diagnostics/Presentation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "diagnostic-foundations-tests"
+target = "diagnostic-foundations-tests"
+
+[[targets]]
+name = "sanitizer-evidence-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/SanitizerEvidenceTests.cpp", "src/diagnostics/SanitizerEvidence.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "sanitizer-evidence-tests"
+target = "sanitizer-evidence-tests"
+
+[[targets]]
+name = "compiler-diagnostic-presentation-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/CompilerDiagnosticPresentationTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "compiler-diagnostic-presentation-tests"
+target = "compiler-diagnostic-presentation-tests"
+
+[[targets]]
+name = "git-progress-parser-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/GitProgressParserTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "git-progress-parser-tests"
+target = "git-progress-parser-tests"
+
+[[targets]]
+name = "project-mutation-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/ProjectMutationTests.cpp", "src/util/ProjectMutation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "project-mutation-tests"
+target = "project-mutation-tests"
+
+[[targets]]
+name = "project-discovery-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/ProjectDiscoveryTests.cpp", "src/project/ProjectDiscovery.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "project-discovery-tests"
+target = "project-discovery-tests"
+
+[[targets]]
+name = "native-new-project-tests"
+kind = "executable"
+default-build = false
+sources = ["src/diagnostics/Presentation.cpp", "tests/NativeNewProjectTests.cpp", "src/commands/NewCommand.cpp", "src/commands/InitCommand.cpp", "src/commands/new/NewGenerator.cpp", "src/commands/new/Creation.cpp", "src/project/ProjectDiscovery.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-new-project-tests"
+target = "native-new-project-tests"
+
+[[targets]]
+name = "target-selection-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/TargetSelectionTests.cpp", "src/project/TargetSelection.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "target-selection-tests"
+target = "target-selection-tests"
+
+[[targets]]
+name = "cmake-toolchain-metadata-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/CMakeToolchainMetadataTests.cpp", "src/project/cmake/CMakeFileApi.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "json"
+target = "json"
+visibility = "private"
+
+[[tests]]
+name = "cmake-toolchain-metadata-tests"
+target = "cmake-toolchain-metadata-tests"
+
+[[targets]]
+name = "ctest-discovery-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/CTestDiscoveryTests.cpp", "src/project/cmake/CTestDiscovery.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "ctest-discovery-tests"
+target = "ctest-discovery-tests"
+
+[[targets]]
+name = "test-selection-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/TestSelectionTests.cpp", "src/project/TestSelection.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "test-selection-tests"
+target = "test-selection-tests"
+
+[[targets]]
+name = "native-semantic-model-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeSemanticModelTests.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-semantic-model-tests"
+target = "native-semantic-model-tests"
+
+[[targets]]
+name = "native-toml-parser-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeTomlParserTests.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-toml-parser-tests"
+target = "native-toml-parser-tests"
+
+[[targets]]
+name = "native-canonical-hash-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeCanonicalHashTests.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-canonical-hash-tests"
+target = "native-canonical-hash-tests"
+
+[[targets]]
+name = "native-lockfile-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeLockfileTests.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-lockfile-tests"
+target = "native-lockfile-tests"
+
+[[targets]]
+name = "native-project-lock-state-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeProjectLockStateTests.cpp", "src/project/native/ProjectLockState.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/Validation.cpp", "src/util/Semver.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-project-lock-state-tests"
+target = "native-project-lock-state-tests"
+
+[[targets]]
+name = "native-resolver-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeResolverTests.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-resolver-tests"
+target = "native-resolver-tests"
+
+[[targets]]
+name = "native-resolution-catalog-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeResolutionCatalogTests.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-resolution-catalog-tests"
+target = "native-resolution-catalog-tests"
+
+[[targets]]
+name = "native-metadata-acquisition-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeMetadataAcquisitionTests.cpp", "src/project/native/NativeDependencyMutation.cpp", "src/project/native/ProjectLockState.cpp", "src/util/ProjectMutation.cpp", "src/project/native/MetadataAcquisition.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-metadata-acquisition-tests"
+target = "native-metadata-acquisition-tests"
+
+[[targets]]
+name = "native-package-command-runtime-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativePackageCommandRuntimeTests.cpp", "src/diagnostics/IssueAdapters.cpp", "src/diagnostics/Presentation.cpp", "src/project/native/PackageCommandRuntime.cpp", "src/project/native/NativeDependencyMutation.cpp", "src/project/native/ProjectLockState.cpp", "src/util/ProjectMutation.cpp", "src/project/native/MetadataAcquisition.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp", "src/project/native/RegistryMetadataSource.cpp", "src/project/native/RegistrySnapshotState.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/MetadataStorage.cpp", "src/project/native/FilesystemMetadataStorage.cpp", "src/project/native/GitPackageMetadataSource.cpp", "src/project/native/GitPackageContentSource.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/RegistryContentTransport.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+system = { private = ["threads"] }
+
+[[targets.local-uses]]
+member = "crypto"
+target = "crypto"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "requests"
+target = "requests"
+visibility = "private"
+
+[[tests]]
+name = "native-package-command-runtime-tests"
+target = "native-package-command-runtime-tests"
+
+[[targets]]
+name = "native-registry-directory-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeRegistryDirectoryTests.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/MetadataAcquisition.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-registry-directory-tests"
+target = "native-registry-directory-tests"
+
+[[targets]]
+name = "native-registry-authority-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeRegistryAuthorityTests.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/MetadataAcquisition.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-registry-authority-tests"
+target = "native-registry-authority-tests"
+
+[[targets]]
+name = "native-registry-snapshot-state-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeRegistrySnapshotStateTests.cpp", "src/project/native/RegistrySnapshotState.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/MetadataAcquisition.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-registry-snapshot-state-tests"
+target = "native-registry-snapshot-state-tests"
+
+[[targets]]
+name = "native-registry-offline-metadata-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeRegistryOfflineMetadataTests.cpp", "src/project/native/MetadataStorage.cpp", "src/project/native/RegistrySnapshotState.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/MetadataAcquisition.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[tests]]
+name = "native-registry-offline-metadata-tests"
+target = "native-registry-offline-metadata-tests"
+
+[[targets]]
+name = "native-registry-metadata-source-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeRegistryMetadataSourceTests.cpp", "src/project/native/RegistryMetadataSource.cpp", "src/project/native/RegistrySnapshotState.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/MetadataStorage.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "crypto"
+target = "crypto"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "requests"
+target = "requests"
+visibility = "private"
+
+[[tests]]
+name = "native-registry-metadata-source-tests"
+target = "native-registry-metadata-source-tests"
+
+[[targets]]
+name = "native-filesystem-metadata-storage-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeFilesystemMetadataStorageTests.cpp", "src/project/native/FilesystemMetadataStorage.cpp", "src/project/native/MetadataStorage.cpp", "src/project/native/RegistrySnapshotState.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/MetadataAcquisition.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[tests]]
+name = "native-filesystem-metadata-storage-tests"
+target = "native-filesystem-metadata-storage-tests"
+
+[[targets]]
+name = "native-package-content-store-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativePackageContentStoreTests.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/MetadataStorage.cpp", "src/project/native/RegistrySnapshotState.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[tests]]
+name = "native-package-content-store-tests"
+target = "native-package-content-store-tests"
+
+[[targets]]
+name = "native-package-content-digest-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativePackageContentDigestTests.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-package-content-digest-tests"
+target = "native-package-content-digest-tests"
+
+[[targets]]
+name = "native-filesystem-package-content-store-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeFilesystemPackageContentStoreTests.cpp", "src/project/native/FilesystemPackageContentStore.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+system = { private = ["threads"] }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-filesystem-package-content-store-tests"
+target = "native-filesystem-package-content-store-tests"
+
+[[targets]]
+name = "native-package-materialization-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativePackageMaterializationTests.cpp", "src/project/native/PackageMaterialization.cpp", "src/project/native/FilesystemPackageContentStore.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+system = { private = ["threads"] }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-package-materialization-tests"
+target = "native-package-materialization-tests"
+
+[[targets]]
+name = "native-package-install-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativePackageInstallTests.cpp", "src/project/native/NativePackageInstall.cpp", "src/project/native/MetadataStorage.cpp", "src/project/native/FilesystemMetadataStorage.cpp", "src/project/native/RegistrySnapshotState.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/PackageContentAcquisition.cpp", "src/project/native/PackageMaterialization.cpp", "src/project/native/FilesystemPackageContentStore.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/ProjectLockState.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[tests]]
+name = "native-package-install-tests"
+target = "native-package-install-tests"
+
+[[targets]]
+name = "native-package-platform-context-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativePackagePlatformContextTests.cpp", "src/project/native/PackageBuildGraph.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/ProjectLockState.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-package-platform-context-tests"
+target = "native-package-platform-context-tests"
+timeout-ms = 30000
+
+[[targets]]
+name = "native-package-content-acquisition-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativePackageContentAcquisitionTests.cpp", "src/project/native/PackageContentAcquisition.cpp", "src/project/native/RegistryContentTransport.cpp", "src/project/native/FilesystemPackageContentStore.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "requests"
+target = "requests"
+visibility = "private"
+
+[[tests]]
+name = "native-package-content-acquisition-tests"
+target = "native-package-content-acquisition-tests"
+
+[[targets]]
+name = "native-development-runtime-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeDevelopmentRuntimeTests.cpp", "src/diagnostics/IssueAdapters.cpp", "src/diagnostics/Presentation.cpp", "src/project/ProjectDiscovery.cpp", "src/project/TargetSelection.cpp", "src/project/TestSelection.cpp", "src/project/cmake/CMakeFileApi.cpp", "src/project/cmake/CMakeProjectAdapter.cpp", "src/project/cmake/CTestDiscovery.cpp", "src/project/cmake/CTestExecution.cpp", "src/project/native/NativeDevelopmentRuntime.cpp", "src/project/native/NativeBuildPlanner.cpp", "src/build/ElfDynamicInfo.cpp", "src/build/StandaloneArtifactPublication.cpp", "src/util/Hash.cpp", "src/util/Fs.cpp", "src/project/native/SdkUsage.cpp", "src/project/native/NativeBuildState.cpp", "src/util/ProjectMutation.cpp", "src/project/native/NativePackageInstallCommand.cpp", "src/project/native/NativePackageInstall.cpp", "src/project/native/PackageCommandRuntime.cpp", "src/project/native/NativeDependencyMutation.cpp", "src/project/native/MetadataAcquisition.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp", "src/project/native/RegistryMetadataSource.cpp", "src/project/native/RegistrySnapshotState.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/MetadataStorage.cpp", "src/project/native/FilesystemMetadataStorage.cpp", "src/project/native/GitPackageMetadataSource.cpp", "src/project/native/GitPackageContentSource.cpp", "src/project/native/PackageContentAcquisition.cpp", "src/project/native/RegistryContentTransport.cpp", "src/project/native/PackageMaterialization.cpp", "src/project/native/FilesystemPackageContentStore.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/ProjectLockState.cpp", "src/project/native/PackageBuildGraph.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+system = { private = ["threads"] }
+
+[[targets.local-uses]]
+member = "crypto"
+target = "crypto"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "json"
+target = "json"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "requests"
+target = "requests"
+visibility = "private"
+
+[[tests]]
+name = "native-development-runtime-tests"
+target = "native-development-runtime-tests"
+
+[[targets]]
+name = "advanced-argument-groups-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/AdvancedArgumentGroupsTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "advanced-argument-groups-tests"
+target = "advanced-argument-groups-tests"
+
+[[targets]]
+name = "native-git-package-content-source-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeGitPackageContentSourceTests.cpp", "src/project/native/PackageContentAcquisition.cpp", "src/project/native/FilesystemPackageContentStore.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/GitPackageContentSource.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+system = { private = ["threads"] }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-git-package-content-source-tests"
+target = "native-git-package-content-source-tests"
+
+[[targets]]
+name = "native-git-package-metadata-source-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeGitPackageMetadataSourceTests.cpp", "src/project/native/GitPackageMetadataSource.cpp", "src/project/native/GitPackageContentSource.cpp", "src/project/native/MetadataAcquisition.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+system = { private = ["threads"] }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-git-package-metadata-source-tests"
+target = "native-git-package-metadata-source-tests"
+
+[[targets]]
+name = "ctest-execution-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/CTestExecutionTests.cpp", "src/project/cmake/CTestExecution.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "ctest-execution-tests"
+target = "ctest-execution-tests"
+
+[[targets]]
+name = "dev-command-forwarding-tests"
+kind = "executable"
+default-build = false
+sources = ["src/diagnostics/Presentation.cpp", "tests/DevCommandForwardingTests.cpp", "src/commands/DevCommand.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "dev-command-forwarding-tests"
+target = "dev-command-forwarding-tests"
+
+[[targets]]
+name = "package-hash-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/PackageHashTests.cpp", "src/util/Hash.cpp", "src/util/Fs.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "crypto"
+target = "crypto"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[tests]]
+name = "package-hash-tests"
+target = "package-hash-tests"
+
+[[targets]]
+name = "build-task-process-executor-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/BuildTaskProcessExecutorTests.cpp", "src/build/BuildTaskProcessExecutor.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "build-task-process-executor-tests"
+target = "build-task-process-executor-tests"
+
+[[targets]]
+name = "build-context-compat-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/BuildContextCompatTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "build-context-compat-tests"
+target = "build-context-compat-tests"
+
+[[targets]]
+name = "build-tool-args-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/BuildToolArgsTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "build-tool-args-tests"
+target = "build-tool-args-tests"
+
+[[targets]]
+name = "tool-identity-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/ToolIdentityTests.cpp", "src/util/Fs.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[tests]]
+name = "tool-identity-tests"
+target = "tool-identity-tests"
+
+[[targets]]
+name = "native-package-publication-tests"
+kind = "executable"
+default-build = false
+sources = ["src/diagnostics/Presentation.cpp", "tests/NativePackagePublicationTests.cpp", "src/project/native/PackagePublication.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "json"
+target = "json"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "requests"
+target = "requests"
+visibility = "private"
+
+[[tests]]
+name = "native-package-publication-tests"
+target = "native-package-publication-tests"
+
+[[targets]]
+name = "distribution-foundation-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/DistributionTests.cpp", "src/distribution/Distribution.cpp", "src/distribution/Runtime.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/Validation.cpp", "src/util/Semver.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "crypto"
+target = "crypto"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "requests"
+target = "requests"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "zlib"
+target = "zlib"
+visibility = "private"
+
+[[tests]]
+name = "distribution-foundation-tests"
+target = "distribution-foundation-tests"
+
+[[targets]]
+name = "distribution-runtime-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/DistributionRuntimeTests.cpp", "src/distribution/Distribution.cpp", "src/distribution/Runtime.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/Validation.cpp", "src/util/Semver.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "crypto"
+target = "crypto"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "requests"
+target = "requests"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "zlib"
+target = "zlib"
+visibility = "private"
+
+[[tests]]
+name = "distribution-runtime-tests"
+target = "distribution-runtime-tests"
+
+[[targets]]
+name = "child-setup-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/ChildSetupTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "child-setup-tests"
+target = "child-setup-tests"
+when = { os = ["linux", "macos"] }
+
+[[targets]]
+name = "windows-runtime-control-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/WindowsRuntimeControlTests.cpp", "src/commands/run/RunProcess.cpp", "src/diagnostics/Presentation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[tests]]
+name = "windows-runtime-control-tests"
+target = "windows-runtime-control-tests"
+timeout-ms = 30000
+when = { os = ["windows"] }
+
+[[targets]]
+name = "backend-capture-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/BackendCaptureTests.cpp", "src/cmake/CMakeBuild.cpp", "src/process/Process_posix.cpp", "src/process/Process_win.cpp", "src/diagnostics/Presentation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[tests]]
+name = "backend-capture-tests"
+target = "backend-capture-tests"
+timeout-ms = 30000
+
+[[targets]]
+name = "diagnostic-catalog-examples-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/DiagnosticCatalogExamplesTests.cpp", "src/diagnostics/Presentation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "diagnostic-catalog-examples-tests"
+target = "diagnostic-catalog-examples-tests"
+
+[[targets]]
+name = "native-sdk-target-metadata-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativeSdkTargetMetadataTests.cpp", "src/project/native/SdkUsage.cpp", "src/project/native/CanonicalHash.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "json"
+target = "json"
+visibility = "private"
+
+[[targets.path-definitions]]
+name = "VIX_CLI_TEST_COMPILER"
+tool = "c++"
+visibility = "private"
+
+[[tests]]
+name = "native-sdk-target-metadata-tests"
+target = "native-sdk-target-metadata-tests"
+timeout-ms = 30000
+
+[[targets]]
+name = "format-replacements-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/FormatReplacementsTests.cpp", "src/commands/fmt/FormatReplacements.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[tests]]
+name = "format-replacements-tests"
+target = "format-replacements-tests"
+
+[[targets]]
+name = "cmake-file-api-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/CMakeFileApiTests.cpp", "src/project/cmake/CMakeFileApi.cpp", "src/project/cmake/CTestDiscovery.cpp", "src/project/cmake/CMakeProjectAdapter.cpp", "src/project/TargetSelection.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+definitions = { private = ["VIX_P3_CMAKE_COMMAND=\"cmake\""] }
+
+[[targets.path-definitions]]
+name = "VIX_P3_FIXTURE_SOURCE"
+source = "tests/fixtures/project_file_api"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "cmake-file-api-tests"
+target = "cmake-file-api-tests"
+environment = { CMAKE_BUILD_PARALLEL_LEVEL = "2" }
+
+[[targets]]
+name = "native-package-build-graph-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativePackageBuildGraphTests.cpp", "src/project/native/PackageBuildGraph.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/ProjectLockState.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+definitions = { private = ["VIX_PACKAGE_BUILD_CMAKE_COMMAND=\"cmake\"", "VIX_PACKAGE_BUILD_CTEST_COMMAND=\"ctest\""] }
+
+[[targets.path-definitions]]
+name = "VIX_PACKAGE_BUILD_TEST_ARGUMENTS_SOURCE"
+source = "tests/fixtures/native/TestArguments.cpp"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-package-build-graph-tests"
+target = "native-package-build-graph-tests"
+environment = { CMAKE_BUILD_PARALLEL_LEVEL = "2" }
+
+[[targets]]
+name = "elf-soname-fixture"
+kind = "shared"
+default-build = false
+sources = ["tests/ElfSonameFixture.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+output-name = "vix_cli_elf_soname_fixture"
+shared-version = { version = "3.0.0", abi = "3" }
+
+[[targets]]
+name = "elf-dynamic-info-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/ElfDynamicInfoTests.cpp", "src/build/ElfDynamicInfo.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "elf-dynamic-info-tests"
+target = "elf-dynamic-info-tests"
+when = { os = ["linux"] }
+artifact-arguments = [{position = 0, target = "elf-soname-fixture"}]
+
+[[targets]]
+name = "format-storage-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/FormatStorageTests.cpp", "src/commands/fmt/FormatStorage.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.platform-requirements]]
+when = { os = ["windows"] }
+system = { private = ["advapi32"] }
+
+[[tests]]
+name = "format-storage-tests"
+target = "format-storage-tests"
+when = { os = ["linux", "macos", "windows"] }
+
+[[targets]]
+name = "progress-history-fixture"
+kind = "executable"
+default-build = false
+sources = ["tests/ProgressHistoryFixture.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets]]
+name = "plugin-activation-fixture"
+kind = "executable"
+default-build = false
+sources = ["tests/PluginActivationFixture.cpp", "src/util/ProjectMutation.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets]]
+name = "registry-reference-signer"
+kind = "executable"
+default-build = false
+sources = ["tests/RegistryReferenceSigner.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "crypto"
+target = "crypto"
+visibility = "private"
+
+[[targets]]
+name = "runtime-diagnostics-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/RuntimeDiagnosticsTests.cpp", "src/diagnostics/CompilerRulePresentation.cpp", "src/diagnostics/Presentation.cpp", "src/errors/RawLogDetectors.cpp", "src/errors/ErrorPipeline.cpp", "src/errors/CodeFrame.cpp", "src/errors/rules/CoutNotDeclaredRule.cpp", "src/errors/rules/DanglingStringViewRule.cpp", "src/errors/rules/DeleteMismatchRule.cpp", "src/errors/rules/HeaderNotFoundRule.cpp", "src/errors/rules/MissingSemicolonRule.cpp", "src/errors/rules/ProcessNullptrAmbiguityRule.cpp", "src/errors/rules/ReturnLocalRefRule.cpp", "src/errors/rules/SharedPtrRawPtrMisuseRule.cpp", "src/errors/rules/UniquePtrCopyRule.cpp", "src/errors/rules/UseAfterMoveRule.cpp", "src/errors/rules/UseOfUninitializedRule.cpp", "src/errors/rules/VectorOstreamRule.cpp", "src/errors/template/AllocatorValueTypeMismatchRule.cpp", "src/errors/template/AmbiguousOverloadRule.cpp", "src/errors/template/BadOverrideRule.cpp", "src/errors/template/ConceptConstraintFailureRule.cpp", "src/errors/template/ConstQualifierRule.cpp", "src/errors/template/ConstexprEvaluationFailureRule.cpp", "src/errors/template/CoroutineReturnTypeRule.cpp", "src/errors/template/CtadFailureRule.cpp", "src/errors/template/DeletedFunctionRule.cpp", "src/errors/template/DependentTypenameRule.cpp", "src/errors/template/InaccessibleMemberRule.cpp", "src/errors/template/IncompleteTypeRule.cpp", "src/errors/template/InvalidAwaitableRule.cpp", "src/errors/template/InvalidDowncastRule.cpp", "src/errors/template/InvalidInitializerListRule.cpp", "src/errors/template/InvalidPromiseTypeRule.cpp", "src/errors/template/InvalidReferenceBindingRule.cpp", "src/errors/template/InvalidTemplateTemplateArgumentRule.cpp", "src/errors/template/InvalidUseOfVoidRule.cpp", "src/errors/template/LambdaCaptureLifetimeRule.cpp", "src/errors/template/MissingBeginEndRule.cpp", "src/errors/template/MissingCoReturnRule.cpp", "src/errors/template/MoveOnlyCopyRule.cpp", "src/errors/template/NarrowingConversionRule.cpp", "src/errors/template/NoMatchingOverloadWithConstraintsRule.cpp", "src/errors/template/NoMemberAwaitReadyRule.cpp", "src/errors/template/NoMemberAwaitResumeRule.cpp", "src/errors/template/NoMemberAwaitSuspendRule.cpp", "src/errors/template/NoTypeNamedRule.cpp", "src/errors/template/NoViableConversionRule.cpp", "src/errors/template/NonVirtualDestructorDeleteRule.cpp", "src/errors/template/ObjectSlicingRule.cpp", "src/errors/template/OperatorNotFoundRule.cpp", "src/errors/template/PrivateConstructorRule.cpp", "src/errors/template/RequiresExpressionFailureRule.cpp", "src/errors/template/StaticAssertFailureRule.cpp", "src/errors/template/SubstitutionFailureRule.cpp", "src/errors/template/TemplateArgumentMismatchRule.cpp", "src/errors/template/TupleVariantAccessRule.cpp"]
+includes = { private = ["include"] }
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[tests]]
+name = "runtime-diagnostics-tests"
+target = "runtime-diagnostics-tests"
+
+[[targets]]
+name = "compiler-relay-fixture"
+kind = "executable"
+default-build = false
+sources = ["tests/fixtures/CompilerRelay.cpp"]
+compile = { private = { assertions = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[targets.path-definitions]]
+name = "VIX_TEST_RELAY_COMPILER"
+tool = "c++"
+visibility = "private"

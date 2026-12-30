@@ -1198,6 +1198,7 @@ visibility = "private"
 [[tests]]
 name = "native-development-runtime-tests"
 target = "native-development-runtime-tests"
+environment = { VIX_NATIVE_ENGINE_PLANNER = "0" }
 
 [[targets]]
 name = "advanced-argument-groups-tests"
@@ -1855,3 +1856,364 @@ visibility = "private"
 name = "VIX_TEST_RELAY_COMPILER"
 tool = "c++"
 visibility = "private"
+
+# Python qualification runners require Python 3.11+ selected on PATH.
+# These are literal test commands, never manifest-parsing side effects.
+
+[[tests]]
+name = "compiler-diagnostic-matrix-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CompilerDiagnosticMatrixCliTest.py", "--cli"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "compiler-warning-policy-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CompilerWarningPolicyCliTest.py", "--cli"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "compiler-diagnostic-matrix-msvc-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CompilerDiagnosticMsvcCliTest.py", "--cli"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["windows"] }
+timeout-ms = 300000
+
+[[tests]]
+name = "compiler-warning-policy-msvc-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CompilerWarningPolicyMsvcCliTest.py", "--cli"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["windows"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "compiler-callsite-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CompilerCallsiteCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 120000
+
+[[tests]]
+name = "global-options-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/GlobalOptionsCliTest.py", "--cli"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 90000
+
+[[tests]]
+name = "interactive-progress-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/ProgressInteractiveCliTest.py", "--cli"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux", "macos"] }
+timeout-ms = 30000
+
+[[tests]]
+name = "diagnostic-semantic-terminal-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/DiagnosticSemanticTerminalTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux", "macos"] }
+timeout-ms = 120000
+
+[[tests]]
+name = "native-engine-concurrent-build-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeEngineConcurrentBuildCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 90000
+
+[[tests]]
+name = "native-workspace-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeWorkspaceCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-dependency-paths-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeDependencyPathsCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-test-properties-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeTestPropertiesCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-system-requirements-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeSystemRequirementsCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-link-options-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkOptionsCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-language-requirements-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLanguageRequirementsCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-features-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeFeaturesCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-source-groups-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeSourceGroupsCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-configured-headers-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeConfiguredHeadersCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-ipo-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeInterproceduralOptimizationCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-generator-stdout-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeGeneratorStdoutCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 120000
+
+[[tests]]
+name = "native-artifact-emission-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeArtifactEmissionCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 120000
+
+[[tests]]
+name = "native-compile-fail-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeCompileFailCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-compile-requirements-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeCompileRequirementsCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-imported-library-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeImportedLibraryCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 240000
+
+[[tests]]
+name = "native-engine-system-header-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeEngineSystemHeaderCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 60000
+
+[[tests]]
+name = "native-default-interactive-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeDefaultInteractiveCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 60000
+
+[[tests]]
+name = "external-cmake-presets-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/ExternalCMakePresetsCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 600000
+
+[[tests]]
+name = "tests-watch-lifecycle-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/TestsWatchLifecycleCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 90000
+
+[[tests]]
+name = "git-first-workflow"
+target = "cli"
+when = { os = ["linux"] }
+runner = ["python3", "-B", "tests/GitFirstWorkflowTest.py", "--cli"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 240000
+
+[[tests]]
+name = "windows-runtime-observation-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/WindowsRuntimeObservation.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["windows"] }
+timeout-ms = 240000
+
+[[tests]]
+name = "toolchain-consistency-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/ToolchainConsistencyCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 300000
+
+[[tests]]
+name = "format-command-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/FormattingCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 90000
+skip-exit-code = 77
+
+[[tests]]
+name = "cancellation-command-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CancellationCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 90000
+
+[[tests]]
+name = "standalone-publication-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/StandalonePublicationCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "owner-diagnostic-examples-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/OwnerDiagnosticExamplesTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "owner-runtime-diagnostic-examples-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/OwnerRuntimeDiagnosticExamplesTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "runtime-sanitizer-matrix-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/RuntimeSanitizerMatrixTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 300000
+skip-exit-code = 77
+
+[[tests]]
+name = "script-configure-output-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/ScriptConfigureOutputCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+when = { os = ["linux"] }
+timeout-ms = 90000
+
+[[tests]]
+name = "new-init-command-workflow"
+target = "cli"
+when = { os = ["linux"] }
+runner = ["python3", "-B", "tests/NewInitCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 120000
+
+[[tests]]
+name = "upgrade-command-ownership-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/UpgradeCommandOwnershipTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }

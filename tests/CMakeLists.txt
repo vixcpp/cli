@@ -1604,6 +1604,13 @@ add_test(NAME vix_cli_diagnostic_catalog_coverage
     -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../../engine
     -P ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticCatalogCoverage.cmake)
 
+add_executable(vix_cli_native_sdk_target_metadata_tests
+  NativeSdkTargetMetadataTests.cpp ../src/project/native/SdkUsage.cpp ../src/project/native/CanonicalHash.cpp)
+target_include_directories(vix_cli_native_sdk_target_metadata_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(vix_cli_native_sdk_target_metadata_tests PRIVATE vix::engine vix::json)
+add_test(NAME vix_cli_native_sdk_target_metadata_tests COMMAND vix_cli_native_sdk_target_metadata_tests)
+set_tests_properties(vix_cli_native_sdk_target_metadata_tests PROPERTIES TIMEOUT 30)
+
 # Assertions in test translation units must execute in Release as well as Debug.
 # Keep production NDEBUG policy unchanged; never suppress unused-code warnings
 # caused by compiling the test's checks away.

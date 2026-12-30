@@ -18,7 +18,8 @@ namespace vix::cli::project::native
   load_native_sdk_usage(const std::filesystem::path &prefix,
                         const std::vector<std::string> &requiredComponents,
                         std::string &diagnostic,
-                        bool selectAllAvailable = false);
+                        bool selectAllAvailable = false,
+                        std::optional<vix::engine::native::NativeSourcePlatform> expectedPlatform = std::nullopt);
 } // namespace vix::cli::project::native
 
 #endif

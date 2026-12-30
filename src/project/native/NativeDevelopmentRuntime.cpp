@@ -1402,11 +1402,11 @@ namespace vix::cli::project::native
       if (compilerInputs.file_content_identity(toolchain.compilerPath) != toolchain.executableContentIdentity ||
           (cTools && compilerInputs.file_content_identity(cTools->compilerPath) != cTools->executableContentIdentity))
         return failure("selected native compiler changed after toolchain observation", 1, NativeDevelopmentErrorCode::build_failure);
-      const char *sdk = vix::env::legacy::getenv("VIX_SELECTED_SDK_PREFIX");
+      const auto sdk = vix::engine::native::native_environment_value(nullptr, "VIX_SELECTED_SDK_PREFIX");
       auto plan = plan_resolved_native_graph(backend.verified->project, backend.verified->graph,
           root, context.backendDir,
           compiler, identity, profile, diagnosticMode, requestedTarget,
-          sdk && *sdk ? fs::path{sdk} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr, defaultTargets, &observation,
+          sdk && !sdk->empty() ? fs::path{std::u8string{sdk->begin(), sdk->end()}} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr, defaultTargets, &observation,
           mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr, controls, &compilerInputs, &toolchain);
       if (compilerInputs.file_content_identity(toolchain.compilerPath) != toolchain.executableContentIdentity ||
           (cTools && compilerInputs.file_content_identity(cTools->compilerPath) != cTools->executableContentIdentity))

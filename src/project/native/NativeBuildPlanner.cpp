@@ -1,6 +1,7 @@
 #include <vix/cli/project/native/NativeBuildPlanner.hpp>
 #include <set>
 #include <vix/engine/NativeTargetResolution.hpp>
+#include <vix/engine/NativeToolchain.hpp>
 namespace vix::cli::project::native
 {
   std::string native_compiler_environment_identity(std::string_view compiler,
@@ -10,7 +11,8 @@ namespace vix::cli::project::native
   {
     std::optional<NativeSdkUsage> resolve_usage(const std::vector<NativeTarget> &targets,
         const std::filesystem::path &prefix, std::string &error,
-        const std::optional<std::string> &requested, const std::set<std::string> &roots = {})
+        const std::optional<std::string> &requested, const std::set<std::string> &roots = {},
+        const NativeToolchainIdentity *toolchain = nullptr)
     {
       std::vector<std::string> components;
       const auto selection = vix::engine::native::resolve_targets(targets, requested, roots);
@@ -20,7 +22,8 @@ namespace vix::cli::project::native
         for (const auto &requirement : target.sdkRequirements)
           components.push_back(requirement.component);
       if (components.empty()) return std::nullopt;
-      return load_native_sdk_usage(prefix, components, error);
+      return load_native_sdk_usage(prefix, components, error, false, toolchain ?
+          std::optional{vix::engine::native::native_source_platform_from_compiler_target(toolchain->compilerTarget)} : std::nullopt);
     }
   }
   NativeBuildPlan plan_native_project(const NativeProject &project,
@@ -58,7 +61,7 @@ namespace vix::cli::project::native
     std::set<std::string> roots;
     for (const auto &value : project.targets) if (value.defaultBuild && !value.hostTool) roots.insert(value.name);
     std::string error;
-    auto usage = resolve_usage(targets, sdk, error, target, defaultTargets.empty() ? roots : defaultTargets);
+    auto usage = resolve_usage(targets, sdk, error, target, defaultTargets.empty() ? roots : defaultTargets, targetToolchain);
     if (!error.empty()) { NativeBuildPlan failed; failed.issues.push_back(
         "native SDK usage metadata is unavailable: " + error); return failed; }
     return vix::engine::native::plan_resolved_native_graph(project, graph.resolvedTargets,

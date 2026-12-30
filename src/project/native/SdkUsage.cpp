@@ -3,8 +3,7 @@
 #include <vix/cli/project/native/CanonicalHash.hpp>
 #include <vix/cli/project/native/SdkComponentContract.hpp>
 #include <vix/cli/build/ElfDynamicInfo.hpp>
-#include <vix/crypto/hash.hpp>
-#include <vix/crypto/hex.hpp>
+#include <vix/engine/ContentHash.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -15,49 +14,49 @@
 #include <set>
 #include <stdexcept>
 
-#if defined(__linux__)
-#include <sys/utsname.h>
-#endif
 
 namespace vix::cli::project::native
 {
   namespace fs = std::filesystem;
   namespace
   {
-    std::string read_file(const fs::path &path)
+    std::string path_text(const fs::path &path)
+    { const auto bytes = path.u8string(); return {bytes.begin(), bytes.end()}; }
+
+    std::string read_file(const fs::path &path, std::uintmax_t maximum = 2 * 1024 * 1024)
     {
       std::ifstream input(path, std::ios::binary);
       if (!input)
-        throw std::runtime_error("SDK file cannot be read: " + path.string());
+        throw std::runtime_error("SDK file cannot be read: " + path_text(path));
       std::string content;
       std::error_code ec;
       const auto size = fs::file_size(path, ec);
-      if (!ec && size <= content.max_size())
-        content.reserve(static_cast<std::size_t>(size));
+      if (ec || size > maximum) throw std::runtime_error("SDK file exceeds its bounded readable size");
+      content.reserve(static_cast<std::size_t>(size));
       std::array<char, 64 * 1024> buffer{};
       while (input)
       {
         input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-        content.append(buffer.data(), static_cast<std::size_t>(input.gcount()));
+        const auto count = static_cast<std::size_t>(input.gcount());
+        if (count > maximum - content.size()) throw std::runtime_error("SDK file grew beyond its bounded readable size");
+        content.append(buffer.data(), count);
       }
       if (input.bad() || !input.eof())
-        throw std::runtime_error("SDK file could not be read completely: " + path.string());
+        throw std::runtime_error("SDK file could not be read completely: " + path_text(path));
       return content;
     }
 
     std::string digest_file(const fs::path &path)
     {
-      const auto content = read_file(path);
-      std::array<std::uint8_t, 32> digest{};
-      if (vix::crypto::sha256(content, digest))
-        return vix::crypto::hex_lower(digest);
-      return sha256_hex(content);
+      const auto digest = vix::engine::sha256_file_bounded(path, 256 * 1024 * 1024);
+      if (!digest) throw std::runtime_error("SDK library cannot be read completely within its 256 MiB content budget");
+      return *digest;
     }
 
     fs::path checked_path(const fs::path &prefix, const std::string &relative)
     {
-      const fs::path value{relative};
-      if (value.empty() || value.is_absolute())
+      const fs::path value{std::u8string{relative.begin(), relative.end()}};
+      if (value.empty() || value.is_absolute() || value.has_root_name() || value.has_root_directory())
         throw std::runtime_error("SDK metadata path is not relative: " + relative);
       const auto resolved = fs::canonical(prefix / value);
       const auto normalizedPrefix = fs::canonical(prefix);
@@ -78,8 +77,10 @@ namespace vix::cli::project::native
   load_native_sdk_usage(const fs::path &prefix,
                         const std::vector<std::string> &requiredComponents,
                         std::string &diagnostic,
-                        bool selectAllAvailable)
+                        bool selectAllAvailable,
+                        std::optional<vix::engine::native::NativeSourcePlatform> expectedPlatform)
   {
+    diagnostic.clear();
     try
     {
       const auto absolutePrefix = fs::canonical(prefix);
@@ -88,64 +89,38 @@ namespace vix::cli::project::native
       const auto document = nlohmann::json::parse(source);
       if (document.at("format").get<int>() != 2)
         throw std::runtime_error("unsupported native SDK metadata format");
-#if defined(__x86_64__) || defined(_M_X64)
-      constexpr const char *hostArchitecture = "x86_64";
-#elif defined(__aarch64__) || defined(__arm64__) || defined(_M_ARM64)
-      constexpr const char *hostArchitecture = "aarch64";
-#else
-      constexpr const char *hostArchitecture = "unsupported";
-#endif
-      if (document.at("architecture").get<std::string>() != hostArchitecture)
-        throw std::runtime_error("native SDK architecture does not match the host");
-      const auto platform = document.at("platform").get<std::string>();
-#if defined(_WIN32)
-      if (platform != "Windows")
+      namespace native = vix::engine::native;
+      const auto target = expectedPlatform.value_or(native::native_host_source_platform());
+      const auto architecture = native::parse_native_architecture(document.at("architecture").get<std::string>());
+      if (!architecture || architecture != target.architecture)
+        throw std::runtime_error(expectedPlatform ? "native SDK architecture does not match the selected target" :
+            "native SDK architecture does not match the host");
+      const auto platformName = document.at("platform").get<std::string>();
+      const auto platform = platformName == "Windows" ? std::optional{native::NativeOperatingSystem::windows} :
+          platformName == "Darwin" ? std::optional{native::NativeOperatingSystem::macos} :
+          platformName == "Linux" ? std::optional{native::NativeOperatingSystem::linux_} :
+          platformName == "Android" ? std::optional{native::NativeOperatingSystem::android} :
+          platformName == "WASI" ? std::optional{native::NativeOperatingSystem::wasi} : std::nullopt;
+      if (!platform || platform != target.operatingSystem)
         throw std::runtime_error("native SDK metadata targets a different platform");
-      if (document.at("binary_abi").get<std::string>() != "MSVC")
-        throw std::runtime_error("native SDK binary ABI is unsupported");
-#elif defined(__APPLE__)
-      if (platform != "Darwin")
-        throw std::runtime_error("native SDK metadata targets a different platform");
-      if (document.at("binary_abi").get<std::string>() != "Mach-O")
-        throw std::runtime_error("native SDK binary ABI is unsupported");
-#else
-      if (platform != "Linux")
-        throw std::runtime_error("native SDK metadata targets a different platform");
-      if (document.at("binary_abi").get<std::string>() != "ELF")
-        throw std::runtime_error("native SDK binary ABI is unsupported");
-#endif
-#if defined(__linux__)
-      struct utsname host{};
-      if (uname(&host) != 0 || std::string{host.machine} != hostArchitecture)
-        throw std::runtime_error("native SDK architecture does not match the host");
-      const auto libraryArchitecture =
-          document.at("library_architecture").get<std::string>();
-      if (!libraryArchitecture.empty() &&
-          libraryArchitecture.rfind(std::string{host.machine} + "-", 0) != 0)
-        throw std::runtime_error("native SDK library ABI does not match the host");
-#endif
+      const auto binaryAbi = document.at("binary_abi").get<std::string>();
+      const bool validAbi = *platform == native::NativeOperatingSystem::windows ? binaryAbi == "MSVC" :
+          *platform == native::NativeOperatingSystem::macos ? binaryAbi == "Mach-O" :
+          *platform == native::NativeOperatingSystem::wasi ? (binaryAbi == "WASM" || binaryAbi == "WebAssembly") : binaryAbi == "ELF";
+      if (!validAbi) throw std::runtime_error("native SDK binary ABI is unsupported for the selected target");
       NativeSdkUsage usage;
       usage.prefix = absolutePrefix;
       usage.distribution = document.at("distribution").get<std::string>();
       const auto standardLibrary = document.at("cxx_standard_library").get<std::string>();
-#if defined(_WIN32)
-      if (standardLibrary != "msvc")
-        throw std::runtime_error("native SDK C++ standard library is unsupported");
-#elif defined(__APPLE__)
-      if (standardLibrary != "libc++")
-        throw std::runtime_error("native SDK C++ standard library is unsupported");
-#else
-      if (standardLibrary != "libstdc++")
-        throw std::runtime_error("native SDK C++ standard library is unsupported");
-#endif
+      const bool validStandardLibrary = *platform == native::NativeOperatingSystem::windows ? standardLibrary == "msvc" :
+          *platform == native::NativeOperatingSystem::linux_ ? standardLibrary == "libstdc++" : standardLibrary == "libc++";
+      if (!validStandardLibrary) throw std::runtime_error("native SDK C++ standard library is unsupported for the selected target");
+      usage.targetPlatform = {*platform, *architecture};
+      usage.compilerTarget = document.value("compiler_target", std::string{});
+      usage.cxxStandardLibrary = standardLibrary == "msvc" ? "msvc-stl" : standardLibrary;
       usage.libstdcxxAbi = document.at("libstdcxx_abi").get<std::string>();
-#if defined(_WIN32) || defined(__APPLE__)
-      if (usage.libstdcxxAbi != "not-applicable")
+      if (standardLibrary == "libstdc++" ? (usage.libstdcxxAbi != "0" && usage.libstdcxxAbi != "1") : usage.libstdcxxAbi != "not-applicable")
         throw std::runtime_error("native SDK C++ library ABI is unsupported");
-#else
-      if (usage.libstdcxxAbi != "0" && usage.libstdcxxAbi != "1")
-        throw std::runtime_error("native SDK libstdc++ ABI is unsupported");
-#endif
       if (usage.distribution.size() != 40 ||
           !std::all_of(usage.distribution.begin(), usage.distribution.end(),
                        [](char c) { return (c >= '0' && c <= '9') ||
@@ -229,9 +204,8 @@ namespace vix::cli::project::native
         for (const auto &system : component.systemRequirements)
         {
           bool allowed = system == "Threads::Threads";
-#if defined(_WIN32)
-          allowed = allowed || system == "ws2_32" || system == "crypt32";
-#endif
+          if (*platform == native::NativeOperatingSystem::windows)
+            allowed = allowed || system == "ws2_32" || system == "crypt32" || system == "advapi32";
           if (!allowed)
             throw std::runtime_error("unsupported SDK system requirement: " + system);
         }

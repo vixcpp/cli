@@ -12,16 +12,20 @@ import tempfile
 sys.dont_write_bytecode = True
 from RegistryReferenceAuthority import ReferenceAuthority, sha256
 
+from QualificationTools import require_tool_inputs
+
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--signer", type=Path, required=True)
-    parser.add_argument("--toolchain", type=Path, required=True)
+    parser.add_argument("--toolchain", type=Path)
     features = parser.add_mutually_exclusive_group()
     features.add_argument("--ipo", action="store_true")
     features.add_argument("--sanitizers", action="store_true")
     args = parser.parse_args()
+    configured = require_tool_inputs([('VIX_CLI_TEST_ANDROID_TOOLCHAIN', args.toolchain)])
+    args.toolchain = Path(configured[0])
     cli, signer, toolchain = args.cli.resolve(), args.signer.resolve(), args.toolchain.resolve()
     with tempfile.TemporaryDirectory(prefix="vix-cli-android-packages-") as temporary:
         root = Path(temporary)

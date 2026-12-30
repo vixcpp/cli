@@ -9,12 +9,16 @@ import subprocess
 import tempfile
 import tomllib
 
+from QualificationTools import require_tool_inputs
+
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--toolchain", type=Path, required=True)
+    parser.add_argument("--toolchain", type=Path)
     args = parser.parse_args()
+    configured = require_tool_inputs([('VIX_CLI_TEST_ANDROID_TOOLCHAIN', args.toolchain)])
+    args.toolchain = Path(configured[0])
     cli = args.cli.absolute()
     ndk = args.toolchain.absolute().parents[3]
     toolchain = ndk / "build/cmake/android.toolchain.cmake"

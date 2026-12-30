@@ -2254,3 +2254,366 @@ environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 timeout-ms = 120000
 when = { os = ["linux"] }
 artifact-arguments = [{position = 0, target = "compiler-relay-fixture"}]
+
+[[tests]]
+name = "native-linked-artifact-identity-archive-members-are-stable-across-cold-builds-and-restoration"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_archive_members_are_stable_across_cold_builds_and_restoration", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-artifacts-cannot-overwrite-another-targets-receipt"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_artifacts_cannot_overwrite_another_targets_receipt", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-c-sources-use-the-selected-c-driver-and-restore-linked-inputs"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_c_sources_use_the_selected_c_driver_and_restore_linked_inputs", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-compile-failure-then-cached-restore-relinks"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_compile_failure_then_cached_restore_relinks", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-compiler-probe-interruption-reaps-children"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_compiler_probe_interruption_reaps_children", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-conflicting-target-artifacts-are-rejected-before-execution"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_conflicting_target_artifacts_are_rejected_before_execution", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-executable-restores-headers-sources-and-publication-evidence"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_executable_restores_headers_sources_and_publication_evidence", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-failed-archive-after-restore-requires-retry"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_failed_archive_after_restore_requires_retry", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-failed-link-after-restore-requires-retry-in-new-process"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_failed_link_after_restore_requires_retry_in_new_process", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-format-two-requires-the-native-backend"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_format_two_requires_the_native_backend", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-interface-requirements-do-not-apply-to-their-owner"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_interface_requirements_do_not_apply_to_their_owner", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-interrupted-link-does-not-certify-old-artifact"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_interrupted_link_does_not_certify_old_artifact", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-legacy-link-receipt-is-requalified-without-compilation"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_legacy_link_receipt_is_requalified_without_compilation", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-link-input-changed-after-planning-is-rejected"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_link_input_changed_after_planning_is_rejected", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-link-staging-cannot-alias-a-declared-artifact"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_link_staging_cannot_alias_a_declared_artifact", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-lock-created-during-compilation-rejects-publication"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_lock_created_during_compilation_rejects_publication", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-manifest-changed-during-compilation-rejects-publication"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_manifest_changed_during_compilation_rejects_publication", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-private-shared-inputs-survive-independent-dependency-builds"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_private_shared_inputs_survive_independent_dependency_builds", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-pure-c-does-not-require-an-unused-cxx-compiler"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_pure_c_does_not_require_an_unused_cxx_compiler", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-relative-archiver-selection-matches-execution"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_relative_archiver_selection_matches_execution", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-relative-compiler-selection-matches-execution"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_relative_compiler_selection_matches_execution", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-linked-artifact-identity-static-shared-and-transitive-consumers-follow-restored-bytes"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeLinkedArtifactIdentityCliTest.py"]
+arguments = ["NativeLinkedArtifactIdentity.test_static_shared_and_transitive_consumers_follow_restored_bytes", "-v"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-build-state-clean-compatibility"
+target = "cli"
+runner = ["bash", "tests/NativeBuildStateCleanCliTest.sh"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { VIX_NATIVE_ENGINE_PLANNER = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+
+[[tests]]
+name = "native-run-fast-path-compatibility"
+target = "cli"
+runner = ["bash", "tests/NativeRunFastPathCliTest.sh"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { VIX_NATIVE_ENGINE_PLANNER = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+
+[[tests]]
+name = "dependency-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/DependencyWorkflowTest.py", "--cli"]
+arguments = ["--signer"]
+artifact-arguments = [{position = 1, target = "registry-reference-signer"}]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 240000
+
+[[tests]]
+name = "mixed-source-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/MixedSourceWorkflowTest.py", "--cli"]
+arguments = ["--signer"]
+artifact-arguments = [{position = 1, target = "registry-reference-signer"}]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 240000
+
+[[tests]]
+name = "registry-publish-consume-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/RegistryReferenceAuthority.py", "--cli"]
+arguments = ["--signer"]
+artifact-arguments = [{position = 1, target = "registry-reference-signer"}]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 240000
+
+[[tests]]
+name = "registry-reference-authority-unit"
+target = "registry-reference-signer"
+runner = ["python3", "-B", "tests/RegistryReferenceAuthority.py", "--unit-only", "--signer"]
+when = { os = ["linux"] }
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0" }
+
+[[tests]]
+name = "native-foreign-emission-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeForeignEmissionCliTest.py"]
+when = { os = ["linux"] }
+run-serial = true
+skip-exit-code = 77
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-apple-toolchain-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeAppleToolchainCliTest.py"]
+when = { os = ["linux"] }
+run-serial = true
+skip-exit-code = 77
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 90000
+
+[[tests]]
+name = "native-cross-target-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeCrossTargetCliTest.py"]
+when = { os = ["linux"], architecture = ["x86_64"] }
+run-serial = true
+skip-exit-code = 77
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 120000
+
+[[tests]]
+name = "native-wasi-toolchain-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeWasiToolchainCliTest.py", "--cli"]
+when = { os = ["linux"] }
+run-serial = true
+skip-exit-code = 77
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 120000
+
+[[tests]]
+name = "external-android-toolchain-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/ExternalAndroidToolchainCliTest.py", "--cli"]
+when = { os = ["linux"] }
+run-serial = true
+skip-exit-code = 77
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-android-toolchain-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeAndroidToolchainCliTest.py", "--cli"]
+when = { os = ["linux"] }
+run-serial = true
+skip-exit-code = 77
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+arguments = ["--signer"]
+artifact-arguments = [{position = 1, target = "registry-reference-signer"}]
+
+[[tests]]
+name = "native-android-ipo-toolchain-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeAndroidToolchainCliTest.py", "--cli"]
+when = { os = ["linux"] }
+run-serial = true
+skip-exit-code = 77
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 180000
+arguments = ["--signer", "--ipo"]
+artifact-arguments = [{position = 1, target = "registry-reference-signer"}]
+
+[[tests]]
+name = "native-android-sanitizer-toolchain-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeAndroidToolchainCliTest.py", "--cli"]
+when = { os = ["linux"] }
+run-serial = true
+skip-exit-code = 77
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 120000
+arguments = ["--signer", "--sanitizers"]
+artifact-arguments = [{position = 1, target = "registry-reference-signer"}]

@@ -6,14 +6,20 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from QualificationTools import require_tool_inputs
+
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cli", type=Path, required=True)
-    parser.add_argument("--compiler", type=Path, required=True)
-    parser.add_argument("--linker", type=Path, required=True)
-    parser.add_argument("--archiver", type=Path, required=True)
+    parser.add_argument("--compiler", type=Path)
+    parser.add_argument("--linker", type=Path)
+    parser.add_argument("--archiver", type=Path)
     args = parser.parse_args()
+    configured = require_tool_inputs([('VIX_CLI_TEST_FOREIGN_CLANG', args.compiler), ('VIX_CLI_TEST_WASM_LINKER', args.linker), ('VIX_CLI_TEST_WASI_ARCHIVER', args.archiver)])
+    args.compiler = Path(configured[0])
+    args.linker = Path(configured[1])
+    args.archiver = Path(configured[2])
     cli, compiler, linker, archiver = (str(p.absolute()) for p in (args.cli, args.compiler, args.linker, args.archiver))
     with tempfile.TemporaryDirectory(prefix="vix CLI WASI modules ") as directory:
         fixture = Path(directory)

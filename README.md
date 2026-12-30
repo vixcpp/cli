@@ -180,7 +180,7 @@ The complete native distribution format contains the CLI, its matching native SD
 
 `vix upgrade` is experimental and applies only to an installation that Vix itself manages. It does not adopt a manually extracted archive. Update such an archive by replacing it through your chosen installation method; use the owning package manager for externally managed installations. Unsupported managed-upgrade environments return an error before changing the active distribution.
 
-Development Run, Dev and Test enable supported sanitizers automatically on Linux and macOS. On Windows the default MSVC toolchain does not accept those sanitizer options, so automatic sanitizers are off. An explicit sanitizer request still requires a compatible GCC or Clang toolchain and fails during configuration if the selected compiler cannot provide it.
+Development Run, Dev and Test enable supported sanitizers automatically on Linux and macOS. Automatic sanitizers remain off for MSVC. Explicit native MSVC AddressSanitizer requests require a supported compiler, architecture and observed runtime configuration. Every explicit request is checked against the selected backend's capabilities; unsupported combinations fail before compilation. External CMake projects retain their own instrumentation configuration.
 
 For Vix-owned GCC and Clang builds, Debug defaults to `-O0 -g` and Release defaults to `-O3 -DNDEBUG`. Debug ThreadSanitizer uses `-O1`; an explicit sanitizer in Release keeps Release optimization and adds debug information for symbolization. Supported explicit compiler options can override profile defaults. External CMake projects retain their own compiler flags, sanitizer settings, and linker selection. For external CMake builds, Vix uses the compiler's default linker unless `vix build --linker-mode=mold` or `--linker-mode=lld` explicitly selects one. The `--linker` argument group remains available for raw linker arguments in single-source builds.
 
@@ -257,6 +257,30 @@ and source configuration. Preparing a provisioned distribution remains a
 separate release operation. Native development builds report the CLI's `dev`
 version fallback. CMake remains
 available during the native build transition.
+
+Native qualification registrations preserve the existing compiler, package,
+publication and frontend fixtures. Python runners require Python 3.11 or newer
+selected on `PATH`; they run serially with assertions enabled. During the
+transition, use a prepared native workspace or explicit native APIs: ordinary
+CLI discovery continues to reject competing root CMake/native authorities.
+
+Foreign-tool fixtures retain their explicit command arguments. When those
+arguments are omitted, the test-only environment can supply the required
+paths:
+
+| Fixture input | Environment value |
+| --- | --- |
+| Cross-capable Clang | `VIX_CLI_TEST_FOREIGN_CLANG` |
+| Apple linker / archiver | `VIX_CLI_TEST_APPLE_LINKER`, `VIX_CLI_TEST_APPLE_ARCHIVER` |
+| WASI linker / archiver | `VIX_CLI_TEST_WASM_LINKER`, `VIX_CLI_TEST_WASI_ARCHIVER` |
+| Cross C++, C, archiver, host C++ | `VIX_CLI_TEST_CROSS_CXX`, `VIX_CLI_TEST_CROSS_C`, `VIX_CLI_TEST_CROSS_AR`, `VIX_CLI_TEST_HOST_CXX` |
+| NDK prebuilt toolchain directory | `VIX_CLI_TEST_ANDROID_TOOLCHAIN` |
+
+Missing configuration returns 77, meaning **not run**, rather than qualifying
+a backend. Explicit arguments take precedence and still undergo the original
+fixture and Engine validation. Configuration presence is not evidence of tool
+compatibility. These bindings do not discover, install or download tools, and
+cross-compiled artifacts do not establish execution on the target platform.
 
 ## License
 

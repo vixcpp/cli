@@ -8,6 +8,11 @@ import sys
 import tempfile
 import unittest
 
+from QualificationTools import require_tool_inputs
+
+if len(sys.argv) == 2:
+    sys.argv.extend(require_tool_inputs([('VIX_CLI_TEST_FOREIGN_CLANG', None)]))
+
 VIX, CLANG = (str(Path(sys.argv.pop(1)).resolve()) for _ in range(2))
 
 

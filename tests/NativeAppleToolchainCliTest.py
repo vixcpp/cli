@@ -11,6 +11,11 @@ import sys
 import tempfile
 import unittest
 
+from QualificationTools import require_tool_inputs
+
+if len(sys.argv) == 2:
+    sys.argv.extend(require_tool_inputs([('VIX_CLI_TEST_FOREIGN_CLANG', None), ('VIX_CLI_TEST_APPLE_LINKER', None), ('VIX_CLI_TEST_APPLE_ARCHIVER', None)]))
+
 VIX, CLANG, LINKER, ARCHIVER = (str(Path(sys.argv.pop(1)).absolute()) for _ in range(4))
 
 

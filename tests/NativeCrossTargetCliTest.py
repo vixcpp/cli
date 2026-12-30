@@ -9,6 +9,11 @@ import sys
 import tempfile
 import unittest
 
+from QualificationTools import require_tool_inputs
+
+if len(sys.argv) == 2:
+    sys.argv.extend(require_tool_inputs([('VIX_CLI_TEST_CROSS_CXX', None), ('VIX_CLI_TEST_CROSS_C', None), ('VIX_CLI_TEST_CROSS_AR', None), ('VIX_CLI_TEST_HOST_CXX', None)]))
+
 VIX, CROSS_CXX, CROSS_C, CROSS_AR, HOST_CXX = (str(Path(sys.argv.pop(1)).resolve()) for _ in range(5))
 
 

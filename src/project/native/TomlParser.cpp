@@ -153,6 +153,20 @@ namespace vix::cli::project::native
           if (options.warningsAsErrors) group.insert_or_assign("warnings-as-errors", *options.warningsAsErrors);
           if (options.warnings) group.insert_or_assign("warnings", *options.warnings == NativeWarningMode::strict ?
               "strict" : *options.warnings == NativeWarningMode::omit ? "omit" : "default");
+          if (!options.gnuWarningOptions.empty() || !options.msvcWarningOptions.empty())
+          {
+            if (!group.contains("warning-options")) group.insert("warning-options", toml::table{});
+            auto &warnings = *group.get("warning-options")->as_table();
+            for (const auto &[dialect, values] : {std::pair{"gnu", &options.gnuWarningOptions}, std::pair{"msvc", &options.msvcWarningOptions}})
+              if (!values->empty())
+              {
+                if (!warnings.contains(dialect)) warnings.insert(dialect, toml::array{});
+                auto &combined = *warnings.get(dialect)->as_array();
+                for (const auto &value : *values)
+                  if (std::none_of(combined.begin(), combined.end(), [&](const auto &entry) { return entry.template value<std::string>() == value; }))
+                    combined.push_back(value);
+              }
+          }
         }
         item.insert("compile", std::move(compile));
       }
@@ -168,7 +182,7 @@ namespace vix::cli::project::native
         }
         item.insert("system", std::move(system));
       }
-      if (!target.includes.empty())
+      for (const bool system : {false, true})
       {
         toml::table visibility;
         for (const auto access : {UsageVisibility::private_, UsageVisibility::public_, UsageVisibility::interface_})
@@ -176,14 +190,14 @@ namespace vix::cli::project::native
           std::vector<std::string> paths;
           bool declared = false;
           for (const auto &include : target.includes)
-            if (include.visibility == access)
+            if (include.visibility == access && include.system == system)
             {
               declared = true;
               paths.insert(paths.end(), include.paths.begin(), include.paths.end());
             }
           if (declared) visibility.insert(visibility_name(access), string_array(paths));
         }
-        item.insert("includes", std::move(visibility));
+        if (!visibility.empty()) item.insert(system ? "system-includes" : "includes", std::move(visibility));
       }
       if (!target.definitions.empty())
       {

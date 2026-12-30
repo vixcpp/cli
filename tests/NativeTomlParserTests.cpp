@@ -749,4 +749,35 @@ compile={public={exceptions=false}}
   assert(androidRoundTrip.valid() && androidRoundTrip.value->targets.front().sourceGroups.front().minimumAndroidApi == 21 &&
       androidRoundTrip.value->targets.front().platformRequirements.front().minimumAndroidApi == 21);
 
+  const auto classified = parse_native_manifest_text(R"(format=2
+[project]
+name="classified-includes"
+[[targets]]
+name="app"
+kind="executable"
+sources=["main.cpp"]
+includes={private=["owned"]}
+system-includes={private=["vendor"]}
+compile={private={warning-options={gnu=["-Wundef"],msvc=["/we4242"]}}}
+)");
+  assert(classified.valid());
+  const auto classifiedText = serialize_native_manifest(*classified.value);
+  assert(classifiedText.valid());
+  const auto classifiedAgain = parse_native_manifest_text(*classifiedText.text);
+  assert(classifiedAgain.valid() && classifiedAgain.value->targets.front().includes.size() == 2);
+  assert(!classifiedAgain.value->targets.front().includes.front().system && classifiedAgain.value->targets.front().includes.back().system);
+  assert(classifiedAgain.value->targets.front().compileRequirements.front().options == classified.value->targets.front().compileRequirements.front().options);
+  const auto classifiedStable = serialize_native_manifest(*classifiedAgain.value);
+  assert(classifiedStable.valid() && classifiedStable.text == classifiedText.text);
+  auto combinedClassifications = *classified.value;
+  auto extraWarning = combinedClassifications.targets.front().compileRequirements.front();
+  extraWarning.options.gnuWarningOptions = {"-Wshadow"};
+  combinedClassifications.targets.front().compileRequirements.push_back(extraWarning);
+  const auto combinedText = serialize_native_manifest(combinedClassifications);
+  assert(combinedText.valid());
+  const auto combinedAgain = parse_native_manifest_text(*combinedText.text);
+  assert(combinedAgain.valid() && combinedAgain.value->targets.front().compileRequirements.front().options.gnuWarningOptions ==
+      std::vector<std::string>({"-Wundef", "-Wshadow"}) &&
+      combinedAgain.value->targets.front().compileRequirements.front().options.msvcWarningOptions == std::vector<std::string>({"/we4242"}));
+
 }

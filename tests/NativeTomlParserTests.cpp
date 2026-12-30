@@ -804,4 +804,18 @@ when={os=["android"],triple=["aarch64-linux-android21"],android-api-min=21}
   const auto importsStable = serialize_native_manifest(*importsAgain.value);
   assert(importsStable.valid() && importsStable.text == importsText.text);
 
+  auto systemProject = *platformImports.value;
+  systemProject.targets.front().systemRequirements = {{UsageVisibility::public_, SystemRequirementKind::dynamic_loader},
+      {UsageVisibility::public_, SystemRequirementKind::windows_user}, {UsageVisibility::public_, SystemRequirementKind::windows_gdi}};
+  const auto systemText = serialize_native_manifest(systemProject);
+  assert(systemText.valid());
+  const auto systemAgain = parse_native_manifest_text(*systemText.text);
+  assert(systemAgain.valid());
+  const auto &newSystem = systemAgain.value->targets.front().systemRequirements;
+  const auto &oldSystem = systemProject.targets.front().systemRequirements;
+  assert(newSystem.size() == oldSystem.size());
+  for (std::size_t index = 0; index < oldSystem.size(); ++index)
+    assert(newSystem[index].kind == oldSystem[index].kind && newSystem[index].visibility == oldSystem[index].visibility &&
+        newSystem[index].name == oldSystem[index].name);
+
 }

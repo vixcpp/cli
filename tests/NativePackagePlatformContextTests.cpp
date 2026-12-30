@@ -47,6 +47,17 @@ int main()
     Root temporary;
     const auto root = temporary.path / "app", package = temporary.path / "package";
     write(root / "main.cpp", "int main(){return 0;}\n");
+    const auto systemProject = n::parse_native_manifest_text("format=2\n[project]\nname='system-bridge'\n"
+        "[[targets]]\nname='app'\nkind='executable'\nsources=['main.cpp']\nsystem={private=['dynamic-loader']}\n");
+    require(systemProject.valid(), "system bridge fixture rejected");
+    n::Lockfile systemLock;
+    systemLock.rootRequirementsDigest = n::project_requirements_digest(*systemProject.value);
+    const auto systemBridge = n::generate_package_build_graph(*systemProject.value, root, systemLock, {});
+    require(systemBridge.valid() && systemBridge.cmakeLists &&
+        systemBridge.cmakeLists->find("target_link_libraries(app PRIVATE ${CMAKE_DL_LIBS})") != std::string::npos &&
+        systemBridge.cmakeLists->find("A dynamic-loader system capability requires Linux, macOS or Android") != std::string::npos &&
+        systemBridge.cmakeLists->find("A Windows system capability") == std::string::npos,
+        "CMake bridge lost target-owned dynamic loader discovery or classified it as Windows");
     const auto project = n::parse_native_manifest_text(R"(format=2
 [project]
 name="consumer"

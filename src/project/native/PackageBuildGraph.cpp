@@ -259,6 +259,11 @@ namespace vix::cli::project::native
         else if (requirement.kind == SystemRequirementKind::math)
           out << "if (UNIX)\n  target_link_libraries(" << generatedName << " " << visibility_name(requirement.visibility)
               << " m)\nendif()\n";
+        else if (requirement.kind == SystemRequirementKind::dynamic_loader)
+          out << "if (NOT CMAKE_SYSTEM_NAME MATCHES \"^(Linux|Darwin|Android)$\")\n"
+              << "  message(FATAL_ERROR \"A dynamic-loader system capability requires Linux, macOS or Android\")\nendif()\n"
+              << "if (CMAKE_DL_LIBS)\n  target_link_libraries(" << generatedName << " " << visibility_name(requirement.visibility)
+              << " ${CMAKE_DL_LIBS})\nendif()\n";
         else if (requirement.kind == SystemRequirementKind::apple_framework)
           out << "if (NOT APPLE)\n  message(FATAL_ERROR \"A framework system capability requires a macOS target\")\nendif()\n"
               << "target_link_libraries(" << generatedName << " " << visibility_name(requirement.visibility)

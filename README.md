@@ -237,6 +237,27 @@ cmake --build build
 
 For the full platform build, configure and build from the repository root instead.
 
+The source workspace also provides native targets. From the repository root,
+use a separately built Seed and an explicitly prepared OpenSSL prefix at
+`third_party/openssl/local`. Its headers and static libraries must match the
+target platform and the provider declared in `third_party/openssl/vix.toml`;
+the manifest does not acquire or build OpenSSL automatically:
+
+```sh
+vix-seed . --profile release --jobs 2 --target cli::cli
+vix-seed . --profile release --jobs 2 --target cli::installer
+vix-seed . --profile release --jobs 2 --target cli::release-tool
+```
+
+These targets build the checkout's declared libraries and share distribution
+sources. On Linux, the CLI's UBSan report hook is built beside the executable
+without being linked into it. The source-build installer is deliberately
+unprovisioned: `--validate-provisioning` reports its missing release authority
+and source configuration. Preparing a provisioned distribution remains a
+separate release operation. Native development builds report the CLI's `dev`
+version fallback. CMake remains
+available during the native build transition.
+
 ## License
 
 MIT. See [`LICENSE`](../../LICENSE).

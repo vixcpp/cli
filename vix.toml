@@ -1,0 +1,307 @@
+format = 2
+
+[project]
+name = "vix-cli"
+cxx-standard = "c++20"
+
+[[targets]]
+name = "distribution-model"
+kind = "static"
+default-build = false
+output-name = "vix_distribution_model"
+sources = [
+  "src/distribution/Distribution.cpp",
+  "src/project/native/CanonicalHash.cpp",
+  "src/project/native/Validation.cpp",
+  "src/util/Semver.cpp",
+]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "crypto"
+target = "crypto"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "zlib"
+target = "zlib"
+visibility = "private"
+
+[[targets]]
+name = "distribution-runtime"
+kind = "static"
+default-build = false
+output-name = "vix_distribution_runtime"
+sources = [
+  "src/distribution/Runtime.cpp",
+  "src/diagnostics/Presentation.cpp",
+]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+uses = { private = ["distribution-model"] }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "requests"
+target = "requests"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "zlib"
+target = "zlib"
+visibility = "private"
+
+[[targets]]
+name = "ubsan-report-hook"
+kind = "shared"
+default-build = false
+output-name = "vix-ubsan-report-hook"
+sources = [
+]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+library-prefix = ""
+
+[[targets.source-groups]]
+when = { os = ["linux"] }
+sources = ["src/diagnostics/UbsanReportHook.cpp"]
+
+[[targets]]
+name = "cli"
+kind = "executable"
+default-build = true
+output-name = "vix"
+sources = [
+  "src/CLI.cpp",
+  "src/ErrorHandler.cpp",
+  "src/build/BuildGraphExecutorAdapter.cpp",
+  "src/build/BuildLiveProcess.cpp",
+  "src/build/BuildLiveRenderer.cpp",
+  "src/build/BuildLiveSession.cpp",
+  "src/build/BuildOutputParser.cpp",
+  "src/build/BuildStyle.cpp",
+  "src/build/BuildTaskProcessExecutor.cpp",
+  "src/build/ElfDynamicInfo.cpp",
+  "src/build/StandaloneArtifactPublication.cpp",
+  "src/cmake/CMakeBuild.cpp",
+  "src/commands/AddCommand.cpp",
+  "src/commands/BuildCommand.cpp",
+  "src/commands/DevCommand.cpp",
+  "src/commands/Dispatch.cpp",
+  "src/commands/FmtCommand.cpp",
+  "src/commands/InitCommand.cpp",
+  "src/commands/InstallCommand.cpp",
+  "src/commands/NewCommand.cpp",
+  "src/commands/PublishCommand.cpp",
+  "src/commands/RemoveCommand.cpp",
+  "src/commands/RunCommand.cpp",
+  "src/commands/TestsCommand.cpp",
+  "src/commands/UpdateCommand.cpp",
+  "src/commands/UpgradeCommand.cpp",
+  "src/commands/fmt/FormatFiles.cpp",
+  "src/commands/fmt/FormatReplacements.cpp",
+  "src/commands/fmt/FormatStorage.cpp",
+  "src/commands/helpers/ProcessHelpers.cpp",
+  "src/commands/helpers/TextHelpers.cpp",
+  "src/commands/new/Creation.cpp",
+  "src/commands/new/NewGenerator.cpp",
+  "src/commands/run/RunDetail.cpp",
+  "src/commands/run/RunFlow.cpp",
+  "src/commands/run/RunProcess.cpp",
+  "src/commands/run/RunScript.cpp",
+  "src/commands/run/RunScriptHelpers.cpp",
+  "src/commands/run/detail/DirectScriptRunner.cpp",
+  "src/commands/run/detail/RunnableExecutableResolver.cpp",
+  "src/commands/run/detail/ScriptCMake.cpp",
+  "src/commands/run/detail/ScriptProbe.cpp",
+  "src/commands/tests/TestsFlow.cpp",
+  "src/diagnostics/CompilerRulePresentation.cpp",
+  "src/diagnostics/IssueAdapters.cpp",
+  "src/diagnostics/SanitizerEvidence.cpp",
+  "src/errors/CodeFrame.cpp",
+  "src/errors/RawLogDetectors.cpp",
+  "src/errors/build/BuildErrorDetectors.cpp",
+  "src/errors/build/CMakeBuildErrors.cpp",
+  "src/main.cpp",
+  "src/plugins/Managed.cpp",
+  "src/process/Process_posix.cpp",
+  "src/process/Process_win.cpp",
+  "src/project/ProjectDiscovery.cpp",
+  "src/project/TargetSelection.cpp",
+  "src/project/TestSelection.cpp",
+  "src/project/cmake/CMakeBuildState.cpp",
+  "src/project/cmake/CMakeFileApi.cpp",
+  "src/project/cmake/CMakeProjectAdapter.cpp",
+  "src/project/cmake/CTestDiscovery.cpp",
+  "src/project/cmake/CTestExecution.cpp",
+  "src/project/cmake/ExternalConfigurePreset.cpp",
+  "src/project/native/FilesystemMetadataStorage.cpp",
+  "src/project/native/FilesystemPackageContentStore.cpp",
+  "src/project/native/GitPackageContentSource.cpp",
+  "src/project/native/GitPackageMetadataSource.cpp",
+  "src/project/native/Lockfile.cpp",
+  "src/project/native/MetadataAcquisition.cpp",
+  "src/project/native/MetadataStorage.cpp",
+  "src/project/native/NativeBuildPlanner.cpp",
+  "src/project/native/NativeBuildState.cpp",
+  "src/project/native/NativeDependencyMutation.cpp",
+  "src/project/native/NativeDevelopmentRuntime.cpp",
+  "src/project/native/NativePackageInstall.cpp",
+  "src/project/native/NativePackageInstallCommand.cpp",
+  "src/project/native/PackageBuildGraph.cpp",
+  "src/project/native/PackageCommandRuntime.cpp",
+  "src/project/native/PackageContentAcquisition.cpp",
+  "src/project/native/PackageContentDigest.cpp",
+  "src/project/native/PackageContentStore.cpp",
+  "src/project/native/PackageMaterialization.cpp",
+  "src/project/native/PackagePublication.cpp",
+  "src/project/native/ProjectLockState.cpp",
+  "src/project/native/RegistryAuthority.cpp",
+  "src/project/native/RegistryContentTransport.cpp",
+  "src/project/native/RegistryDirectory.cpp",
+  "src/project/native/RegistryMetadataSource.cpp",
+  "src/project/native/RegistrySnapshotState.cpp",
+  "src/project/native/ResolutionCatalog.cpp",
+  "src/project/native/Resolver.cpp",
+  "src/project/native/SdkUsage.cpp",
+  "src/project/native/TomlParser.cpp",
+  "src/util/Fs.cpp",
+  "src/util/Hash.cpp",
+  "src/util/ProjectMutation.cpp",
+]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+uses = { private = ["distribution-model", "distribution-runtime"] }
+
+artifact-uses = [{ target = "ubsan-report-hook", when = { os = ["linux"] } }]
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "core"
+target = "core"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "requests"
+target = "requests"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "crypto"
+target = "crypto"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "log"
+target = "log"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "zlib"
+target = "zlib"
+visibility = "private"
+
+[[targets.platform-requirements]]
+when = { os = ["windows"] }
+system = { private = ["advapi32"] }
+
+[[targets]]
+name = "installer"
+kind = "executable"
+default-build = false
+output-name = "vix-installer"
+sources = [
+  "tools/vix-installer/main.cpp",
+]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+uses = { private = ["distribution-model", "distribution-runtime"] }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "engine"
+target = "diagnostics"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "requests"
+target = "requests"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "crypto"
+target = "crypto"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "zlib"
+target = "zlib"
+visibility = "private"
+
+# Unprovisioned source-build installer: no release authority is embedded.
+[[targets.configured-headers]]
+input = "tools/vix-installer/vix_installer_provisioned.hpp.in"
+output = "vix_installer_provisioned.hpp"
+visibility = "private"
+values = { VIX_INSTALLER_TRUST_HEX = "", VIX_INSTALLER_SOURCE_HEX = "" }
+
+[[targets]]
+name = "release-tool"
+kind = "executable"
+default-build = false
+output-name = "vix-release-tool"
+sources = [
+  "tools/vix-release/main.cpp",
+]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+uses = { private = ["distribution-model"] }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "crypto"
+target = "crypto"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "zlib"
+target = "zlib"
+visibility = "private"

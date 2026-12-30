@@ -818,4 +818,18 @@ when={os=["android"],triple=["aarch64-linux-android21"],android-api-min=21}
     assert(newSystem[index].kind == oldSystem[index].kind && newSystem[index].visibility == oldSystem[index].visibility &&
         newSystem[index].name == oldSystem[index].name);
 
+  auto excludedProject = systemProject;
+  excludedProject.features = {{"backend"}};
+  NativeTarget fallback;
+  fallback.name = "fallback"; fallback.kind = TargetKind::interface_library;
+  excludedProject.targets.front().featureUses = {{UsageVisibility::public_, "fallback", {}, {"backend"}}};
+  excludedProject.targets.push_back(fallback);
+  const auto excludedText = serialize_native_manifest(excludedProject);
+  assert(excludedText.valid());
+  const auto excludedAgain = parse_native_manifest_text(*excludedText.text);
+  assert(excludedAgain.valid() && excludedAgain.value->targets.front().featureUses.front().requiresFeatures.empty() &&
+      excludedAgain.value->targets.front().featureUses.front().excludesFeatures == std::vector<std::string>{"backend"});
+  const auto excludedStable = serialize_native_manifest(*excludedAgain.value);
+  assert(excludedStable.valid() && excludedStable.text == excludedText.text);
+
 }

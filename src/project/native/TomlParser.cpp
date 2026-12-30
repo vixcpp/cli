@@ -344,7 +344,8 @@ namespace vix::cli::project::native
             toml::table value;
             value.insert("target", use.target);
             value.insert("visibility", visibility_name(use.visibility));
-            value.insert("requires-features", string_array(use.requiresFeatures));
+            if (!use.requiresFeatures.empty()) value.insert("requires-features", string_array(use.requiresFeatures));
+            if (!use.excludesFeatures.empty()) value.insert("excludes-features", string_array(use.excludesFeatures));
             uses.push_back(std::move(value));
           }
           item.insert("feature-uses", std::move(uses));

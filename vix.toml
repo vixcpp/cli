@@ -2617,3 +2617,59 @@ environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 timeout-ms = 120000
 arguments = ["--signer", "--sanitizers"]
 artifact-arguments = [{position = 1, target = "registry-reference-signer"}]
+
+[[tests]]
+name = "tests-target-migration-compatibility"
+target = "cli"
+runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/TestsTargetMigrationTest.cmake", "--executable-variable", "VIX_CLI_EXECUTABLE"]
+arguments = ["--input", "VIX_P7_FIXTURE_SOURCE=tests/fixtures/project_ctest_execution", "--input", "VIX_P7_FAILURE_FIXTURE_SOURCE=tests/fixtures/project_ctest_failure"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+
+[[tests]]
+name = "build-target-migration-compatibility"
+target = "cli"
+runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/BuildTargetMigrationTest.cmake", "--executable-variable", "VIX_CLI_EXECUTABLE"]
+arguments = ["--input", "VIX_P5_FIXTURE_SOURCE=tests/fixtures/project_file_api"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+
+[[tests]]
+name = "run-target-migration-compatibility"
+target = "cli"
+runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/RunTargetMigrationTest.cmake", "--executable-variable", "VIX_CLI_EXECUTABLE"]
+arguments = ["--input", "VIX_P6_FIXTURE_SOURCE=tests/fixtures/project_file_api"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+
+[[tests]]
+name = "argument-diagnostics-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/ArgumentDiagnosticsTest.cmake", "--executable-variable", "VIX_BIN"]
+arguments = []
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+
+[[tests]]
+name = "release-spec-signing-workflow"
+target = "release-tool"
+runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/ReleaseSpecSigningTest.cmake", "--executable-variable", "VIX_RELEASE_TOOL"]
+arguments = []
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+
+[[tests]]
+name = "diagnostic-presentation-boundary-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/DiagnosticPresentationBoundary.cmake", "--executable-variable", "VIX_BIN"]
+arguments = ["--input", "CLI_SOURCE_DIR=.", "--input", "ENGINE_SOURCE_DIR=../engine"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+
+[[tests]]
+name = "diagnostic-catalog-coverage-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/DiagnosticCatalogCoverage.cmake", "--executable-variable", "VIX_BIN"]
+arguments = ["--input", "CLI_SOURCE_DIR=.", "--input", "ENGINE_SOURCE_DIR=../engine"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }

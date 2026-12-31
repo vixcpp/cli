@@ -119,19 +119,26 @@ namespace
   {
     std::optional<std::string> active{"2.3.0"};
     bool failActivation{false};
+    bool mutateBeforeFailure{false};
+    bool failRollback{false};
     int activations{0};
     int rollbacks{0};
     Result<std::optional<std::string>> current_version() override { return {active, {}}; }
     Result<Unit> activate(const std::string &version) override
     {
       ++activations;
-      if (failActivation) return {{}, Error{ErrorCode::activation_failed, "injected"}};
+      if (failActivation)
+      {
+        if (mutateBeforeFailure) active = version;
+        return {{}, Error{ErrorCode::activation_failed, "injected"}};
+      }
       active = version;
       return {Unit{}, {}};
     }
     Result<Unit> rollback(const std::optional<std::string> &version) override
     {
       ++rollbacks;
+      if (failRollback) return {{}, Error{ErrorCode::rollback_failed, "injected"}};
       active = version;
       return {Unit{}, {}};
     }
@@ -140,11 +147,13 @@ namespace
   struct FakeExposure final : ExecutableExposure
   {
     int calls{0};
+    bool fail{false};
     fs::path received;
     Result<Unit> expose(const fs::path &, const fs::path &activeExecutable) override
     {
       ++calls;
       received = activeExecutable;
+      if (fail) return {{}, Error{ErrorCode::executable_exposure_failed, "injected"}};
       return {Unit{}, {}};
     }
   };
@@ -393,6 +402,118 @@ namespace
     return path;
   }
 
+#if !defined(_WIN32)
+  int run_installer_transaction_tests()
+  {
+    const auto require = [](bool condition, const char *message)
+    { if (!condition) throw std::runtime_error(message); };
+    const auto host = parse_host_platform("x86_64-linux-gnu");
+    require(host.valid(), "cannot prepare installer host fixture");
+    constexpr auto payload = "archive-bytes";
+    {
+      const auto root = make_root("installer-replacement");
+      const auto trust = trusted_release_store(root);
+      FakeSource source; source.value = signed_fixture(payload);
+      FakeFetcher fetcher; FakeExtractor extractor; FakeActivator activator; FakeExposure exposure;
+      activator.active.reset();
+      ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
+      const auto path = root / "bin/vix";
+      const auto first = installer.install(root, trust, path, *host.value);
+      require(first.valid() && first.value->version == "2.4.0", "first managed installation failed");
+      const auto again = installer.install(root, trust, path, *host.value);
+      require(again.valid() && again.value->version == "2.4.0" && fetcher.calls == 1 && extractor.calls == 1 &&
+          activator.activations == 1, "reinstalling the signed current version repeated work");
+      source.value = signed_fixture(payload, "current", {}, {2, 5, 0, {}});
+      const auto replaced = installer.install(root, trust, path, *host.value);
+      require(replaced.valid() && replaced.value->version == "2.5.0" && activator.active == "2.5.0" &&
+          fs::is_regular_file(root / "versions/2.4.0/bin/vix") && fs::is_regular_file(root / "versions/2.5.0/bin/vix"),
+          "official installer did not safely replace the existing managed version");
+      source.value = signed_fixture(payload, "current", {}, {2, 6, 0, {}});
+      fetcher.bytes = "changed untrusted download";
+      const auto corrupt = installer.install(root, trust, path, *host.value);
+      require(!corrupt.valid() && corrupt.error->code == ErrorCode::artifact_digest_mismatch &&
+          activator.active == "2.5.0" && !fs::exists(root / "versions/2.6.0"),
+          "failed replacement damaged or certified a working installation");
+      fetcher.bytes = payload;
+      const auto recovered = installer.install(root, trust, path, *host.value);
+      require(recovered.valid() && recovered.value->version == "2.6.0", "replacement did not recover after corrupt input");
+      const auto count = source.calls;
+      const auto channel = installer.install(root, trust, path, *host.value, "beta");
+      require(!channel.valid() && channel.error->code == ErrorCode::channel_mismatch && source.calls == count,
+          "installer silently changed the selected release channel");
+    }
+    {
+      const auto root = make_root("installer-external-owner");
+      const auto trust = trusted_release_store(root);
+      write_receipt(root, InstallKind::external);
+      FakeSource source; FakeFetcher fetcher; FakeExtractor extractor; FakeActivator activator; FakeExposure exposure;
+      ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
+      const auto rejected = installer.install(root, trust, root / "bin/vix", *host.value);
+      require(!rejected.valid() && rejected.error->code == ErrorCode::externally_managed &&
+          source.calls == 0 && fetcher.calls == 0 && exposure.calls == 0 && activator.activations == 0,
+          "official installer overwrote or downloaded over an externally managed installation");
+    }
+    for (const auto *failure : {"activation", "exposure", "receipt"})
+    {
+      const auto root = make_root(std::string{"installer-failure-"} + failure);
+      const auto trust = trusted_release_store(root);
+      FakeSource source; source.value = signed_fixture(payload);
+      FakeFetcher fetcher; FakeExtractor extractor; FakeActivator activator; FakeExposure exposure;
+      activator.active.reset();
+      const std::string_view kind{failure};
+      activator.failActivation = kind == "activation";
+      activator.mutateBeforeFailure = true;
+      exposure.fail = kind == "exposure";
+      const auto outside = make_root("receipt-failure-outside") / "preserved";
+      if (kind == "receipt")
+      {
+        std::ofstream(outside) << "leave intact";
+        fs::create_symlink(outside, root / "install.toml.next");
+      }
+      ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
+      const auto result = installer.install(root, trust, root / "bin/vix", *host.value);
+      const auto expected = kind == "exposure" ? ErrorCode::executable_exposure_failed : ErrorCode::activation_failed;
+      require(!result.valid() && result.error->code == expected && activator.rollbacks == 1 && !activator.active &&
+          !fs::exists(root / "install.toml") && !fs::exists(root / "versions/2.4.0"),
+          "failed first installation left a certified or active partial version");
+      if (kind == "receipt")
+      {
+        std::ifstream input(outside); std::string text; std::getline(input, text);
+        require(text == "leave intact", "receipt publication followed a pre-existing staging symlink");
+        fs::remove(root / "install.toml.next");
+      }
+      activator.failActivation = false; exposure.fail = false;
+      require(installer.install(root, trust, root / "bin/vix", *host.value).valid(),
+          "first installation did not recover after a deterministic failure");
+    }
+    {
+      const auto root = make_root("installer-concurrent");
+      const auto trust = trusted_release_store(root);
+      FakeSource source; source.value = signed_fixture(payload);
+      FakeFetcher fetcher; FakeExtractor extractor; FakeActivator activator; FakeExposure exposure;
+      activator.active.reset();
+      std::array<Result<BootstrapOutcome>, 2> results;
+      std::array<std::exception_ptr, 2> errors;
+      std::barrier start{3};
+      const auto run = [&](unsigned index)
+      {
+        start.arrive_and_wait();
+        try
+        {
+          ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
+          results[index] = installer.install(root, trust, root / "bin/vix", *host.value);
+        }
+        catch (...) { errors[index] = std::current_exception(); }
+      };
+      std::thread first{run, 0}, second{run, 1};
+      start.arrive_and_wait(); first.join(); second.join();
+      for (const auto &error : errors) if (error) std::rethrow_exception(error);
+      require(results[0].valid() && results[1].valid() && fetcher.calls == 1 && extractor.calls == 1 &&
+          activator.activations == 1, "concurrent first installers duplicated or raced the publication transaction");
+    }
+    return 0;
+  }
+
   int run_real_distribution_bootstrap(int argc, char **argv)
   {
     if (argc != 6)
@@ -424,6 +545,7 @@ namespace
     std::cout << result.value->version << '\n';
     return 0;
   }
+#endif
 }
 
 int main(int argc, char **argv)
@@ -431,6 +553,8 @@ int main(int argc, char **argv)
   if (argc == 2 && std::string_view{argv[1]} == "--verified-byte-input")
     return run_verified_archive_input_tests();
 #if !defined(_WIN32)
+  if (argc == 2 && std::string_view{argv[1]} == "--installer-transactions")
+    return run_installer_transaction_tests();
   if (argc > 1 && std::string_view{argv[1]} == "--real-distribution-bootstrap")
     return run_real_distribution_bootstrap(argc, argv);
 #endif
@@ -755,7 +879,7 @@ int main(int argc, char **argv)
     const auto root = make_root("unsafe-upgrade-lock");
     const auto receipt = write_receipt(root);
     const auto trust = write_trust(root);
-    const auto outside = root.parent_path() / (root.filename().string() + "-outside");
+    const auto outside = make_root("external-evidence") / "leave-intact";
     std::ofstream(outside, std::ios::binary) << "leave intact";
     fs::create_symlink(outside, root / "upgrade.lock");
     FakeSource source;
@@ -775,7 +899,7 @@ int main(int argc, char **argv)
     const auto root = make_root("unsafe-receipt-staging");
     const auto receipt = write_receipt(root);
     const auto trust = write_trust(root);
-    const auto outside = root.parent_path() / (root.filename().string() + "-outside");
+    const auto outside = make_root("external-evidence") / "leave-intact";
     std::ofstream(outside, std::ios::binary) << "leave intact";
     fs::create_symlink(outside, root / "install.toml.next");
     FakeSource source;
@@ -794,9 +918,8 @@ int main(int argc, char **argv)
 
 #if !defined(_WIN32)
   {
-    const auto root = fs::temp_directory_path() / "vix-dist-bootstrap-invalid-host";
+    const auto root = make_root("vix-dist-bootstrap-invalid-host");
     std::error_code ec;
-    fs::remove_all(root, ec);
     fs::create_directories(root, ec);
     const auto trust = trusted_release_store(root);
     FakeSource source;
@@ -813,9 +936,8 @@ int main(int argc, char **argv)
   }
 
   {
-    const auto root = fs::temp_directory_path() / "vix-dist-bootstrap-success";
+    const auto root = make_root("vix-dist-bootstrap-success");
     std::error_code ec;
-    fs::remove_all(root, ec);
     fs::create_directories(root, ec);
     const auto trust = trusted_release_store(root);
     FakeSource source;
@@ -850,9 +972,8 @@ int main(int argc, char **argv)
   }
 
   {
-    const auto root = fs::temp_directory_path() / "vix-dist-bootstrap-reject";
+    const auto root = make_root("vix-dist-bootstrap-reject");
     std::error_code ec;
-    fs::remove_all(root, ec);
     fs::create_directories(root, ec);
     const auto trust = trusted_release_store(root);
     FakeSource source;
@@ -871,9 +992,8 @@ int main(int argc, char **argv)
   }
 
   {
-    const auto root = fs::temp_directory_path() / "vix-dist-bootstrap-invalid-signature";
+    const auto root = make_root("vix-dist-bootstrap-invalid-signature");
     std::error_code ec;
-    fs::remove_all(root, ec);
     fs::create_directories(root, ec);
     const auto trust = trusted_release_store(root);
     FakeSource source;
@@ -891,9 +1011,8 @@ int main(int argc, char **argv)
   }
 
   {
-    const auto root = fs::temp_directory_path() / "vix-dist-bootstrap-existing";
+    const auto root = make_root("vix-dist-bootstrap-existing");
     std::error_code ec;
-    fs::remove_all(root, ec);
     fs::create_directories(root / "home" / "versions" / "2.3.0", ec);
     const auto trust = trusted_release_store(root);
     FakeSource source;
@@ -913,9 +1032,8 @@ int main(int argc, char **argv)
   }
 
   {
-    const auto root = fs::temp_directory_path() / "vix-dist-bootstrap-host-digest";
+    const auto root = make_root("vix-dist-bootstrap-host-digest");
     std::error_code ec;
-    fs::remove_all(root, ec);
     fs::create_directories(root, ec);
     const auto trust = trusted_release_store(root);
     FakeSource source;
@@ -940,9 +1058,8 @@ int main(int argc, char **argv)
   }
 
   {
-    const auto root = fs::temp_directory_path() / "vix-dist-bootstrap-unsafe";
+    const auto root = make_root("vix-dist-bootstrap-unsafe");
     std::error_code ec;
-    fs::remove_all(root, ec);
     fs::create_directories(root, ec);
     const auto trust = trusted_release_store(root);
     FakeSource source;
@@ -961,9 +1078,8 @@ int main(int argc, char **argv)
   }
 
   {
-    const auto root = fs::temp_directory_path() / "vix-dist-bootstrap-upgrade";
+    const auto root = make_root("vix-dist-bootstrap-upgrade");
     std::error_code ec;
-    fs::remove_all(root, ec);
     fs::create_directories(root, ec);
     const auto trustPath = write_trust(root);
     const auto trust = load_release_trust_store(trustPath);
@@ -1052,9 +1168,8 @@ int main(int argc, char **argv)
   }
 #if !defined(_WIN32)
   {
-    const auto root = fs::temp_directory_path() / "vix managed activation with spaces";
+    const auto root = make_root("vix managed activation with spaces");
     std::error_code ec;
-    fs::remove_all(root, ec);
     fs::create_directories(root / "versions" / "2.3.0", ec);
     fs::create_directories(root / "versions" / "2.4.0", ec);
     assert(!ec);

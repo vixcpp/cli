@@ -42,7 +42,7 @@ namespace vix::cli::distribution
       return {code, std::move(message)};
     }
 
-    class UpgradeLock
+    class InstallationLock
     {
 #ifdef _WIN32
       HANDLE handle_{INVALID_HANDLE_VALUE};
@@ -51,8 +51,9 @@ namespace vix::cli::distribution
       int fd_{-1};
 #endif
     public:
-      explicit UpgradeLock(const fs::path &root)
+      explicit InstallationLock(const fs::path &root)
       {
+        // Preserve the existing lock locator for cross-version serialization.
         const auto path = root / "upgrade.lock";
         std::error_code ec;
         const auto status = fs::symlink_status(path, ec);
@@ -93,7 +94,7 @@ namespace vix::cli::distribution
         }
 #endif
       }
-      ~UpgradeLock()
+      ~InstallationLock()
       {
 #ifdef _WIN32
         if (handle_ != INVALID_HANDLE_VALUE)
@@ -109,7 +110,7 @@ namespace vix::cli::distribution
         }
 #endif
       }
-      UpgradeLock(const UpgradeLock &) = delete;
+      InstallationLock(const InstallationLock &) = delete;
       bool valid() const
       {
 #ifdef _WIN32
@@ -201,7 +202,8 @@ namespace vix::cli::distribution
       const auto encoded = serialize_install_receipt(receipt);
       if (!encoded.valid())
         return {{}, encoded.error};
-      const fs::path temporary{receiptPath.string() + ".next"};
+      auto temporary = receiptPath;
+      temporary += ".next";
       bool written = true;
 #ifdef _WIN32
       HANDLE output = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
@@ -603,23 +605,49 @@ namespace vix::cli::distribution
     return {{}, fail(ErrorCode::unsupported_activation_platform, "managed bootstrap is not supported on Windows yet")};
 #else
     const auto canonicalHost = parse_host_platform(host.canonical());
-    if (installationRoot.empty() || exposedExecutable.empty() || trustStore.keys.empty() ||
+    if (installationRoot.empty() || !installationRoot.is_absolute() ||
+        installationRoot != installationRoot.lexically_normal() || exposedExecutable.empty() ||
+        !exposedExecutable.is_absolute() || trustStore.keys.empty() ||
         !canonicalHost.valid() || *canonicalHost.value != host || channel.empty())
-      return {{}, fail(ErrorCode::invalid_value, "managed bootstrap inputs are invalid")};
-    auto current = activator_.current_version();
-    if (!current.valid())
-      return {{}, current.error};
-    if (current.value->has_value())
-      return {{}, fail(ErrorCode::already_installed, "a managed Vix installation is already active")};
+      return {{}, fail(ErrorCode::invalid_value, "managed installation inputs are invalid")};
     std::error_code ec;
     const auto rootStatus = fs::symlink_status(installationRoot, ec);
-    if (!ec && fs::is_symlink(rootStatus))
-      return {{}, fail(ErrorCode::staging_failed, "managed installation root must not be a symlink")};
+    if (!ec && fs::exists(rootStatus) && (fs::is_symlink(rootStatus) || !fs::is_directory(rootStatus)))
+      return {{}, fail(ErrorCode::staging_failed, "managed installation root must be a real directory")};
     if (ec != std::errc::no_such_file_or_directory && ec)
       return {{}, fail(ErrorCode::staging_failed, "managed installation root could not be inspected")};
     ec.clear();
-    if (fs::exists(installationRoot / "install.toml", ec) || ec)
-      return {{}, fail(ErrorCode::already_installed, "an installation receipt already exists; bootstrap will not overwrite it")};
+    fs::create_directories(installationRoot, ec);
+    if (ec) return {{}, fail(ErrorCode::staging_failed, "managed installation root could not be created")};
+    std::optional<InstallationLock> installationLock;
+    installationLock.emplace(installationRoot);
+    if (!installationLock->valid())
+      return {{}, fail(ErrorCode::activation_failed, "installation lock is unavailable or unsafe")};
+    const auto receiptStatus = fs::symlink_status(installationRoot / "install.toml", ec);
+    if (ec && ec != std::errc::no_such_file_or_directory)
+      return {{}, fail(ErrorCode::invalid_receipt, "existing installation receipt could not be inspected")};
+    ec.clear();
+    if (fs::exists(receiptStatus))
+    {
+      // The official installer shares the existing verified transaction. It
+      // never launches or extends the experimental public upgrade command.
+      installationLock.reset();
+      UpgradeRuntime transaction{source_, fetcher_, extractor_, activator_};
+      const auto installed = transaction.run_with_trust(installationRoot / "install.toml", {},
+                                                        &trustStore, host, channel);
+      if (!installed.valid()) return {{}, installed.error};
+      if (installed.value->kind == RuntimeOutcomeKind::externally_managed)
+        return {{}, fail(ErrorCode::externally_managed, "this installation belongs to an external manager; use that manager")};
+      if (installed.value->kind == RuntimeOutcomeKind::unmanaged_install || !installed.value->version)
+        return {{}, fail(ErrorCode::unmanaged_install, "the existing receipt does not authorize managed replacement")};
+      const auto exposed = exposure_.expose(installationRoot, installationRoot / "current" / "bin" / "vix");
+      if (!exposed.valid()) return {{}, exposed.error};
+      return {BootstrapOutcome{*installed.value->version, installationRoot, exposedExecutable}, {}};
+    }
+    auto current = activator_.current_version();
+    if (!current.valid()) return {{}, current.error};
+    if (current.value->has_value())
+      return {{}, fail(ErrorCode::already_installed, "an active installation without a valid receipt cannot be overwritten")};
 
     auto signedManifest = source_.fetch(channel);
     if (!signedManifest.valid())
@@ -723,64 +751,47 @@ namespace vix::cli::distribution
       return {{}, fail(ErrorCode::staging_failed, "validated version could not be promoted")};
     }
     const InstallReceipt receipt{1, "current", manifest.version, host, channel, InstallKind::managed, {}, installationRoot.string()};
-    const auto receiptBytes = serialize_install_receipt(receipt);
-    if (!receiptBytes.valid())
-    {
-      fs::remove_all(layout.value->versionRoot, ec);
-      fs::remove_all(staging, ec);
-      return {{}, receiptBytes.error};
-    }
-    const auto receiptTemp = installationRoot / "install.toml.next";
-    if (fs::exists(receiptTemp, ec) || ec)
-    {
-      fs::remove_all(layout.value->versionRoot, ec);
-      fs::remove_all(staging, ec);
-      return {{}, fail(ErrorCode::staging_failed, "temporary installation receipt already exists")};
-    }
-    {
-      std::ofstream output(receiptTemp, std::ios::binary | std::ios::trunc);
-      if (!output)
-      {
-        fs::remove_all(layout.value->versionRoot, ec);
-        fs::remove_all(staging, ec);
-        return {{}, fail(ErrorCode::staging_failed, "managed installation receipt could not be staged")};
-      }
-      output.write(receiptBytes.value->data(), static_cast<std::streamsize>(receiptBytes.value->size()));
-      output.flush();
-      if (!output)
-      {
-        output.close();
-        fs::remove(receiptTemp, ec);
-        fs::remove_all(layout.value->versionRoot, ec);
-        fs::remove_all(staging, ec);
-        return {{}, fail(ErrorCode::staging_failed, "managed installation receipt could not be written")};
-      }
-    }
-    fs::rename(receiptTemp, layout.value->receipt, ec);
-    if (ec)
-    {
-      fs::remove(receiptTemp, ec);
-      fs::remove_all(layout.value->versionRoot, ec);
-      fs::remove_all(staging, ec);
-      return {{}, fail(ErrorCode::staging_failed, "managed installation receipt could not be committed")};
-    }
-    auto activated = activator_.activate(version);
+    RemoveTreeOnExit versionCleanup{layout.value->versionRoot};
+    const auto activated = activator_.activate(version);
     if (!activated.valid())
     {
-      fs::remove(layout.value->receipt, ec);
-      fs::remove_all(layout.value->versionRoot, ec);
+      const auto restored = activator_.rollback(std::nullopt);
       fs::remove_all(staging, ec);
+      if (!restored.valid())
+      {
+        versionCleanup.release();
+        return {{}, fail(ErrorCode::rollback_failed, "activation failed and the active installation could not be restored")};
+      }
       return {{}, activated.error};
+    }
+    // First installation uses the same exclusive, flushed atomic receipt
+    // publication as replacement. Never certify a version before activation.
+    const auto published = publish_install_receipt(layout.value->receipt, receipt);
+    if (!published.valid())
+    {
+      const auto restored = activator_.rollback(std::nullopt);
+      fs::remove_all(staging, ec);
+      if (!restored.valid())
+      {
+        versionCleanup.release();
+        return {{}, fail(ErrorCode::rollback_failed, "receipt publication failed and activation could not be restored")};
+      }
+      return {{}, published.error};
     }
     const auto exposed = exposure_.expose(installationRoot, layout.value->current / "bin" / "vix");
     if (!exposed.valid())
     {
-      auto restored = activator_.rollback(std::nullopt);
-      fs::remove(layout.value->receipt, ec);
+      const auto restored = activator_.rollback(std::nullopt);
+      fs::remove_all(staging, ec);
       if (!restored.valid())
-        return {{}, fail(ErrorCode::rollback_failed, "PATH exposure failed and active pointer could not be cleared")};
+      {
+        versionCleanup.release();
+        return {{}, fail(ErrorCode::rollback_failed, "PATH exposure failed and the active installation could not be restored")};
+      }
+      fs::remove(layout.value->receipt, ec);
       return {{}, exposed.error};
     }
+    versionCleanup.release();
     fs::remove_all(staging, ec);
     return {BootstrapOutcome{version, installationRoot, exposedExecutable}, {}};
 #endif
@@ -988,6 +999,13 @@ namespace vix::cli::distribution
 
   Result<RuntimeOutcome> UpgradeRuntime::run(const fs::path &receiptPath, const fs::path &trustStorePath, const HostPlatform &host)
   {
+    return run_with_trust(receiptPath, trustStorePath, nullptr, host);
+  }
+
+  Result<RuntimeOutcome> UpgradeRuntime::run_with_trust(const fs::path &receiptPath,
+      const fs::path &trustStorePath, const ReleaseTrustStore *providedTrust,
+      const HostPlatform &host, std::string_view requiredChannel)
+  {
     auto initialReceiptBytes = read_install_receipt_bytes(receiptPath);
     if (!initialReceiptBytes.valid())
       return {{}, initialReceiptBytes.error};
@@ -1025,7 +1043,7 @@ namespace vix::cli::distribution
           {},
           fail(ErrorCode::invalid_receipt, "managed installation root is unavailable or unsafe")};
 #endif
-    UpgradeLock upgradeLock{root};
+    InstallationLock upgradeLock{root};
     if (!upgradeLock.valid())
       return {{},
               fail(ErrorCode::activation_failed,
@@ -1048,6 +1066,8 @@ namespace vix::cli::distribution
               fail(ErrorCode::invalid_receipt,
                    "installation receipt changed while waiting for the upgrade lock")};
     receipt = std::move(*refreshedReceipt.value);
+    if (!requiredChannel.empty() && receipt.channel != requiredChannel)
+      return {{}, fail(ErrorCode::channel_mismatch, "installer channel differs from the existing managed installation")};
     auto active = activator_.current_version();
     if (!active.valid())
       return {{}, active.error};
@@ -1064,10 +1084,16 @@ namespace vix::cli::distribution
     auto signedManifest = source_.fetch(receipt.channel);
     if (!signedManifest.valid())
       return {{}, signedManifest.error};
-    auto trust = load_release_trust_store(trustStorePath);
-    if (!trust.valid())
-      return {{}, trust.error};
-    auto verified = verify_release_manifest(signedManifest.value->manifestText, signedManifest.value->signature, *trust.value, "current");
+    std::optional<ReleaseTrustStore> loadedTrust;
+    if (providedTrust == nullptr)
+    {
+      auto trust = load_release_trust_store(trustStorePath);
+      if (!trust.valid()) return {{}, trust.error};
+      loadedTrust = std::move(*trust.value);
+      providedTrust = &*loadedTrust;
+    }
+    auto verified = verify_release_manifest(signedManifest.value->manifestText,
+        signedManifest.value->signature, *providedTrust, "current");
     if (!verified.valid())
       return {{}, verified.error};
     // `vix upgrade` is intentionally a host-installation operation. Optional

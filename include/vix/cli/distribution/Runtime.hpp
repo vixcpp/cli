@@ -129,6 +129,12 @@ namespace vix::cli::distribution
                                const HostPlatform &host);
 
   private:
+    friend class ManagedInstallerRuntime;
+    Result<RuntimeOutcome> run_with_trust(const std::filesystem::path &receiptPath,
+                                         const std::filesystem::path &trustStorePath,
+                                         const ReleaseTrustStore *providedTrust,
+                                         const HostPlatform &host,
+                                         std::string_view requiredChannel = {});
     ReleaseManifestSource &source_;
     DistributionArtifactFetcher &fetcher_;
     ArchiveExtractor &extractor_;

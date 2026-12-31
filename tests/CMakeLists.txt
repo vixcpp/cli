@@ -1526,6 +1526,11 @@ add_test(NAME vix_cli_distribution_runtime_tests
   COMMAND vix_cli_distribution_runtime_tests)
 add_test(NAME vix_cli_distribution_verified_archive_input_tests
   COMMAND vix_cli_distribution_runtime_tests --verified-byte-input)
+if(UNIX)
+  add_test(NAME vix_cli_distribution_installer_transaction_tests
+    COMMAND vix_cli_distribution_runtime_tests --installer-transactions)
+  set_tests_properties(vix_cli_distribution_installer_transaction_tests PROPERTIES TIMEOUT 90)
+endif()
 
 # Full local distribution integration is available when the canonical SDK build
 # tree exists beside the source checkout. The test uses a private signing key and

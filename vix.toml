@@ -2830,3 +2830,10 @@ timeout-ms = 90000
 name = "distribution-verified-archive-input-tests"
 target = "distribution-runtime-tests"
 arguments = ["--verified-byte-input"]
+
+[[tests]]
+name = "distribution-installer-transaction-tests"
+target = "distribution-runtime-tests"
+arguments = ["--installer-transactions"]
+when = { os = ["linux", "macos"] }
+timeout-ms = 90000

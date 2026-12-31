@@ -2,6 +2,8 @@
 #include <vix/engine/NativeToolchain.hpp>
 #include <vix/engine/Process.hpp>
 #include <vix/engine/ContentHash.hpp>
+#include <vix/engine/NativeSdkProject.hpp>
+#include <vix/engine/NativeBuildPlanner.hpp>
 #include <nlohmann/json.hpp>
 #include <chrono>
 #include <fstream>
@@ -29,6 +31,57 @@ namespace
   };
   void write(const fs::path &file, std::string_view bytes)
   { std::ofstream output(file, std::ios::binary); output << bytes; output.close(); require(output.good(), "cannot write SDK metadata fixture"); }
+
+  void native_project_metadata(const fs::path &prefix, nlohmann::json document)
+  {
+    const auto path = prefix / "share/vix/native-sdk-usage.json";
+    const std::string project = "format=2\n[project]\nname='native-sdk'\ncxx-standard='c++20'\n"
+        "[[targets]]\nname='standard'\nkind='interface'\nincludes={interface=['include']}\n";
+    write(prefix / "vix.toml", project);
+    using Json = nlohmann::json;
+    document["format"] = 3; document.erase("managed");
+    document["components"] = {{"Standard", {{"target", "standard"}, {"status", "stable"},
+        {"cmake_target", "vix::vix_standard"}, {"cmake_component", "Standard"}}}};
+    document["native_project_sha256"] = vix::engine::sha256_hex(project);
+    document["artifact_sha256"] = Json::object();
+    write(path, document.dump());
+    std::string issue;
+    const auto sdkPlatform = n::native_source_platform_from_compiler_target(document.at("compiler_target").get<std::string>());
+    const auto load = [&](const std::vector<std::string> &required, bool all = false) {
+      return vix::cli::project::native::load_native_sdk_usage(prefix, required, issue, all, sdkPlatform);
+    };
+    auto loaded = load({"Standard"});
+    require(loaded && issue.empty() && loaded->nativeProject && loaded->components.empty() &&
+        loaded->nativeProject->exports().at("Standard") == "standard",
+        "native SDK metadata did not use the common imported project: " + issue);
+    const auto fingerprint = loaded->fingerprint;
+    const auto all = load({}, true);
+    require(all && all->fingerprint == fingerprint, "SDK component selection changed the immutable metadata identity");
+    const auto inputs = vix::cli::project::native::native_sdk_configuration_inputs(*loaded);
+    require(inputs.size() == 1 && inputs.front().path == fs::canonical(prefix) / "share/vix/native-sdk-usage.json" &&
+        inputs.front().sha256 == vix::engine::sha256_hex(document.dump()) && inputs.front().maximumBytes == 2u * 1024u * 1024u,
+        "native SDK provider metadata was not bound to Engine configuration inputs");
+    require(!load({"Files"}) &&
+        issue.find("does not provide component Files") != std::string::npos,
+        "native SDK metadata accepted an absent component");
+    auto unknown = document; unknown["unexpected"] = true; write(path, unknown.dump());
+    require(!load({"Standard"}) &&
+        issue.find("unsupported field: unexpected") != std::string::npos, "unknown SDK metadata field was ignored");
+    auto redundant = document; redundant["components"]["Standard"]["includes"] = Json::array({"include"});
+    write(path, redundant.dump());
+    require(!load({"Standard"}) &&
+        issue.find("unsupported field: includes") != std::string::npos,
+        "SDK metadata admitted a competing copy of native compile requirements");
+    write(path, document.dump()); write(prefix / "vix.toml", project + "# changed\n");
+    require(!load({"Standard"}) &&
+        issue.find("expected SHA-256") != std::string::npos, "SDK native project content was not checked");
+    write(prefix / "vix.toml", project);
+    auto incompatible = document; incompatible["components"]["Standard"]["target"] = "absent";
+    write(path, incompatible.dump());
+    require(!load({"Standard"}) &&
+        issue.find("unknown local target") != std::string::npos, "SDK native target mapping was not validated");
+    write(path, document.dump());
+  }
 }
 int main()
 {
@@ -93,10 +146,11 @@ int main()
       auto invalid = document; invalid["binary_abi"] = "unsupported"; write(metadata, invalid.dump());
       require(!vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false, target) && issue.find("binary ABI") != issue.npos,
           "invalid SDK binary ABI failed for an unrelated cause");
-      invalid = document; invalid["format"] = 3; write(metadata, invalid.dump());
+      invalid = document; invalid["format"] = 4; write(metadata, invalid.dump());
       require(!vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false, target) && issue.find("format") != issue.npos,
           "unknown SDK metadata format was silently accepted");
     }
+    const auto nativeDocument = hostDocument;
 #if defined(__linux__)
     {
       fs::create_directory(prefix / "lib");
@@ -130,6 +184,7 @@ int main()
           "contradictory SDK runtime identity reached the native planner");
     }
 #endif
+    native_project_metadata(prefix, nativeDocument);
     write(metadata, std::string(2 * 1024 * 1024 + 1, ' '));
     std::string issue;
     require(!vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue) && issue.find("bounded") != issue.npos,

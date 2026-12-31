@@ -1273,6 +1273,7 @@ namespace vix::cli::project::native
           request.usage = resolve_native_graph_sdk_usage(inputBackend.verified->graph,
               sdk && !sdk->empty() ? fs::path{std::u8string{sdk->begin(), sdk->end()}} : fs::path{}, diagnostic, target, roots, platform, controls);
           if (!diagnostic.empty()) return failure("native SDK usage metadata is unavailable: " + diagnostic, 2);
+          if (request.usage) request.configurationInputs = native_sdk_configuration_inputs(*request.usage);
           // Do not acquire the consumer's build/signal ownership while Engine
           // builds independently locked shared dependency contexts.
           sharedPreparation = vix::engine::prepare_native_dependency_libraries(vix::engine::Engine{}, request, owners, roots);

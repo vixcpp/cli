@@ -37,6 +37,7 @@
 #endif
 
 namespace vix::engine::native { struct NativeBuildInputSnapshot; }
+namespace vix::engine { struct SdkRuntimeBundle; }
 
 namespace vix::commands::RunCommand::detail
 {
@@ -389,6 +390,7 @@ namespace vix::commands::RunCommand::detail
     bool direct = false;
     bool compileStarted = false;
     std::optional<vix::cli::project::native::NativeSdkUsage> sdkUsage;
+    std::shared_ptr<const vix::engine::SdkRuntimeBundle> nativeRuntime{};
   };
 
   using LiveOutputObserver =

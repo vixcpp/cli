@@ -2121,6 +2121,15 @@ when = { os = ["linux"] }
 timeout-ms = 120000
 
 [[tests]]
+name = "native-sdk-project-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeSdkProjectCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0" }
+when = { os = ["linux"] }
+timeout-ms = 120000
+
+[[tests]]
 name = "native-compile-fail-workflow"
 target = "cli"
 runner = ["python3", "-B", "tests/NativeCompileFailCliTest.py"]

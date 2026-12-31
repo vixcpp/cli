@@ -621,7 +621,7 @@ namespace vix::commands::RunCommand::detail
                  : fs::current_path();
     }
 
-    int prepare_script_options_common(Options &opt)
+    int prepare_legacy_script_sanitizers(Options &opt)
     {
       if (opt.diagnosticMode != DiagnosticMode::None)
       {
@@ -660,6 +660,11 @@ namespace vix::commands::RunCommand::detail
           opt.diagnosticMode = DiagnosticMode::None;
         }
       }
+      return 0;
+    }
+
+    int prepare_script_options_common(Options &opt)
+    {
       auto sanitizerError = vix::cli::build::validate_raw_sanitizer_options(
           opt.diagnosticMode, opt.compilerArgs);
       if (!sanitizerError)
@@ -1631,6 +1636,12 @@ namespace vix::commands::RunCommand::detail
         return 1;
       }
 
+      if (script_can_use_direct_compile(probe) && probe.sdkUsage && probe.sdkUsage->nativeProject)
+        return build_native_script_artifact(o, probe, exePath, watchInputs, observation);
+
+      // Native SDK builds delegate toolchain and sanitizer admission to Engine.
+      if (const auto prepared = prepare_legacy_script_sanitizers(o); prepared != 0) return prepared;
+
       if (script_can_use_direct_compile(probe))
       {
         if (observation)
@@ -1832,6 +1843,12 @@ namespace vix::commands::RunCommand::detail
             vix::cli::diagnostics::Category::toolchain);
       return 1;
     }
+
+    if (script_can_use_direct_compile(probe) && probe.sdkUsage && probe.sdkUsage->nativeProject)
+      return run_native_script(o, probe);
+
+    // Native SDK builds delegate toolchain and sanitizer admission to Engine.
+    if (const auto prepared = prepare_legacy_script_sanitizers(o); prepared != 0) return prepared;
 
     if (script_can_use_direct_compile(probe))
     {

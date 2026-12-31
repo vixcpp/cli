@@ -203,6 +203,14 @@ no user location can be determined.
 
 ## Distribution ownership
 
+Native SDK metadata format 3 references an ordinary imported/interface
+`vix.toml` project and binds its document and library content with SHA-256.
+Engine applies its normal dependency visibility, ordered linkage and runtime
+publication rules. Native targets and standalone C++ files can consume this
+format without invoking CMake. Existing format-2 SDK metadata remains readable.
+These provider metadata formats describe SDK contents; they do not authenticate
+an installation or certify binary compatibility by themselves.
+
 The complete native distribution format contains the CLI, its matching native SDK, and the bundled target SDKs. Extract such an archive to a directory you control and run `bin/vix` (or `bin/vix.exe` on Windows) directly. A managed installation receipt, automatic PATH change, and a second Vix component download are not required. A compatible C++ compiler and the platform development tools remain external prerequisites. Target SDKs are isolated under `target-sdks/<target>`; cross-compilation must select that target prefix explicitly instead of the native prefix. Consult the official Downloads catalog for the archives that have actually been published; the initial 3.0.0 publication predates this complete format.
 
 `vix upgrade` is experimental and applies only to an installation that Vix itself manages. It does not adopt a manually extracted archive. Update such an archive by replacing it through your chosen installation method; use the owning package manager for externally managed installations. Unsupported managed-upgrade environments return an error before changing the active distribution.

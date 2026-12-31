@@ -4,6 +4,10 @@
 #include <vix/cli/project/native/SdkComponentContract.hpp>
 #include <vix/engine/NativeRuntime.hpp>
 #include <vix/engine/ContentHash.hpp>
+#include <vix/engine/NativeSdkProject.hpp>
+#include <vix/engine/NativeTargetResolution.hpp>
+#include <vix/engine/NativeToolchain.hpp>
+#include <vix/engine/NativeBuildPlanner.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -11,8 +15,10 @@
 #include <array>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 
 namespace vix::cli::project::native
@@ -71,7 +77,35 @@ namespace vix::cli::project::native
     {
       return object.at(key).get<std::vector<std::string>>();
     }
+
+    void sdk_keys(const nlohmann::json &object, std::initializer_list<std::string_view> allowed,
+        std::string_view context)
+    {
+      if (!object.is_object()) throw std::runtime_error(std::string{context} + " must be an object");
+      for (auto it = object.begin(); it != object.end(); ++it)
+        if (std::find(allowed.begin(), allowed.end(), it.key()) == allowed.end())
+        {
+          std::string field;
+          for (const char character : std::string_view{it.key()}.substr(0, 128))
+          {
+            const auto byte = static_cast<unsigned char>(character);
+            field.push_back(byte >= 32 && byte < 127 ? static_cast<char>(byte) : '?');
+          }
+          throw std::runtime_error(std::string{context} + " has an unsupported field: " + field);
+        }
+    }
   } // namespace
+
+  std::vector<vix::engine::native::NativeConfigurationInput>
+  native_sdk_configuration_inputs(const NativeSdkUsage &usage)
+  {
+    if (!usage.nativeProject) return {};
+    vix::engine::native::NativeConfigurationInput input;
+    input.path = usage.prefix / "share/vix/native-sdk-usage.json";
+    input.sha256 = usage.fingerprint;
+    input.maximumBytes = 2u * 1024u * 1024u;
+    return {std::move(input)};
+  }
 
   std::optional<NativeSdkUsage>
   load_native_sdk_usage(const fs::path &prefix,
@@ -87,7 +121,8 @@ namespace vix::cli::project::native
       const auto metadataPath = absolutePrefix / "share/vix/native-sdk-usage.json";
       const auto source = read_file(metadataPath);
       const auto document = nlohmann::json::parse(source);
-      if (document.at("format").get<int>() != 2)
+      const auto format = document.at("format").get<int>();
+      if (format != 2 && format != 3)
         throw std::runtime_error("unsupported native SDK metadata format");
       namespace native = vix::engine::native;
       const auto target = expectedPlatform.value_or(native::native_host_source_platform());
@@ -112,8 +147,10 @@ namespace vix::cli::project::native
       usage.prefix = absolutePrefix;
       usage.distribution = document.at("distribution").get<std::string>();
       const auto standardLibrary = document.at("cxx_standard_library").get<std::string>();
-      const bool validStandardLibrary = *platform == native::NativeOperatingSystem::windows ? standardLibrary == "msvc" :
-          *platform == native::NativeOperatingSystem::linux_ ? standardLibrary == "libstdc++" : standardLibrary == "libc++";
+      const bool validStandardLibrary = *platform == native::NativeOperatingSystem::windows ?
+          (standardLibrary == "msvc" || (format == 3 && standardLibrary == "msvc-stl")) :
+          *platform == native::NativeOperatingSystem::linux_ ?
+          (standardLibrary == "libstdc++" || (format == 3 && standardLibrary == "libc++")) : standardLibrary == "libc++";
       if (!validStandardLibrary) throw std::runtime_error("native SDK C++ standard library is unsupported for the selected target");
       usage.targetPlatform = {*platform, *architecture};
       usage.compilerTarget = document.value("compiler_target", std::string{});
@@ -131,6 +168,73 @@ namespace vix::cli::project::native
            sdkCompiler != "AppleClang" && sdkCompiler != "MSVC") ||
           document.at("compiler_version").get<std::string>().empty())
         throw std::runtime_error("native SDK compiler identity is unsupported");
+      if (format == 3)
+      {
+        sdk_keys(document, {"format", "distribution", "platform", "architecture", "compiler_id", "compiler_version",
+            "compiler_target", "binary_abi", "library_architecture", "cxx_standard_library", "libstdcxx_abi",
+            "native_project_sha256", "artifact_sha256", "components"}, "native SDK metadata");
+        const auto &components = document.at("components");
+        if (!components.is_object() || components.empty() || components.size() > 256)
+          throw std::runtime_error("native SDK metadata requires bounded explicit components");
+        std::map<std::string, std::string> exports;
+        for (auto it = components.begin(); it != components.end(); ++it)
+        {
+          const auto *contract = find_sdk_component(it.key());
+          sdk_keys(it.value(), {"target", "status", "cmake_target", "cmake_component"}, "native SDK component");
+          const auto status = it.value().at("status").get<std::string>();
+          if (!contract || it.value().at("cmake_target").get<std::string>() != contract->cmakeTarget ||
+              it.value().at("cmake_component").get<std::string>() != contract->cmakeComponent ||
+              (status != "stable" && status != "integrated" && status != "experimental"))
+            throw std::runtime_error("native SDK component identity is incompatible");
+          exports.emplace(it.key(), it.value().at("target").get<std::string>());
+        }
+        for (const auto &name : requiredComponents)
+          if (!exports.contains(name)) throw std::runtime_error("selected SDK does not provide component " + name);
+        if (!document.at("artifact_sha256").is_object())
+          throw std::runtime_error("native SDK artifact identities must be an object");
+        const auto artifacts = document.at("artifact_sha256").get<std::map<std::string, std::string>>();
+        auto loaded = native::load_native_sdk_project(absolutePrefix, std::move(exports), artifacts, nullptr);
+        if (!loaded.valid())
+          throw std::runtime_error(loaded.issues.empty() ? "native SDK project could not be loaded" : loaded.issues.front());
+        if (loaded.value->manifest_identity() != document.at("native_project_sha256").get<std::string>())
+          throw std::runtime_error("native SDK project differs from its expected SHA-256");
+        if (loaded.value->has_binary_libraries() && artifacts.empty())
+          throw std::runtime_error("compiled native SDK metadata requires artifact SHA-256 identities");
+        const auto sdkPlatform = usage.compilerTarget.empty() ? usage.targetPlatform :
+            native::native_source_platform_from_compiler_target(usage.compilerTarget);
+        if (sdkPlatform.operatingSystem != usage.targetPlatform.operatingSystem ||
+            sdkPlatform.architecture != usage.targetPlatform.architecture)
+          throw std::runtime_error("native SDK compiler target contradicts its platform metadata");
+        std::vector<std::string> roots;
+        for (const auto &name : requiredComponents) roots.push_back(loaded.value->exports().at(name));
+        if (selectAllAvailable)
+          for (const auto &[name, selected] : loaded.value->exports()) { (void)name; roots.push_back(selected); }
+        const auto closure = native::resolve_target_closure(loaded.value->project().targets, roots, false);
+        if (!closure.valid()) throw std::runtime_error(closure.issues.front());
+        std::map<fs::path, std::string> verified;
+        const auto verify = [&](const std::string &file) {
+          const auto expected = artifacts.find(file);
+          if (expected == artifacts.end()) throw std::runtime_error("selected SDK artifact lacks its expected SHA-256");
+          const auto physical = checked_path(absolutePrefix, file);
+          auto digest = verified.find(physical);
+          if (digest == verified.end()) digest = verified.emplace(physical, digest_file(physical)).first;
+          if (digest->second != expected->second) throw std::runtime_error("native SDK artifact differs from its expected SHA-256");
+        };
+        for (const auto &declared : loaded.value->project().targets)
+        {
+          if (!closure.selected.contains(declared.name) || !native::native_target_is_imported(declared)) continue;
+          auto selected = native::select_native_artifact(declared, sdkPlatform);
+          if (!selected.valid()) throw std::runtime_error(selected.issues.front());
+          if (!selected.target->artifact) throw std::runtime_error("selected SDK import has no artifact");
+          verify(*selected.target->artifact);
+          if (selected.target->runtime && selected.target->runtime->file) verify(*selected.target->runtime->file);
+        }
+        usage.nativeProject = std::move(loaded.value);
+        // The immutable metadata already contains the expected identities.
+        // Selection must not change the global SDK identity between consumers.
+        usage.fingerprint = sha256_hex(source);
+        return usage;
+      }
       const auto &components = document.at("components");
       const auto &managed = document.at("managed");
       if (!components.is_object() || !managed.is_object())

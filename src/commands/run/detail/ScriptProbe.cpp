@@ -13,6 +13,8 @@
  */
 #include <vix/cli/commands/run/detail/ScriptProbe.hpp>
 #include <vix/cli/commands/run/RunScriptHelpers.hpp>
+#include <vix/engine/NativeToolchainEnvironment.hpp>
+#include <vix/cli/util/NativePathText.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -722,15 +724,18 @@ namespace vix::commands::RunCommand::detail
     out.features = detect_script_features(opt.cppFile);
     out.usesVixRuntime = out.features.usesVix;
 
-#if defined(__linux__)
-    if (const char *prefix = std::getenv("VIX_SELECTED_SDK_PREFIX");
-        prefix && *prefix)
+    if (const auto prefix = vix::engine::native::native_environment_value(nullptr, "VIX_SELECTED_SDK_PREFIX");
+        prefix && !prefix->empty())
     {
       out.sdkUsage = ::vix::cli::project::native::load_native_sdk_usage(
-          prefix, {}, out.sdkDiagnostic, true);
+          vix::cli::util::native_path_from_text(*prefix), {}, out.sdkDiagnostic, true);
+#if !defined(__linux__)
+      // Legacy flattened SDKs retain their existing external-project path.
+      if (out.sdkUsage && !out.sdkUsage->nativeProject) out.sdkUsage.reset();
+#endif
       if (out.sdkUsage)
       {
-        const bool supportedKinds = std::all_of(
+        const bool supportedKinds = out.sdkUsage->nativeProject || std::all_of(
             out.sdkUsage->components.begin(), out.sdkUsage->components.end(),
             [](const auto &entry) {
               return (entry.second.kind == "static" ||
@@ -743,7 +748,6 @@ namespace vix::commands::RunCommand::detail
           out.sdkUsage.reset();
       }
     }
-#endif
 
     out.compileFlags = parse_compile_flags(opt.scriptFlags);
     out.linkFlags = parse_link_flags(opt.scriptFlags);

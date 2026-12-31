@@ -23,6 +23,12 @@ namespace vix::commands::RunCommand::detail
 {
   namespace fs = std::filesystem;
 
+  [[nodiscard]] vix::engine::native::NativeProject make_native_script_project(
+      const fs::path &source, const ScriptProbeResult &probe);
+  int build_native_script_artifact(const Options &opt, const ScriptProbeResult &probe,
+      fs::path &executable, std::vector<fs::path> *watchInputs, ScriptBuildObservation *observation);
+  int run_native_script(const Options &opt, const ScriptProbeResult &probe);
+
   /**
    * @brief Return the global cache root used for directly compiled scripts.
    */

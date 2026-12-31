@@ -28,6 +28,9 @@
 #include <vix/engine/Process.hpp>
 #include <vix/engine/InterruptionScope.hpp>
 #include <vix/engine/NativeToolchain.hpp>
+#include <vix/engine/NativeSdkProject.hpp>
+#include <vix/engine/NativeRuntime.hpp>
+#include <vix/cli/util/NativePathText.hpp>
 #include <vix/engine/ContentHash.hpp>
 #include <vix/env/Get.hpp>
 #include <vix/env/Legacy.hpp>
@@ -40,6 +43,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -1819,21 +1823,111 @@ namespace vix::commands::RunCommand::detail
     return 0;
   }
 
-  int run_single_cpp_direct(const Options &opt, const DirectScriptPlan &plan)
+  vix::engine::native::NativeProject make_native_script_project(const fs::path &source,
+      const ScriptProbeResult &probe)
   {
-    const int buildCode = build_direct_script_artifact(opt, plan);
-    if (buildCode != 0 || !plan.shouldRun)
-      return buildCode;
+    namespace n = vix::engine::native;
+    n::NativeProject project; project.format = 2; project.name = "standalone-source";
+    n::NativeTarget target; target.name = "source";
+    target.sources = {vix::cli::util::native_path_text(source.filename())};
+    if (!probe.defines.empty()) target.definitions.push_back({n::UsageVisibility::private_, probe.defines});
+    if (probe.sdkUsage)
+    {
+      if (probe.sdkUsage->nativeProject)
+      {
+        const auto name = sanitize_exe_name(vix::cli::util::native_path_text(source.stem()));
+        target.outputName = name.empty() ? "script" : name;
+        for (const auto &[component, dependency] : probe.sdkUsage->nativeProject->exports())
+        { (void)dependency; target.sdkRequirements.push_back({n::UsageVisibility::private_, component}); }
+      }
+      else for (const auto &[component, descriptor] : probe.sdkUsage->components)
+      { (void)descriptor; target.sdkRequirements.push_back({n::UsageVisibility::private_, component}); }
+    }
+    project.targets.push_back(std::move(target));
+    return project;
+  }
+
+  int build_native_script_artifact(const Options &opt, const ScriptProbeResult &probe,
+      fs::path &executable, std::vector<fs::path> *watchInputs, ScriptBuildObservation *observation)
+  {
+    namespace n = vix::engine::native;
+    const auto source = vix::engine::normalize_dependency_path(fs::absolute(opt.cppFile));
+    vix::engine::NativeBuildRequest request;
+    request.projectRoot = source.parent_path(); request.target = "source";
+    request.sourceProject = make_native_script_project(source, probe);
+    request.usage = probe.sdkUsage;
+    if (request.usage) request.configurationInputs = vix::cli::project::native::native_sdk_configuration_inputs(*request.usage);
+    request.profile = opt.preset == "release" ? "release" : "debug";
+    request.diagnosticMode = opt.diagnosticMode; request.jobs = 1;
+    request.clean = opt.clean; request.forwardInterrupts = true;
+    request.controls.retainInputSnapshots = watchInputs != nullptr;
+    request.controls.compilerArguments = probe.compileOpts;
+    for (const auto &include : probe.includeDirs)
+      request.controls.compilerArguments.insert(request.controls.compilerArguments.end(), {"-I", include});
+    request.controls.compilerArguments.insert(request.controls.compilerArguments.end(), opt.compilerArgs.begin(), opt.compilerArgs.end());
+    request.controls.linkerArguments = opt.linkerArgs;
+    request.stateDirectory = fs::absolute(get_direct_scripts_cache_root(opt.localCache) / "native" /
+        vix::engine::sha256_hex(vix::cli::util::native_path_text(source)));
+    vix::cli::util::OperationProgress progress{"Building " + vix::cli::util::native_path_text(source.stem()),
+        std::cerr, opt.quiet, opt.verbose};
+    request.onEvent = [&](const auto &event) { progress.observe(event); };
+    const auto built = vix::engine::Engine{}.build(request);
+    progress.finish();
+    std::string output;
+    for (const auto &task : built.execution.taskResults) output += task.stdoutEvidence + task.stderrEvidence;
+    if (observation)
+    {
+      observation->direct = true; observation->sdkUsage = probe.sdkUsage;
+      observation->compileStarted = std::any_of(built.execution.taskResults.begin(), built.execution.taskResults.end(),
+          [&](const auto &result) {
+            return result.started && std::any_of(built.plan.tasks.begin(), built.plan.tasks.end(),
+                [&](const auto &task) { return task.id == result.taskId && task.kind == vix::engine::BuildTaskKind::Compile; });
+          });
+    }
+    if (!built.success())
+    {
+      if (!output.empty() && !vix::cli::ErrorHandler::printCompilerOrLinkerErrors(output, opt.verbose, source.parent_path()))
+        std::cerr << output;
+      if (!built.diagnostic.empty()) error(built.diagnostic, vix::cli::diagnostics::Category::build);
+      return built.execution.exitCode ? built.execution.exitCode : 1;
+    }
+    vix::cli::ErrorHandler::printCompilerWarnings(output, false);
+    if (opt.verbose && !output.empty()) std::cerr << output;
+    const auto artifact = std::find_if(built.plan.artifacts.begin(), built.plan.artifacts.end(),
+        [](const auto &value) { return value.target == "source" && value.kind == n::TargetKind::executable && !value.imported; });
+    if (artifact == built.plan.artifacts.end()) { error("Native source build did not publish its executable."); return 1; }
+    executable = artifact->path;
+    std::string issue;
+    auto runtime = n::project_native_runtime_bundle(built.plan, executable, issue);
+    if (!runtime) { error(issue, vix::cli::diagnostics::Category::build); return 1; }
+    if (observation) observation->nativeRuntime = std::make_shared<const vix::engine::SdkRuntimeBundle>(std::move(*runtime));
+    if (watchInputs)
+    {
+      std::set<fs::path> inputs{source};
+      for (const auto &snapshot : built.verifiedInputSnapshots)
+      {
+        for (const auto &[path, identity] : snapshot.files) { (void)identity; inputs.insert(path); }
+        for (const auto &input : snapshot.configurationInputs) inputs.insert(input.path);
+      }
+      watchInputs->assign(inputs.begin(), inputs.end());
+    }
+    return 0;
+  }
+
+  static int run_cpp_artifact(const Options &opt, const fs::path &script, const fs::path &binary,
+      const std::optional<vix::cli::project::native::NativeSdkUsage> &usage,
+      const std::string &command, bool passthrough, int timeout)
+  {
 
     RuntimeLaunch launch;
-    launch.arguments.push_back(fs::absolute(plan.binaryPath).string());
+    launch.arguments.push_back(vix::cli::util::native_path_text(fs::absolute(binary)));
     launch.arguments.insert(launch.arguments.end(), opt.runArgs.begin(), opt.runArgs.end());
     launch.cwd = normalize_cwd_if_needed(opt.cwd);
     launch.verboseEvidence = opt.verbose;
     launch.diagnosticMode = opt.diagnosticMode;
-    if (plan.probe.sdkUsage)
+    if (usage)
       for (const auto &[name, library] :
-           plan.probe.sdkUsage->managedLibraries)
+           usage->managedLibraries)
       {
         (void)name;
         const auto directory = library.parent_path().string();
@@ -1843,10 +1937,10 @@ namespace vix::commands::RunCommand::detail
           launch.runtimeLibraryDirs.push_back(directory);
       }
     const LiveRunResult run = run_cmd_live_filtered_capture(
-        plan.runCmd,
+        command,
         "Running script...",
-        plan.passthroughRuntime,
-        plan.effectiveTimeoutSec,
+        passthrough,
+        timeout,
         want_any_sanitizer(opt.diagnosticMode),
         false, {}, {}, &launch);
 
@@ -1878,7 +1972,7 @@ namespace vix::commands::RunCommand::detail
       {
         handled = vix::cli::errors::RawLogDetectors::handleRuntimeCrash(
             runtimeLog,
-            plan.scriptPath,
+            script,
             "run",
             evidence);
       }
@@ -1892,6 +1986,25 @@ namespace vix::commands::RunCommand::detail
     else
       handle_runtime_exit_code(run.exitCode, "run", handled, true);
     return run.exitCode;
+  }
+
+  int run_single_cpp_direct(const Options &opt, const DirectScriptPlan &plan)
+  {
+    const int buildCode = build_direct_script_artifact(opt, plan);
+    if (buildCode != 0 || !plan.shouldRun) return buildCode;
+    return run_cpp_artifact(opt, plan.scriptPath, plan.binaryPath, plan.probe.sdkUsage,
+        plan.runCmd, plan.passthroughRuntime, plan.effectiveTimeoutSec);
+  }
+
+  int run_native_script(const Options &opt, const ScriptProbeResult &probe)
+  {
+    fs::path executable;
+    const auto result = build_native_script_artifact(opt, probe, executable, nullptr, nullptr);
+    if (result != 0) return result;
+    const auto command = wrap_with_cwd_if_needed(opt,
+        process::quote(vix::cli::util::native_path_text(executable)) + join_quoted_args_local(opt.runArgs));
+    return run_cpp_artifact(opt, opt.cppFile, executable, probe.sdkUsage, command,
+        !opt.forceServerLike, effective_timeout_sec(opt));
   }
 
 } // namespace vix::commands::RunCommand::detail

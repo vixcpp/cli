@@ -59,9 +59,15 @@ namespace vix::cli::project::native
     auto usage = resolve_usage(project.targets, sdk, error, target);
     if (!error.empty()) { NativeBuildPlan failed; failed.issues.push_back(
         "native SDK usage metadata is unavailable: " + error); return failed; }
-    return vix::engine::native::plan_native_project(project, root, build,
+    auto plan = vix::engine::native::plan_native_project(project, root, build,
         std::move(compiler), std::move(identity), profile, diagnostics, target, sdk,
         std::move(abi), usage, nullptr, cToolchain);
+    if (usage)
+    {
+      const auto inputs = native_sdk_configuration_inputs(*usage);
+      plan.configurationInputs.insert(plan.configurationInputs.end(), inputs.begin(), inputs.end());
+    }
+    return plan;
   }
   NativeBuildPlan plan_resolved_native_graph(const NativeProject &project,
       const PackageBuildGraphResult &graph, const std::filesystem::path &root,
@@ -88,9 +94,15 @@ namespace vix::cli::project::native
         targetToolchain, nullptr, !compileTest && (!controls || vix::engine::native::native_emission_requires_final_artifact(*controls)));
     if (!error.empty()) { NativeBuildPlan failed; failed.issues.push_back(
         "native SDK usage metadata is unavailable: " + error); return failed; }
-    return vix::engine::native::plan_resolved_native_graph(project, graph.resolvedTargets,
+    auto plan = vix::engine::native::plan_resolved_native_graph(project, graph.resolvedTargets,
         root, build, std::move(compiler), std::move(identity), profile, diagnostics,
         target, sdk, std::move(abi), usage, observation, cToolchain, defaultTargets, compileTest, generated,
         nullptr, vix::engine::native::NativeBuildRole::target, controls, {}, compilerInputs, targetToolchain);
+    if (usage)
+    {
+      const auto inputs = native_sdk_configuration_inputs(*usage);
+      plan.configurationInputs.insert(plan.configurationInputs.end(), inputs.begin(), inputs.end());
+    }
+    return plan;
   }
 }

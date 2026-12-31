@@ -6155,20 +6155,14 @@ namespace vix::commands::BuildCommand
             vix::cli::diagnostics::Category::build);
         return 2;
       }
-      native::NativeProject project; project.format = 2; project.name = "standalone-source";
-      native::NativeTarget target; target.name = "source"; target.sources = {sourceForCompilation.filename().string()};
-      if (!probe.defines.empty()) target.definitions.push_back({native::UsageVisibility::private_, probe.defines});
-      if (probe.sdkUsage)
-      {
-        request.usage = probe.sdkUsage;
-        for (const auto &[name, component] : probe.sdkUsage->components)
-        { (void)component; target.sdkRequirements.push_back({native::UsageVisibility::private_, name}); }
-      }
+      auto project = run_detail::make_native_script_project(sourceForCompilation, probe);
+      request.usage = probe.sdkUsage;
+      if (request.usage) request.configurationInputs = vix::cli::project::native::native_sdk_configuration_inputs(*request.usage);
       std::vector<std::string> includeArguments;
       for (const auto &include : probe.includeDirs) includeArguments.insert(includeArguments.end(), {"-I", include});
       request.controls.compilerArguments.insert(request.controls.compilerArguments.begin(), includeArguments.begin(), includeArguments.end());
       request.controls.compilerArguments.insert(request.controls.compilerArguments.begin(), probe.compileOpts.begin(), probe.compileOpts.end());
-      project.targets.push_back(std::move(target)); request.sourceProject = std::move(project);
+      request.sourceProject = std::move(project);
       request.projectRoot = sourceForCompilation.parent_path(); request.target = "source";
       request.profile = opt_.preset == "release" ? "release" : "debug";
       request.diagnosticMode = runOpt.diagnosticMode; request.jobs = opt_.jobs;
@@ -6219,6 +6213,8 @@ namespace vix::commands::BuildCommand
 #endif
     }
     std::optional<build::SdkRuntimeBundle> runtimeBundle;
+    if (observation.nativeRuntime && !observation.nativeRuntime->libraries.empty())
+      runtimeBundle = *observation.nativeRuntime;
 #if defined(__linux__)
     if (observation.sdkUsage && !observation.sdkUsage->managedLibraries.empty())
     {

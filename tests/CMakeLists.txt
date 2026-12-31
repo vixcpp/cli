@@ -931,6 +931,9 @@ if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME vix_cli_native_artifact_emission
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeArtifactEmissionCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_artifact_emission PROPERTIES TIMEOUT 120)
+  add_test(NAME vix_cli_native_sdk_project
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeSdkProjectCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_native_sdk_project PROPERTIES TIMEOUT 120)
   add_executable(vix_cli_compiler_relay_fixture fixtures/CompilerRelay.cpp)
   target_link_libraries(vix_cli_compiler_relay_fixture PRIVATE vix::engine vix::env)
   target_compile_definitions(vix_cli_compiler_relay_fixture PRIVATE VIX_TEST_RELAY_COMPILER="${CMAKE_CXX_COMPILER}")

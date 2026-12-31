@@ -1515,6 +1515,8 @@ if (TARGET vix_warnings)
 endif()
 add_test(NAME vix_cli_distribution_runtime_tests
   COMMAND vix_cli_distribution_runtime_tests)
+add_test(NAME vix_cli_distribution_verified_archive_input_tests
+  COMMAND vix_cli_distribution_runtime_tests --verified-byte-input)
 
 # Full local distribution integration is available when the canonical SDK build
 # tree exists beside the source checkout. The test uses a private signing key and

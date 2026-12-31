@@ -1,6 +1,7 @@
 #include <vix/cli/distribution/Runtime.hpp>
 #include <vix/crypto/hex.hpp>
 #include <vix/crypto/signature.hpp>
+#include "DistributionTestDirectory.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +10,10 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
 #include <iostream>
 #include <span>
 #include <string>
@@ -49,10 +54,12 @@ namespace
   struct FakeFetcher final : DistributionArtifactFetcher
   {
     std::string bytes{"archive-bytes"};
+    fs::path lastPath;
     int calls{0};
     Result<fs::path> fetch(const std::string &, const fs::path &path) override
     {
       ++calls;
+      lastPath = path;
       std::error_code ec;
       fs::create_directories(path.parent_path(), ec);
       std::ofstream output(path, std::ios::binary | std::ios::trunc);
@@ -68,7 +75,23 @@ namespace
     bool fail{false};
     bool omitRequiredStructure{false};
     bool executable{true};
+    std::string receivedBytes;
+    int pathCalls{0};
+    std::function<void()> beforeVerifiedExtraction;
+    Result<fs::path> extract_verified_bytes(ArchiveFormat format, std::string_view bytes,
+        const fs::path &staging) override
+    {
+      if (beforeVerifiedExtraction) beforeVerifiedExtraction();
+      receivedBytes.assign(bytes);
+      (void)format;
+      return produce(staging);
+    }
     Result<fs::path> extract(ArchiveFormat, const fs::path &, const fs::path &staging) override
+    {
+      ++pathCalls;
+      return produce(staging);
+    }
+    Result<fs::path> produce(const fs::path &staging)
     {
       ++calls;
       if (fail) return {{}, Error{ErrorCode::unsafe_archive, "injected unsafe archive"}};
@@ -162,10 +185,15 @@ namespace
 
   fs::path make_root(const std::string &label)
   {
-    const auto root = fs::temp_directory_path() / ("vix-dist-runtime-" + label);
-    std::error_code ec;
-    fs::remove_all(root, ec);
-    fs::create_directories(root / "versions" / "2.3.0", ec);
+    // Each operation claims a directory atomically; another configuration's
+    // fixture is never deleted. Keep ownership through the complete test run.
+    static std::vector<std::unique_ptr<vix::cli::tests::DistributionTestDirectory>> directories;
+    static std::mutex mutex;
+    auto directory = std::make_unique<vix::cli::tests::DistributionTestDirectory>(label);
+    const auto root = directory->root;
+    fs::create_directories(root / "versions" / "2.3.0");
+    std::lock_guard lock(mutex);
+    directories.push_back(std::move(directory));
     return root;
   }
 
@@ -200,6 +228,61 @@ namespace
     return *loaded.value;
   }
 
+  int run_verified_archive_input_tests()
+  {
+    const auto host = parse_host_platform("x86_64-linux-gnu");
+    if (!host.valid()) throw std::runtime_error("cannot prepare verified-input host fixture");
+    for (const std::string operation : {"install", "upgrade", "target"})
+    {
+      const auto root = make_root("verified-byte-input-" + operation);
+      const std::string payload{"archive\0bytes", 13};
+      FakeSource source;
+      source.value = signed_fixture(payload);
+      FakeFetcher fetcher;
+      fetcher.bytes = payload;
+      FakeExtractor extractor;
+      extractor.beforeVerifiedExtraction = [&]
+      {
+        if (fetcher.lastPath.empty()) throw std::runtime_error("download path was not observed");
+        std::ofstream output(fetcher.lastPath, std::ios::binary | std::ios::trunc);
+        output << "replaced-after-authentication";
+        if (!output) throw std::runtime_error("cannot replace downloaded fixture bytes");
+      };
+      if (operation == "install")
+      {
+        FakeActivator activator;
+        activator.active.reset();
+        FakeExposure exposure;
+        ManagedInstallerRuntime runtime{source, fetcher, extractor, activator, exposure};
+        const auto result = runtime.install(root, trusted_release_store(root), root / "exposed" / "vix", *host.value);
+        if (!result.valid()) throw std::runtime_error(result.error->message);
+      }
+      else if (operation == "upgrade")
+      {
+        const auto receipt = write_receipt(root), trust = write_trust(root);
+        FakeActivator activator;
+        UpgradeRuntime runtime{source, fetcher, extractor, activator};
+        const auto result = runtime.run(receipt, trust, *host.value);
+        if (!result.valid()) throw std::runtime_error(result.error->message);
+      }
+      else
+      {
+        const auto target = parse_target_platform("wasm32-wasip2");
+        const auto digest = digest_distribution_artifact(payload);
+        if (!target.valid() || !digest.valid()) throw std::runtime_error("cannot prepare verified target fixture");
+        source.value = signed_fixture(payload, "current", ReleaseComponent{"verified-sdk", ComponentKind::target_sdk,
+            {}, *target.value, "https://releases.invalid/sdk.tar.gz", ArchiveFormat::tar_gz, *digest.value,
+            payload.size(), std::string{"target-sdks"}});
+        TargetSdkInstallRuntime runtime{source, fetcher, extractor};
+        const auto result = runtime.install(root / "components", write_trust(root), *target.value);
+        if (!result.valid()) throw std::runtime_error(result.error->message);
+      }
+      if (extractor.calls != 1 || extractor.pathCalls != 0 || extractor.receivedBytes != payload)
+        throw std::runtime_error("installation reopened or changed the authenticated byte input");
+    }
+    return 0;
+  }
+
   void optional_component_does_not_change_host_upgrade(const std::string &label, ReleaseComponent component)
   {
     constexpr const char *archiveBytes = "archive-bytes";
@@ -215,6 +298,7 @@ namespace
     const auto result = runtime.run(receipt, trust, *parse_host_platform("x86_64-linux-gnu").value);
     assert(result.valid() && result.value->kind == RuntimeOutcomeKind::upgraded);
     assert(source.calls == 1 && fetcher.calls == 1 && extractor.calls == 1);
+    assert(extractor.receivedBytes == archiveBytes);
     assert(activator.activations == 1 && activator.active == std::optional<std::string>{"2.4.0"});
     assert(!fs::exists(root / "target-sdks"));
   }
@@ -344,6 +428,8 @@ namespace
 
 int main(int argc, char **argv)
 {
+  if (argc == 2 && std::string_view{argv[1]} == "--verified-byte-input")
+    return run_verified_archive_input_tests();
 #if !defined(_WIN32)
   if (argc > 1 && std::string_view{argv[1]} == "--real-distribution-bootstrap")
     return run_real_distribution_bootstrap(argc, argv);

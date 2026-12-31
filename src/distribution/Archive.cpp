@@ -1,9 +1,11 @@
 #include <vix/cli/distribution/Runtime.hpp>
+#include "ArchiveInput.hpp"
 
-#include <array>
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <set>
 #include <zlib.h>
 
@@ -16,35 +18,93 @@ namespace vix::cli::distribution
     { return {{}, Error{code, std::move(message)}}; }
   }
 
+  Result<std::string> detail::read_archive_input(const fs::path &path,
+      std::optional<std::uintmax_t> expectedSize)
+  {
+    std::error_code error;
+    const auto size = fs::file_size(path, error);
+    if (error || !fs::is_regular_file(path, error) || error)
+      return {{}, Error{ErrorCode::artifact_fetch_failed, "downloaded distribution archive is not a readable regular file"}};
+    if (size > maximum_distribution_archive_bytes ||
+        size > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max()) ||
+        (expectedSize && size != *expectedSize))
+      return {{}, Error{ErrorCode::artifact_digest_mismatch, "distribution archive size changed or exceeds the supported bound"}};
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+      return {{}, Error{ErrorCode::artifact_fetch_failed, "downloaded distribution archive cannot be read"}};
+    std::string bytes(static_cast<std::size_t>(size), '\0');
+    if (size != 0)
+      input.read(bytes.data(), static_cast<std::streamsize>(size));
+    if (!input || input.peek() != std::char_traits<char>::eof() || input.bad())
+      return {{}, Error{ErrorCode::artifact_digest_mismatch, "distribution archive changed while being read"}};
+    return {std::move(bytes), {}};
+  }
+
   Result<fs::path> SafeTarGzExtractor::extract(ArchiveFormat format, const fs::path &verifiedArchive,
                                                const fs::path &stagingDirectory)
   {
     if (format != ArchiveFormat::tar_gz)
       return path_error(ErrorCode::unsupported_archive, "only tar.gz distribution archives are supported safely");
-#ifdef _WIN32
-    gzFile input = gzopen_w(verifiedArchive.c_str(), "rb");
-#else
-    gzFile input = gzopen(verifiedArchive.c_str(), "rb");
-#endif
-    if (!input)
-      return path_error(ErrorCode::unsafe_archive, "verified tar.gz archive could not be opened");
+    const auto input = detail::read_archive_input(verifiedArchive);
+    if (!input.valid())
+      return {{}, input.error};
+    return extract_verified_bytes(format, *input.value, stagingDirectory);
+  }
+
+  Result<fs::path> SafeTarGzExtractor::extract_verified_bytes(ArchiveFormat format,
+      std::string_view verifiedBytes, const fs::path &stagingDirectory)
+  {
+    if (format != ArchiveFormat::tar_gz)
+      return path_error(ErrorCode::unsupported_archive, "only tar.gz distribution archives are supported safely");
+    if (verifiedBytes.empty() || verifiedBytes.size() > maximum_distribution_archive_bytes ||
+        verifiedBytes.size() > std::numeric_limits<uInt>::max())
+      return path_error(ErrorCode::unsafe_archive, "compressed release archive is empty or exceeds the supported bound");
+    struct Inflation
+    {
+      z_stream stream{};
+      bool initialized{false};
+      ~Inflation() { if (initialized) inflateEnd(&stream); }
+    } inflation;
+    auto &stream = inflation.stream;
+    if (inflateInit2(&stream, MAX_WBITS + 16) != Z_OK)
+      return path_error(ErrorCode::unsafe_archive, "release archive decompressor could not be initialized");
+    inflation.initialized = true;
+    // inflate reads its input; the legacy zlib ABI uses a mutable pointer.
+    stream.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(verifiedBytes.data()));
+    stream.avail_in = static_cast<uInt>(verifiedBytes.size());
     std::string tar;
     constexpr std::size_t maximumExpandedBytes = 512ull * 1024ull * 1024ull;
     std::array<char, 64 * 1024> buffer{};
-    int amount = 0;
-    while ((amount = gzread(input, buffer.data(), static_cast<unsigned>(buffer.size()))) > 0)
+    unsigned members = 0;
+    for (;;)
     {
-      const auto count = static_cast<std::size_t>(amount);
+      stream.next_out = reinterpret_cast<Bytef *>(buffer.data());
+      stream.avail_out = static_cast<uInt>(buffer.size());
+      const auto before = stream.avail_in;
+      const int status = inflate(&stream, Z_NO_FLUSH);
+      const auto count = buffer.size() - stream.avail_out;
       if (tar.size() > maximumExpandedBytes || count > maximumExpandedBytes - tar.size())
-      {
-        gzclose(input);
         return path_error(ErrorCode::unsafe_archive, "expanded release archive exceeds the supported bound");
-      }
       tar.append(buffer.data(), count);
+      if (status == Z_STREAM_END)
+      {
+        if (++members > 1024)
+          return path_error(ErrorCode::unsafe_archive, "release archive contains too many gzip members");
+        if (stream.avail_in == 0)
+          break;
+        // Concatenated gzip members are supported, but every member must have
+        // valid framing and CRC. Unlike gzread, arbitrary trailing bytes or
+        // transparent uncompressed input must never be accepted.
+        auto *next = stream.next_in;
+        const auto remaining = stream.avail_in;
+        if (inflateReset2(&stream, MAX_WBITS + 16) != Z_OK)
+          return path_error(ErrorCode::unsafe_archive, "release archive decompressor could not be reset");
+        stream.next_in = next;
+        stream.avail_in = remaining;
+      }
+      else if (status != Z_OK || (count == 0 && stream.avail_in == before))
+        return path_error(ErrorCode::unsafe_archive, "tar.gz stream is malformed, truncated or failed integrity checks");
     }
-    const int closeStatus = gzclose(input);
-    if (amount < 0 || closeStatus != Z_OK)
-      return path_error(ErrorCode::unsafe_archive, "tar.gz stream is malformed or failed integrity checks");
 
     const auto octal = [](std::string_view field) -> std::optional<std::uint64_t>
     {

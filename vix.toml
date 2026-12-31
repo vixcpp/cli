@@ -2818,3 +2818,8 @@ visibility = "private"
 [[tests]]
 name = "distribution-archive-tests"
 target = "distribution-archive-tests"
+
+[[tests]]
+name = "distribution-verified-archive-input-tests"
+target = "distribution-runtime-tests"
+arguments = ["--verified-byte-input"]

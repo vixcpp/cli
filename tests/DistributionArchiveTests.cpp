@@ -1,4 +1,6 @@
 #include <vix/cli/distribution/Runtime.hpp>
+#include "../src/distribution/ArchiveInput.hpp"
+#include "DistributionTestDirectory.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,7 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <random>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <zlib.h>
@@ -20,32 +22,7 @@ namespace
     if (!condition)
       throw std::runtime_error(message);
   }
-  struct Fixture
-  {
-    fs::path root;
-    Fixture()
-    {
-      std::random_device random;
-      for (unsigned attempt = 0; attempt != 128; ++attempt)
-      {
-        const auto candidate = fs::temp_directory_path() / ("vix-distribution-archive-" + std::to_string(random()));
-        if (fs::create_directory(candidate))
-        {
-          root = candidate;
-          return;
-        }
-      }
-      throw std::runtime_error("cannot claim isolated archive fixture");
-    }
-    ~Fixture()
-    {
-      std::error_code ignored;
-      for (fs::recursive_directory_iterator entry(root, ignored), end; entry != end && !ignored; entry.increment(ignored))
-        if (fs::is_regular_file(entry->symlink_status(ignored)))
-          fs::permissions(entry->path(), fs::perms::owner_write, fs::perm_options::add, ignored);
-      fs::remove_all(root, ignored);
-    }
-  };
+  using Fixture = vix::cli::tests::DistributionTestDirectory;
   std::string tar_file(std::string_view name, std::string_view body)
   {
     std::array<char, 512> header{};
@@ -80,6 +57,12 @@ namespace
     const int closed = gzclose(output);
     require(amount == static_cast<int>(bytes.size()) && closed == Z_OK, "cannot write fixture archive");
   }
+  std::string read(const fs::path &path)
+  {
+    std::ifstream input(path, std::ios::binary);
+    require(input.good(), "cannot read fixture archive");
+    return {std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+  }
 }
 
 int main()
@@ -113,6 +96,52 @@ try
   gzip(unicode, record + std::string(1024, '\0'));
   require(extractor.extract(d::ArchiveFormat::tar_gz, unicode, fixture.root / "unicode-output").valid(),
       "native Unicode archive path could not be opened");
+  const auto bytes = read(unicode);
+  const auto byte_case = [&](const char *name, std::string_view input, bool valid)
+  {
+    const auto result = extractor.extract_verified_bytes(d::ArchiveFormat::tar_gz, input, fixture.root / name);
+    if (result.valid() != valid)
+      throw std::runtime_error(std::string{name} + ": " + (result.error ? result.error->message : "invalid gzip accepted"));
+    if (!valid)
+      require(result.error && result.error->code == d::ErrorCode::unsafe_archive, "wrong gzip error category");
+  };
+  byte_case("plain-tar", record + std::string(1024, '\0'), false);
+  byte_case("gzip-trailing-junk", bytes + "untrusted", false);
+  byte_case("gzip-truncated", std::string_view{bytes}.substr(0, bytes.size() - 1), false);
+  auto corrupt = bytes;
+  corrupt[corrupt.size() - 8] ^= 1;
+  byte_case("gzip-crc", corrupt, false);
+  byte_case("empty-gzip-input", {}, false);
+  const auto first = fixture.root / "first.gz", second = fixture.root / "second.gz";
+  gzip(first, record.substr(0, 512));
+  gzip(second, record.substr(512) + std::string(1024, '\0'));
+  byte_case("gzip-concatenated", read(first) + read(second), true);
+  gzip(first, {});
+  const auto emptyMember = read(first);
+  auto members = bytes;
+  for (unsigned index = 0; index != 1023; ++index)
+    members += emptyMember;
+  byte_case("gzip-member-boundary", members, true);
+  byte_case("gzip-member-limit", members + emptyMember, false);
+
+  const auto bounded = d::detail::read_archive_input(unicode, bytes.size());
+  require(bounded.valid() && *bounded.value == bytes, "bounded input did not preserve exact archive bytes");
+  const auto changed = d::detail::read_archive_input(unicode, bytes.size() + 1);
+  require(!changed.valid() && changed.error->code == d::ErrorCode::artifact_digest_mismatch,
+      "changed observed archive size was accepted");
+  // Installation passes these already-verified bytes. Replacing the download
+  // path cannot replace the bytes subsequently interpreted by the extractor.
+  std::ofstream(unicode, std::ios::binary | std::ios::trunc) << "replacement input";
+  byte_case("detached-verified-bytes", bytes, true);
+  struct LegacyExtractor final : d::ArchiveExtractor
+  {
+    unsigned pathCalls{0};
+    d::Result<fs::path> extract(d::ArchiveFormat, const fs::path &, const fs::path &output) override
+    { ++pathCalls; return {output, {}}; }
+  } legacy;
+  const auto unsupported = legacy.extract_verified_bytes(d::ArchiveFormat::tar_gz, bytes, fixture.root / "legacy");
+  require(!unsupported.valid() && unsupported.error->code == d::ErrorCode::unsupported_archive && legacy.pathCalls == 0,
+      "legacy adapter bypassed the verified-byte installation boundary");
   return 0;
 }
 catch (const std::exception &error)

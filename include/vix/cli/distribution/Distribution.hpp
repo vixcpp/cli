@@ -281,6 +281,16 @@ namespace vix::cli::distribution
     virtual Result<std::filesystem::path> extract(
         ArchiveFormat format, const std::filesystem::path &verifiedArchive,
         const std::filesystem::path &stagingDirectory) = 0;
+    // Installation verifies the signed digest over these same borrowed bytes.
+    // Extraction is synchronous and must not reopen a mutable download path.
+    // Legacy adapters remain source-compatible, but fail closed until they
+    // explicitly implement this authenticated installation boundary.
+    virtual Result<std::filesystem::path> extract_verified_bytes(
+        ArchiveFormat, std::string_view, const std::filesystem::path &)
+    {
+      return {{}, Error{ErrorCode::unsupported_archive,
+          "distribution extractor cannot consume verified archive bytes"}};
+    }
   };
 } // namespace vix::cli::distribution
 

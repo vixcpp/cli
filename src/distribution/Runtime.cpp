@@ -1,4 +1,5 @@
 #include <vix/cli/distribution/Runtime.hpp>
+#include "ArchiveInput.hpp"
 
 #include <vix/engine/detail/tomlplusplus/toml.hpp>
 #include <vix/requests/Client.hpp>
@@ -673,19 +674,19 @@ namespace vix::cli::distribution
       fs::remove_all(staging, ec);
       return {{}, fail(ErrorCode::artifact_digest_mismatch, "downloaded artifact size is invalid or differs from signed metadata")};
     }
-    std::ifstream archiveInput(*archive.value, std::ios::binary);
-    if (!archiveInput)
+    const auto input = detail::read_archive_input(*archive.value, archiveSize);
+    if (!input.valid())
     {
       fs::remove_all(staging, ec);
-      return {{}, fail(ErrorCode::artifact_fetch_failed, "downloaded release artifact cannot be read")};
+      return {{}, input.error};
     }
-    const std::string bytes{std::istreambuf_iterator<char>{archiveInput}, std::istreambuf_iterator<char>{}};
+    const auto &bytes = *input.value;
     if (bytes.size() != archiveSize || !verify_distribution_artifact(bytes, artifactIt->digest).valid())
     {
       fs::remove_all(staging, ec);
       return {{}, fail(ErrorCode::artifact_digest_mismatch, "downloaded artifact differs from signed size or digest")};
     }
-    const auto extracted = extractor_.extract(artifactIt->archive, *archive.value, staging / "unpacked");
+    const auto extracted = extractor_.extract_verified_bytes(artifactIt->archive, bytes, staging / "unpacked");
     if (!extracted.valid())
     {
       fs::remove_all(staging, ec);
@@ -1130,17 +1131,17 @@ namespace vix::cli::distribution
     if (ec || archiveSize > maximum_distribution_archive_bytes ||
         (plan.value->artifact->size && archiveSize != *plan.value->artifact->size))
       return {{}, fail(ErrorCode::artifact_digest_mismatch, "downloaded artifact size is invalid or differs from the signed manifest")};
-    std::ifstream archiveInput(*archive.value, std::ios::binary);
-    if (!archiveInput)
-      return {{}, fail(ErrorCode::artifact_fetch_failed, "downloaded release artifact cannot be read")};
-    const std::string bytes{std::istreambuf_iterator<char>{archiveInput}, std::istreambuf_iterator<char>{}};
+    const auto input = detail::read_archive_input(*archive.value, archiveSize);
+    if (!input.valid())
+      return {{}, input.error};
+    const auto &bytes = *input.value;
     if (bytes.size() != archiveSize || !verify_distribution_artifact(bytes, plan.value->artifact->digest).valid())
       return {{}, fail(ErrorCode::artifact_digest_mismatch, "downloaded artifact differs from its signed size or digest")};
     const auto extractedDir = staging / "root";
     fs::create_directories(extractedDir, ec);
     if (ec)
       return {{}, fail(ErrorCode::staging_failed, "extraction staging directory could not be created")};
-    const auto extracted = extractor_.extract(plan.value->artifact->archive, *archive.value, extractedDir);
+    const auto extracted = extractor_.extract_verified_bytes(plan.value->artifact->archive, bytes, extractedDir);
     if (!extracted.valid())
       return {{}, extracted.error};
     const auto executablePath = *extracted.value / "bin" / "vix";
@@ -1293,15 +1294,15 @@ namespace vix::cli::distribution
       cleanup();
       return {{}, fail(ErrorCode::artifact_digest_mismatch, "target SDK archive size differs from signed metadata or exceeds the bound")};
     }
-    std::ifstream archiveInput(*archive.value, std::ios::binary);
-    if (!archiveInput) { cleanup(); return {{}, fail(ErrorCode::artifact_fetch_failed, "target SDK archive cannot be read")}; }
-    const std::string bytes{std::istreambuf_iterator<char>{archiveInput}, std::istreambuf_iterator<char>{}};
+    const auto input = detail::read_archive_input(*archive.value, archiveSize);
+    if (!input.valid()) { cleanup(); return {{}, input.error}; }
+    const auto &bytes = *input.value;
     if (bytes.size() != archiveSize || !verify_distribution_artifact(bytes, selected->digest).valid())
     {
       cleanup();
       return {{}, fail(ErrorCode::artifact_digest_mismatch, "target SDK archive differs from signed digest")};
     }
-    const auto extracted = extractor_.extract(selected->archive, *archive.value, staging / "unpacked");
+    const auto extracted = extractor_.extract_verified_bytes(selected->archive, bytes, staging / "unpacked");
     if (!extracted.valid()) { cleanup(); return {{}, extracted.error}; }
     if (!fs::is_directory(*extracted.value / "include", ec) || ec ||
         !fs::is_regular_file(*extracted.value / "lib" / "cmake" / "Vix" / "VixConfig.cmake", ec) || ec)

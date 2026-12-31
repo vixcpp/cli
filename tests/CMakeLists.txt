@@ -397,6 +397,13 @@ target_include_directories(vix_cli_native_metadata_acquisition_tests PRIVATE
 )
 add_test(NAME vix_cli_native_metadata_acquisition_tests COMMAND vix_cli_native_metadata_acquisition_tests)
 
+add_executable(vix_cli_package_user_storage_tests PackageUserStorageTests.cpp)
+target_link_libraries(vix_cli_package_user_storage_tests PRIVATE vix::env)
+if (TARGET vix_warnings)
+  target_link_libraries(vix_cli_package_user_storage_tests PRIVATE vix_warnings)
+endif()
+add_test(NAME vix_cli_package_user_storage_tests COMMAND vix_cli_package_user_storage_tests)
+
 add_executable(vix_cli_native_package_command_runtime_tests
   NativePackageCommandRuntimeTests.cpp
   ../src/diagnostics/IssueAdapters.cpp

@@ -1,5 +1,5 @@
 #include <vix/cli/project/native/NativePackageInstall.hpp>
-#include <vix/env/Legacy.hpp>
+#include "PackageUserStorage.hpp"
 #include <vix/cli/util/ProjectMutation.hpp>
 #include <vix/cli/util/Ui.hpp>
 #include <vix/cli/util/OperationProgress.hpp>
@@ -67,11 +67,8 @@ namespace vix::cli::project::native
 
   fs::path package_content_store_path()
   {
-    if (const char *xdg = vix::env::legacy::getenv("XDG_CACHE_HOME"); xdg && *xdg)
-      return fs::path{xdg} / "vix" / "package-content";
-    if (const char *home = vix::env::legacy::getenv("HOME"); home && *home)
-      return fs::path{home} / ".cache" / "vix" / "package-content";
-    return {};
+    const auto root = detail::package_user_storage_root(detail::PackageUserStorage::cache);
+    return root.empty() ? root : root / "package-content";
   }
 
   fs::path package_materialization_root(const fs::path &projectRoot)
@@ -192,7 +189,7 @@ namespace vix::cli::project::native
     if (storePath.empty())
     {
       present_simple("package.unrecognized",
-                     "cannot determine package content store path; set HOME or XDG_CACHE_HOME",
+                     "cannot determine package content store path; configure XDG_CACHE_HOME, HOME or a native Windows user profile",
                      diagnostics::Category::package);
       return 1;
     }

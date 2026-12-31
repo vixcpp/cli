@@ -1,11 +1,11 @@
 #include <vix/cli/project/native/PackageCommandRuntime.hpp>
+#include "PackageUserStorage.hpp"
 #include <vix/cli/diagnostics/IssueAdapters.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
 #include <vix/cli/Style.hpp>
 #include <vix/cli/util/Ui.hpp>
 #include <vix/cli/util/OperationProgress.hpp>
 #include <vix/cli/util/ProjectMutation.hpp>
-#include <vix/env/Legacy.hpp>
 
 #include <vix/cli/project/native/GitPackageMetadataSource.hpp>
 #include <vix/cli/project/native/MetadataStorage.hpp>
@@ -91,13 +91,6 @@ namespace vix::cli::project::native
       while (!result.empty() && result.back() == '-') result.pop_back();
       if (result == "git" || !valid_package_alias(result)) return std::nullopt;
       return result;
-    }
-
-    std::optional<std::string> env_value(const char *name)
-    {
-      const char *value = vix::env::legacy::getenv(name);
-      if (!value || value[0] == '\0') return std::nullopt;
-      return std::string{value};
     }
 
     bool metadata_location(std::string_view descriptor)
@@ -529,11 +522,9 @@ namespace vix::cli::project::native
 
   fs::path registry_runtime_configuration_path()
   {
-    if (const auto overridePath = env_value("VIX_REGISTRY_CONFIG")) return fs::path{*overridePath};
-    const auto configHome = env_value("XDG_CONFIG_HOME");
-    if (configHome) return fs::path{*configHome} / "vix" / "registries.toml";
-    const auto home = env_value("HOME");
-    return home ? fs::path{*home} / ".config" / "vix" / "registries.toml" : fs::path{};
+    if (const auto path = detail::package_environment_path("VIX_REGISTRY_CONFIG"); !path.empty()) return path;
+    const auto root = detail::package_user_storage_root(detail::PackageUserStorage::configuration);
+    return root.empty() ? root : root / "registries.toml";
   }
 
   fs::path metadata_state_path()

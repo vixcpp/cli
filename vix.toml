@@ -1080,6 +1080,22 @@ name = "native-package-materialization-tests"
 target = "native-package-materialization-tests"
 
 [[targets]]
+name = "package-user-storage-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/PackageUserStorageTests.cpp"]
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "env"
+target = "env"
+visibility = "private"
+
+[[tests]]
+name = "package-user-storage-tests"
+target = "package-user-storage-tests"
+
+[[targets]]
 name = "native-package-install-tests"
 kind = "executable"
 default-build = false

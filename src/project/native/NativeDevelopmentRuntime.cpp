@@ -516,7 +516,7 @@ namespace vix::cli::project::native
           const auto storePath = package_content_store_path();
           if (storePath.empty())
           {
-            diagnostic = "cannot determine P10P path; set HOME or XDG_CACHE_HOME";
+            diagnostic = "cannot determine package content store path; configure XDG_CACHE_HOME, HOME or a native Windows user profile";
             errorCode = NativeDevelopmentErrorCode::package_preparation_failure;
             return std::nullopt;
           }

@@ -192,6 +192,15 @@ vix install
 
 `vix install` installs the exact dependency set in `vix.lock`; it does not search for or update packages. Use `vix update` when you want to resolve newer compatible versions.
 
+Package content, trusted metadata state and Registry configuration preserve the
+existing `XDG_CACHE_HOME`, `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and `HOME` layouts.
+When these are absent on Windows, content uses `LOCALAPPDATA/vix/package-content`,
+state uses `LOCALAPPDATA/vix/state/metadata`, and configuration uses
+`APPDATA/vix/registries.toml`. Native user-profile paths provide the fallback when
+the application-data variables are absent. Path lookup preserves the operating
+system's native encoding; it does not create storage in the current project when
+no user location can be determined.
+
 ## Distribution ownership
 
 The complete native distribution format contains the CLI, its matching native SDK, and the bundled target SDKs. Extract such an archive to a directory you control and run `bin/vix` (or `bin/vix.exe` on Windows) directly. A managed installation receipt, automatic PATH change, and a second Vix component download are not required. A compatible C++ compiler and the platform development tools remain external prerequisites. Target SDKs are isolated under `target-sdks/<target>`; cross-compilation must select that target prefix explicitly instead of the native prefix. Consult the official Downloads catalog for the archives that have actually been published; the initial 3.0.0 publication predates this complete format.

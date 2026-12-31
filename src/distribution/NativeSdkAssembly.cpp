@@ -1,0 +1,180 @@
+#include <vix/cli/distribution/NativeSdkAssembly.hpp>
+#include <vix/cli/project/native/SdkComponentContract.hpp>
+#include <vix/cli/project/native/SdkUsage.hpp>
+#include <vix/cli/project/native/TomlParser.hpp>
+#include <vix/cli/util/NativePathText.hpp>
+#include <vix/engine/NativeBuild.hpp>
+#include <vix/engine/NativeBuildLock.hpp>
+#include <vix/engine/NativeToolchain.hpp>
+#include <vix/engine/NativeWorkspace.hpp>
+#include <vix/engine/ContentHash.hpp>
+#include <vix/engine/detail/PortableOutputPath.hpp>
+#include "DistributionTreePublication.hpp"
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <fstream>
+#include <stdexcept>
+
+namespace vix::cli::distribution
+{
+  namespace fs = std::filesystem;
+  namespace n = vix::engine::native;
+  namespace p = vix::cli::project::native;
+  namespace
+  {
+    struct Cancelled {};
+    void stop(const std::atomic<bool> *requested)
+    { if (requested && requested->load()) throw Cancelled{}; }
+    [[noreturn]] void reject(std::string message)
+    { throw std::runtime_error("native SDK assembly: " + std::move(message)); }
+  }
+
+  Result<NativeSdkAssembly> assemble_native_sdk(const n::NativeWorkspace &workspace,
+      const vix::engine::NativeBuildResult &built, const std::map<std::string, std::string> &components,
+      const fs::path &requestedPrefix, std::string_view revision, const std::atomic<bool> *stopRequested)
+  try
+  {
+    stop(stopRequested);
+    if (revision.size() != 40 || !std::all_of(revision.begin(), revision.end(), [](char c) {
+          return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
+      reject("an exact distribution revision is required");
+    std::error_code error;
+    const auto requested = fs::absolute(requestedPrefix, error).lexically_normal();
+    if (error || n::detail::portable_output_component_issue(util::native_path_text(requested.filename())))
+      reject("output prefix needs a portable final directory name");
+    const auto parent = fs::canonical(requested.parent_path(), error);
+    if (error || !detail::ordinary_directory(parent)) reject("output parent must be an existing ordinary owned directory");
+    for (auto ancestor = parent; !ancestor.empty(); ancestor = ancestor.parent_path())
+    {
+      for (const auto &project : workspace.projects)
+        if (fs::equivalent(ancestor, project.root, error) && !error)
+          reject("output parent must be outside every workspace source root");
+      if (ancestor == ancestor.parent_path()) break;
+    }
+    n::NativeBuildLock lock{parent, stopRequested};
+    if (!lock.valid())
+    {
+      if (lock.cancelled()) throw Cancelled{};
+      reject("output transaction lock could not be acquired");
+    }
+    stop(stopRequested);
+    const auto exported = project_native_sdk_export(workspace, built, components);
+    if (!exported.valid()) return {{}, exported.error};
+    stop(stopRequested);
+    const auto manifest = p::serialize_native_manifest(p::NativeProject{exported.value->project});
+    if (!manifest.valid()) reject("SDK native project could not be serialized");
+    NativeSdkAssembly result; result.prefix = parent / requested.filename();
+    result.files = exported.value->files;
+    fs::path staging;
+    static std::atomic<unsigned long long> sequence{0};
+    for (unsigned attempt = 0; attempt < 128; ++attempt)
+    {
+      stop(stopRequested);
+      const auto name = ".vix-sdk-stage-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+          '-' + std::to_string(sequence.fetch_add(1));
+      const auto candidate = parent / name;
+      if (fs::create_directory(candidate)) { staging = candidate; break; }
+    }
+    if (staging.empty()) reject("cannot claim isolated output staging");
+    detail::OwnedDistributionStage cleanup{staging};
+    for (const auto &file : exported.value->files)
+    {
+      stop(stopRequested);
+      const auto destination = staging / util::native_path_from_text(file.destination);
+      fs::create_directories(destination.parent_path());
+      std::ifstream input(file.source, std::ios::binary);
+      std::ofstream output(destination, std::ios::binary);
+      std::array<char, 65536> buffer{};
+      std::uintmax_t bytes = 0;
+      while (input.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) || input.gcount())
+      {
+        stop(stopRequested);
+        const auto count = static_cast<std::uintmax_t>(input.gcount());
+        if (count > 256u * 1024u * 1024u - bytes) reject("source file grew beyond its admitted byte limit");
+        bytes += count;
+        output.write(buffer.data(), input.gcount());
+        if (!output) reject("explicit output file could not be copied");
+      }
+      output.close();
+      if (!input.eof() || input.bad() || !output || vix::engine::sha256_file_bounded(destination, bytes) != file.sha256)
+        reject("copied file differs from its verified native inventory");
+    }
+    const auto write = [&](std::string destination, const std::string &bytes) {
+      stop(stopRequested);
+      const auto path = staging / util::native_path_from_text(destination);
+      fs::create_directories(path.parent_path());
+      std::ofstream output(path, std::ios::binary); output << bytes; output.close();
+      if (!output) reject("candidate metadata could not be written");
+      result.files.push_back({{}, std::move(destination), vix::engine::sha256_hex(bytes)});
+    };
+    write("vix.toml", *manifest.text);
+    using Json = nlohmann::json;
+    const auto &toolchain = exported.value->toolchain;
+    const auto platform = n::native_source_platform_from_compiler_target(toolchain.compilerTarget);
+    const auto system = platform.operatingSystem;
+    if (!system || !platform.architecture) reject("observed target facts are incomplete");
+    const auto os = *system == n::NativeOperatingSystem::windows ? "Windows" :
+        *system == n::NativeOperatingSystem::macos ? "Darwin" :
+        *system == n::NativeOperatingSystem::linux_ ? "Linux" :
+        *system == n::NativeOperatingSystem::android ? "Android" : "WASI";
+    const auto abi = *system == n::NativeOperatingSystem::windows ? "MSVC" :
+        *system == n::NativeOperatingSystem::macos ? "Mach-O" : *system == n::NativeOperatingSystem::wasi ? "WASM" : "ELF";
+    const auto compiler = toolchain.compilerFamily == "gcc" ? "GNU" :
+        toolchain.compilerFamily == "clang" ? "Clang" : toolchain.compilerFamily == "apple-clang" ? "AppleClang" :
+        toolchain.compilerFamily == "msvc" ? "MSVC" : "unknown";
+    Json metadata{{"format", 3}, {"distribution", revision}, {"platform", os},
+        {"architecture", n::to_string(*platform.architecture)}, {"binary_abi", abi},
+        {"compiler_id", compiler}, {"compiler_version", toolchain.compilerVersion},
+        {"compiler_target", toolchain.compilerTarget}, {"library_architecture", ""},
+        {"cxx_standard_library", toolchain.cxxStandardLibrary},
+        {"libstdcxx_abi", toolchain.cxxStandardLibrary == "libstdc++" ? toolchain.libstdcxxAbi : "not-applicable"},
+        {"native_project_sha256", vix::engine::sha256_hex(*manifest.text)},
+        {"artifact_sha256", exported.value->artifactDigests}, {"components", Json::object()}};
+    for (const auto &[component, target] : exported.value->components)
+    {
+      const auto *contract = p::find_sdk_component(component);
+      if (!contract) reject("component is outside the official SDK contract");
+      metadata["components"][component] = {{"target", target}, {"status", "integrated"},
+          {"cmake_target", contract->cmakeTarget}, {"cmake_component", contract->cmakeComponent}};
+    }
+    Json provenance{{"format", 1}, {"distribution", revision}, {"configuration", exported.value->buildConfiguration},
+        {"toolchain_identity_sha256", vix::engine::sha256_hex(n::native_toolchain_identity_material(toolchain))},
+        {"manifests", Json::object()}};
+    for (const auto &project : workspace.projects) provenance["manifests"][project.member] = project.manifestIdentity;
+    write("share/vix/native-sdk-build.json", provenance.dump(2) + '\n');
+    write("share/vix/native-sdk-usage.json", metadata.dump(2) + '\n');
+    std::string issue;
+    const auto validated = p::load_native_sdk_usage(staging, {}, issue, true, platform);
+    if (!validated) reject("candidate metadata does not satisfy the native provider contract: " + issue);
+    vix::engine::process::ObservationOptions observation; observation.stopRequested = stopRequested;
+    for (const auto &snapshot : built.verifiedInputSnapshots)
+    {
+      stop(stopRequested);
+      if (!n::native_input_snapshot_matches(snapshot, issue, &observation))
+      { stop(stopRequested); reject("successful build inputs changed before candidate publication: " + issue); }
+    }
+    for (auto &file : result.files)
+    {
+      stop(stopRequested);
+      if (vix::engine::sha256_file_bounded(staging / util::native_path_from_text(file.destination),
+          256u * 1024u * 1024u) != file.sha256) reject("candidate output changed before publication");
+      file.source = result.prefix / util::native_path_from_text(file.destination);
+    }
+    stop(stopRequested);
+    if (fs::canonical(requested.parent_path(), error) != parent || error)
+      reject("output parent locator changed before publication");
+    const auto promoted = detail::promote_release_tree(staging, result.prefix, "verified native SDK candidate");
+    if (!promoted.valid()) return {{}, promoted.error};
+    if (*promoted.value) cleanup.release(); // The old staging locator grants no deletion ownership after rename.
+    result.unchanged = !*promoted.value;
+    return {std::move(result), {}};
+  }
+  catch (const Cancelled &)
+  { return {{}, Error{ErrorCode::staging_failed, "native SDK assembly cancelled before publication"}}; }
+  catch (const fs::filesystem_error &)
+  { return {{}, Error{ErrorCode::staging_failed, "native SDK assembly contains an unavailable or conflicting filesystem path"}}; }
+  catch (const std::exception &error)
+  { return {{}, Error{ErrorCode::staging_failed, error.what()}}; }
+}

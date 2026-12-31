@@ -1,7 +1,7 @@
 #include <vix/cli/distribution/Runtime.hpp>
 #include "ArchiveInput.hpp"
 #include "WindowsJunction.hpp"
-#include "DistributionTreeComparison.hpp"
+#include "DistributionTreePublication.hpp"
 #include "InstallationIntent.hpp"
 #include "OwnedInstallationTree.hpp"
 #include <vix/cli/util/NativePathText.hpp>
@@ -49,40 +49,9 @@ namespace vix::cli::distribution
       return {code, std::move(message)};
     }
 
-    bool ordinary_directory(const fs::path &path)
-    {
-      std::error_code error;
-      const auto status = fs::symlink_status(path, error);
-      if (error || !fs::is_directory(status) || fs::is_symlink(status)) return false;
-#ifdef _WIN32
-      const DWORD attributes = GetFileAttributesW(path.c_str());
-      if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return false;
-#endif
-      return true;
-    }
-
-    Result<bool> promote_release_tree(const fs::path &verifiedRoot, const fs::path &destination)
-    {
-      std::error_code error;
-      const auto status = fs::symlink_status(destination, error);
-      if (error && error != std::errc::no_such_file_or_directory)
-        return {{}, fail(ErrorCode::staging_failed, "release version destination could not be inspected")};
-      if (fs::exists(status))
-      {
-        if (!ordinary_directory(destination))
-          return {{}, fail(ErrorCode::invalid_distribution, "release version destination is aliased or has a conflicting type")};
-        const auto same = detail::distribution_trees_match(verifiedRoot, destination);
-        if (!same.valid()) return {{}, same.error};
-        if (!*same.value)
-          return {{}, fail(ErrorCode::already_installed, "existing version content differs from the authenticated release; refusing to overwrite it")};
-        return {false, {}}; // Verified reuse grants no deletion ownership.
-      }
-      error.clear();
-      fs::rename(verifiedRoot, destination, error);
-      if (error)
-        return {{}, fail(ErrorCode::staging_failed, "validated release version could not be promoted")};
-      return {true, {}};
-    }
+    using detail::ordinary_directory;
+    using detail::promote_release_tree;
+    using RemoveTreeOnExit = detail::OwnedDistributionStage;
 
     class InstallationLock
     {
@@ -161,20 +130,6 @@ namespace vix::cli::distribution
         return fd_ >= 0;
 #endif
       }
-    };
-
-    struct RemoveTreeOnExit
-    {
-      fs::path path;
-      bool active{true};
-      ~RemoveTreeOnExit()
-      {
-        if (active)
-        {
-          (void)detail::retire_owned_installation_tree(path);
-        }
-      }
-      void release() { active = false; }
     };
 
     Result<Unit> retire_installation_metadata(const fs::path &path)

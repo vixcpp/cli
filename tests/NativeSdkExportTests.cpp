@@ -1,4 +1,6 @@
 #include <vix/cli/distribution/NativeSdkExport.hpp>
+#include <vix/cli/distribution/NativeSdkAssembly.hpp>
+#include <vix/cli/project/native/SdkUsage.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/util/NativePathText.hpp>
 #include <vix/engine/Engine.hpp>
@@ -10,6 +12,7 @@
 #include "DistributionTestDirectory.hpp"
 #include <algorithm>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 
@@ -178,6 +181,47 @@ int provider_value(void);
   write(prefix / "vix.toml", *document.text);
   const auto sdk = n::load_native_sdk_project(prefix, projected.value->components, projected.value->artifactDigests, nullptr);
   require(sdk.valid(), "projected SDK does not obey the common imported project contract");
+  const auto output = fixture.root / "candidate output";
+  fs::create_directory(output);
+  const auto assembledPrefix = output / fs::path{u8"assembled SDK é"};
+  const auto revision = vix::engine::sha256_hex(*document.text).substr(0, 40); // Synthetic fixture provenance, never a release revision.
+  const auto assembled = d::assemble_native_sdk(*workspace.value, built, components, assembledPrefix, revision);
+  if (!assembled.valid()) std::cerr << assembled.error->message << '\n';
+  require(assembled.valid() && !assembled.value->unchanged, "native SDK candidate was not published");
+  for (const auto &file : assembled.value->files)
+    require(file.source == assembled.value->prefix / u::native_path_from_text(file.destination) &&
+        vix::engine::sha256_file(file.source) == file.sha256, "candidate file inventory differs from the published bytes");
+  std::string providerIssue;
+  const auto installed = vix::cli::project::native::load_native_sdk_usage(assembled.value->prefix,
+      {"Files", "Process"}, providerIssue, false,
+      n::native_source_platform_from_compiler_target(built.context.toolchain.compilerTarget));
+  require(installed && installed->nativeProject && providerIssue.empty(), "assembled SDK failed the production metadata reader");
+  auto first = std::async(std::launch::async, [&] {
+    return d::assemble_native_sdk(*workspace.value, built, components, assembledPrefix, revision);
+  });
+  auto second = std::async(std::launch::async, [&] {
+    return d::assemble_native_sdk(*workspace.value, built, components, assembledPrefix, revision);
+  });
+  const auto one = first.get(), two = second.get();
+  require(one.valid() && two.valid() && one.value->unchanged && two.value->unchanged,
+      "concurrent identical SDK preparation did not reuse its immutable output");
+  std::atomic<bool> cancelled{true};
+  const auto cancelledPrefix = output / "cancelled SDK";
+  const auto aborted = d::assemble_native_sdk(*workspace.value, built, components, cancelledPrefix, revision, &cancelled);
+  require(!aborted.valid() && aborted.error->message.find("cancelled before publication") != std::string::npos &&
+      !fs::exists(cancelledPrefix), "cancelled SDK preparation published an output prefix");
+  const auto conflicting = output / "maintainer SDK";
+  write(conflicting / "keep.txt", "maintainer content\n");
+  const auto conflict = d::assemble_native_sdk(*workspace.value, built, components, conflicting, revision);
+  require(!conflict.valid() && conflict.error->code == d::ErrorCode::already_installed &&
+      fs::is_regular_file(conflicting / "keep.txt") && !fs::exists(conflicting / "vix.toml"),
+      "SDK assembly overwrote a different preexisting directory");
+  const auto inSource = d::assemble_native_sdk(*workspace.value, built, components, root / "sdk-output", revision);
+  require(!inSource.valid() && inSource.error->message.find("outside every workspace source root") != std::string::npos,
+      "SDK assembly could contaminate its source workspace");
+  for (const auto &entry : fs::directory_iterator(output))
+    require(!u::native_path_text(entry.path().filename()).starts_with(".vix-sdk-stage-"),
+        "failed or reused SDK preparation left an owned staging tree");
   const auto consumer = fixture.root / "consumer";
   write(consumer / "main.cpp", R"(#include <cstdio>
 #include <vix/fixture.hpp>
@@ -202,13 +246,8 @@ sources=["main.cpp"]
 sdk={private=["Files","Process"]}
 )");
   auto application = request; application.projectRoot = consumer; application.target = "app";
-  n::NativeSdkUsage usage;
-  usage.prefix = fs::canonical(prefix); usage.nativeProject = sdk.value; usage.fingerprint = sdk.value->identity();
-  usage.compilerTarget = projected.value->toolchain.compilerTarget;
-  usage.targetPlatform = n::native_source_platform_from_compiler_target(usage.compilerTarget);
-  usage.cxxStandardLibrary = projected.value->toolchain.cxxStandardLibrary;
-  usage.libstdcxxAbi = projected.value->toolchain.libstdcxxAbi;
-  application.usage = usage;
+  application.usage = *installed;
+  application.configurationInputs = vix::cli::project::native::native_sdk_configuration_inputs(*installed);
   const auto executable = engine.build(application); check(executable);
   const auto binary = std::find_if(executable.plan.artifacts.begin(), executable.plan.artifacts.end(),
       [](const auto &artifact) { return artifact.target == "app"; });

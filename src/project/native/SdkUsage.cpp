@@ -117,7 +117,8 @@ namespace vix::cli::project::native
     diagnostic.clear();
     try
     {
-      const auto absolutePrefix = fs::canonical(prefix);
+      const auto declaredPrefix = fs::absolute(prefix).lexically_normal();
+      const auto absolutePrefix = fs::canonical(declaredPrefix);
       const auto metadataPath = absolutePrefix / "share/vix/native-sdk-usage.json";
       const auto source = read_file(metadataPath);
       const auto document = nlohmann::json::parse(source);
@@ -193,11 +194,13 @@ namespace vix::cli::project::native
         if (!document.at("artifact_sha256").is_object())
           throw std::runtime_error("native SDK artifact identities must be an object");
         const auto artifacts = document.at("artifact_sha256").get<std::map<std::string, std::string>>();
-        auto loaded = native::load_native_sdk_project(absolutePrefix, std::move(exports), artifacts, nullptr);
+        auto loaded = native::load_native_sdk_project(declaredPrefix, std::move(exports), artifacts, nullptr);
         if (!loaded.valid())
           throw std::runtime_error(loaded.issues.empty() ? "native SDK project could not be loaded" : loaded.issues.front());
         if (loaded.value->manifest_identity() != document.at("native_project_sha256").get<std::string>())
           throw std::runtime_error("native SDK project differs from its expected SHA-256");
+        if (loaded.value->source_root() != absolutePrefix)
+          throw std::runtime_error("native SDK source locator changed while loading metadata");
         if (loaded.value->has_binary_libraries() && artifacts.empty())
           throw std::runtime_error("compiled native SDK metadata requires artifact SHA-256 identities");
         const auto sdkPlatform = usage.compilerTarget.empty() ? usage.targetPlatform :
@@ -229,6 +232,7 @@ namespace vix::cli::project::native
           verify(*selected.target->artifact);
           if (selected.target->runtime && selected.target->runtime->file) verify(*selected.target->runtime->file);
         }
+        usage.prefix = declaredPrefix;
         usage.nativeProject = std::move(loaded.value);
         // The immutable metadata already contains the expected identities.
         // Selection must not change the global SDK identity between consumers.

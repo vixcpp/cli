@@ -55,6 +55,15 @@ namespace
         loaded->nativeProject->exports().at("Standard") == "standard",
         "native SDK metadata did not use the common imported project: " + issue);
     const auto fingerprint = loaded->fingerprint;
+#if !defined(_WIN32)
+    const auto alias = prefix.parent_path() / "selected SDK alias";
+    fs::create_directory_symlink(prefix, alias);
+    const auto aliased = vix::cli::project::native::load_native_sdk_usage(alias, {"Standard"}, issue, false, sdkPlatform);
+    require(aliased && aliased->prefix == alias && aliased->nativeProject &&
+        aliased->nativeProject->declared_root() == alias && aliased->nativeProject->source_root() == fs::canonical(prefix),
+        "SDK provider discarded its declared alias and could not detect later locator changes");
+    fs::remove(alias);
+#endif
     const auto all = load({}, true);
     require(all && all->fingerprint == fingerprint, "SDK component selection changed the immutable metadata identity");
     const auto inputs = vix::cli::project::native::native_sdk_configuration_inputs(*loaded);

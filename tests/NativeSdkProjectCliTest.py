@@ -113,7 +113,7 @@ class NativeSdkProject(unittest.TestCase):
         self.consumer.mkdir()
         self.source = self.root / "standalone files" / "main é file.cpp"
         self.source.parent.mkdir()
-        source = ('#include <cstdio>\n#include <cstdlib>\n#include <vix/fixture.hpp>\n#ifndef SDK_PUBLIC\n#error missing SDK requirement\n#endif\n'
+        source = ('#include <cstdio>\n#include <cstdlib>\n#include <vix/fixture.hpp>\n#if SDK_PUBLIC != 1\n#error incorrect SDK requirement\n#endif\n'
             'int main(){std::puts("42");if(auto*p=std::getenv("SDK_EXECUTION_MARKER")){if(auto*f=std::fopen(p,"w")){std::fclose(f);}}return sdk_value()+sdk_dynamic()-42;}\n')
         self.source.write_text(source)
         (self.consumer / "main.cpp").write_text(source)
@@ -186,6 +186,33 @@ class NativeSdkProject(unittest.TestCase):
         failure = self.invoke(self.source.name, "-e", "object", expected=1)
         self.assertIn("expected SHA-256", failure)
         self.assertEqual(self.commands(), before, "a stale SDK document reached compilation")
+
+    def test_sdk_locator_retargeted_after_frontend_load_is_rejected(self):
+        alternative = self.root / "alternative SDK"
+        shutil.copytree(self.sdk, alternative)
+        header = alternative / "include/vix/fixture.hpp"
+        header.write_text("#undef SDK_PUBLIC\n#define SDK_PUBLIC 2\n" + header.read_text())
+        alias = self.root / "selected SDK alias"
+        alias.symlink_to(self.sdk, target_is_directory=True)
+        self.env["VIX_SELECTED_SDK_PREFIX"] = str(alias)
+        once = self.root / "retarget once"
+        once.touch()
+        wrapper = Path(self.env["CXX"])
+        original = wrapper.read_text()
+        trigger = ("if '-dM' in sys.argv and os.path.exists(" + repr(str(once)) + "):\n" +
+            " os.unlink(" + repr(str(once)) + ")\n os.unlink(" + repr(str(alias)) + ")\n" +
+            " os.symlink(" + repr(str(alternative)) + ", " + repr(str(alias)) + ")\n")
+        wrapper.write_text(original.replace("os.execv(", trigger + "os.execv(", 1))
+        result = subprocess.run([VIX, self.source.name, "--diagnostics=off"], cwd=self.source.parent,
+            env=self.env, capture_output=True, text=True, timeout=45)
+        failure = result.stdout + result.stderr
+        self.assertFalse(once.exists(), "fixture did not reach actual toolchain observation")
+        self.assertEqual(alias.resolve(), alternative.resolve())
+        self.assertEqual(result.returncode, 2, failure)
+        self.assertFalse(self.forbidden.exists(), "SDK locator failure invoked an external build backend")
+        self.assertIn("SDK source locator changed after loading", failure)
+        self.assertFalse(any("-c" in arguments for arguments in self.commands()),
+                         "a stale SDK locator reached consumer compilation")
 
 
 if __name__ == "__main__":

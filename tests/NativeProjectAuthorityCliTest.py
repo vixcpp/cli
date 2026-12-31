@@ -77,6 +77,20 @@ add_test(NAME cmake-authority COMMAND app)
         self.assertNotIn("Linking ", warm)
         self.assert_sources_preserved()
 
+    def test_unused_sdk_prefix_preserves_compiled_artifacts(self):
+        self.environment["VIX_SELECTED_SDK_PREFIX"] = ""
+        self.command("build", "app", "-r", "-j", "2", "--backend=native")
+        artifacts = list((self.root / ".vix/build").glob("*/backend/app"))
+        self.assertEqual(len(artifacts), 1)
+        before = artifacts[0].read_bytes(), artifacts[0].stat().st_mtime_ns
+        self.environment["VIX_SELECTED_SDK_PREFIX"] = str(self.base / "unused SDK Ω")
+        warmed = self.command("build", "app", "-r", "-j", "2", "--backend=native", "--verbose")
+        self.assertIn("Up to date", warmed)
+        self.assertNotIn("Compiling ", warmed)
+        self.assertNotIn("Linking ", warmed)
+        self.assertEqual((artifacts[0].read_bytes(), artifacts[0].stat().st_mtime_ns), before)
+        self.assert_sources_preserved()
+
     def test_invalid_and_conflicting_selection(self):
         for command in ("build", "run", "test", "dev"):
             for values in (("--backend",), ("--backend=" ,), ("--backend=unknown",),

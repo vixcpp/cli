@@ -1458,6 +1458,7 @@ add_executable(vix_cli_distribution_foundation_tests
   DistributionTests.cpp
   ../src/distribution/Distribution.cpp
   ../src/distribution/Runtime.cpp
+  ../src/distribution/Archive.cpp
   ../src/project/native/CanonicalHash.cpp
   ../src/project/native/Validation.cpp
   ../src/util/Semver.cpp
@@ -1478,10 +1479,23 @@ endif()
 add_test(NAME vix_cli_distribution_foundation_tests
   COMMAND vix_cli_distribution_foundation_tests)
 
+add_executable(vix_cli_distribution_archive_tests
+  DistributionArchiveTests.cpp
+  ../src/distribution/Archive.cpp
+)
+target_include_directories(vix_cli_distribution_archive_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(vix_cli_distribution_archive_tests PRIVATE vix::engine ZLIB::ZLIB)
+if(TARGET vix_warnings)
+  target_link_libraries(vix_cli_distribution_archive_tests PRIVATE vix_warnings)
+endif()
+add_test(NAME vix_cli_distribution_archive_tests COMMAND vix_cli_distribution_archive_tests)
+
 add_executable(vix_cli_distribution_runtime_tests
   DistributionRuntimeTests.cpp
   ../src/distribution/Distribution.cpp
   ../src/distribution/Runtime.cpp
+  ../src/distribution/Archive.cpp
   ../src/project/native/CanonicalHash.cpp
   ../src/project/native/Validation.cpp
   ../src/util/Semver.cpp

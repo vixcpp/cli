@@ -40,6 +40,7 @@ default-build = false
 output-name = "vix_distribution_runtime"
 sources = [
   "src/distribution/Runtime.cpp",
+  "src/distribution/Archive.cpp",
   "src/diagnostics/Presentation.cpp",
 ]
 includes = { private = ["include"] }
@@ -1510,7 +1511,7 @@ target = "native-package-publication-tests"
 name = "distribution-foundation-tests"
 kind = "executable"
 default-build = false
-sources = ["tests/DistributionTests.cpp", "src/distribution/Distribution.cpp", "src/distribution/Runtime.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/Validation.cpp", "src/util/Semver.cpp"]
+sources = ["tests/DistributionTests.cpp", "src/distribution/Distribution.cpp", "src/distribution/Runtime.cpp", "src/distribution/Archive.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/Validation.cpp", "src/util/Semver.cpp"]
 includes = { private = ["include"] }
 compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
 
@@ -1547,7 +1548,7 @@ target = "distribution-foundation-tests"
 name = "distribution-runtime-tests"
 kind = "executable"
 default-build = false
-sources = ["tests/DistributionRuntimeTests.cpp", "src/distribution/Distribution.cpp", "src/distribution/Runtime.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/Validation.cpp", "src/util/Semver.cpp"]
+sources = ["tests/DistributionRuntimeTests.cpp", "src/distribution/Distribution.cpp", "src/distribution/Runtime.cpp", "src/distribution/Archive.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/Validation.cpp", "src/util/Semver.cpp"]
 includes = { private = ["include"] }
 compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
 
@@ -2795,3 +2796,25 @@ when = { os = ["linux", "windows", "macos"] }
 environment = { PYTHONOPTIMIZE = "0" }
 timeout-ms = 90000
 run-serial = true
+
+[[targets]]
+name = "distribution-archive-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/DistributionArchiveTests.cpp", "src/distribution/Archive.cpp"]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "zlib"
+target = "zlib"
+visibility = "private"
+
+[[tests]]
+name = "distribution-archive-tests"
+target = "distribution-archive-tests"

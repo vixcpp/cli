@@ -96,6 +96,7 @@ add_executable(vix_installer
   src/diagnostics/Presentation.cpp
   src/distribution/Distribution.cpp
   src/distribution/Runtime.cpp
+  src/distribution/Archive.cpp
   src/project/native/CanonicalHash.cpp
   src/project/native/Validation.cpp
   src/util/Semver.cpp

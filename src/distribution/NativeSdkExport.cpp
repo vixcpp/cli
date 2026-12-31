@@ -142,6 +142,16 @@ namespace vix::cli::distribution
           declared.kind == n::TargetKind::executable || !declared.sdkRequirements.empty())
         reject("SDK closure requires independent target-role libraries without another SDK");
       const bool publicTarget = publicClosure.selected.contains(declared.name);
+      const bool compiled = declared.kind != n::TargetKind::interface_library && !n::native_target_is_imported(declared);
+      if (compiled && built.plan.minimumCxxStandards.contains(declared.name) && result.toolchain.cxxStandardLibrary == "libstdc++")
+      {
+        const auto abi = built.plan.libstdcxxAbiRequirements.find(declared.name);
+        if (abi == built.plan.libstdcxxAbiRequirements.end() || (abi->second != "0" && abi->second != "1"))
+          reject("compiled SDK library lacks a known retained libstdc++ ABI setting");
+        if (result.effectiveLibstdcxxAbi && *result.effectiveLibstdcxxAbi != abi->second)
+          reject("compiled SDK closure contains incompatible libstdc++ ABI settings");
+        result.effectiveLibstdcxxAbi = abi->second;
+      }
       n::NativeTarget target;
       target.name = names.at(declared.name); target.kind = declared.kind; target.defaultBuild = false;
       target.language = declared.language;
@@ -186,6 +196,15 @@ namespace vix::cli::distribution
           if (group.visibility != n::UsageVisibility::private_) target.definitions.push_back(group);
         for (const auto &requirement : declared.compileRequirements)
           if (requirement.visibility != n::UsageVisibility::private_) target.compileRequirements.push_back(requirement);
+        if (compiled && result.toolchain.compilerFamily == "msvc")
+        {
+          const auto actual = built.plan.compileRequirements.find(declared.name);
+          if (actual == built.plan.compileRequirements.end() || !actual->second.msvcRuntime)
+            reject("compiled SDK library lacks a retained MSVC runtime setting");
+          n::NativeCompileOptions runtime;
+          runtime.msvcRuntime = actual->second.msvcRuntime;
+          target.compileRequirements.push_back({n::UsageVisibility::public_, runtime});
+        }
         if (std::any_of(declared.configuredHeaders.begin(), declared.configuredHeaders.end(), [](const auto &header) {
               return header.visibility != n::UsageVisibility::private_; }) ||
             std::any_of(declared.generatedIncludes.begin(), declared.generatedIncludes.end(), [](const auto &include) {
@@ -251,6 +270,18 @@ namespace vix::cli::distribution
       }
       if (result.project.targets.size() >= 4096) reject("projected SDK exceeds its 4096-target budget");
       result.project.targets.push_back(std::move(target));
+    }
+    if (result.effectiveLibstdcxxAbi)
+    {
+      if (result.project.targets.size() >= 4096) reject("projected SDK exceeds its 4096-target budget");
+      n::NativeTarget abi;
+      abi.name = "vix-sdk-libstdcxx-abi"; abi.kind = n::TargetKind::interface_library; abi.defaultBuild = false;
+      abi.definitions.push_back({n::UsageVisibility::interface_, {"_GLIBCXX_USE_CXX11_ABI=" + *result.effectiveLibstdcxxAbi}});
+      for (auto &target : result.project.targets)
+        if (std::any_of(result.components.begin(), result.components.end(), [&](const auto &entry) { return entry.second == target.name; }))
+          target.uses.push_back({target.kind == n::TargetKind::interface_library ?
+              n::UsageVisibility::interface_ : n::UsageVisibility::public_, abi.name});
+      result.project.targets.push_back(std::move(abi));
     }
     const auto validation = n::validate_native_project(result.project);
     if (!validation.valid()) reject(validation.issues.front().message);

@@ -211,6 +211,12 @@ format without invoking CMake. Existing format-2 SDK metadata remains readable.
 These provider metadata formats describe SDK contents; they do not authenticate
 an installation or certify binary compatibility by themselves.
 
+Native SDK preparation preserves retained compiler ABI/runtime settings rather
+than assuming the compiler probe's defaults. A compiled closure with conflicting
+or unknown libstdc++ ABI settings is rejected. Consumers still require a
+compatible observed toolchain; source-level macro behavior and universal C++ ABI
+compatibility are not certified by this metadata.
+
 The complete native distribution format contains the CLI, its matching native SDK, and the bundled target SDKs. Extract such an archive to a directory you control and run `bin/vix` (or `bin/vix.exe` on Windows) directly. A managed installation receipt, automatic PATH change, and a second Vix component download are not required. A compatible C++ compiler and the platform development tools remain external prerequisites. Target SDKs are isolated under `target-sdks/<target>`; cross-compilation must select that target prefix explicitly instead of the native prefix. Consult the official Downloads catalog for the archives that have actually been published; the initial 3.0.0 publication predates this complete format.
 
 `vix upgrade` is experimental and applies only to an installation that Vix itself manages. It does not adopt a manually extracted archive. Update such an archive by replacing it through your chosen installation method; use the owning package manager for externally managed installations. Unsupported managed-upgrade environments return an error before changing the active distribution.

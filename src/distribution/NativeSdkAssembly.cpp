@@ -129,7 +129,8 @@ namespace vix::cli::distribution
         {"compiler_id", compiler}, {"compiler_version", toolchain.compilerVersion},
         {"compiler_target", toolchain.compilerTarget}, {"library_architecture", ""},
         {"cxx_standard_library", toolchain.cxxStandardLibrary},
-        {"libstdcxx_abi", toolchain.cxxStandardLibrary == "libstdc++" ? toolchain.libstdcxxAbi : "not-applicable"},
+        {"libstdcxx_abi", toolchain.cxxStandardLibrary == "libstdc++" ?
+            exported.value->effectiveLibstdcxxAbi.value_or(toolchain.libstdcxxAbi) : "not-applicable"},
         {"native_project_sha256", vix::engine::sha256_hex(*manifest.text)},
         {"artifact_sha256", exported.value->artifactDigests}, {"components", Json::object()}};
     for (const auto &[component, target] : exported.value->components)

@@ -36,14 +36,32 @@ namespace
     if (!result.success())
     {
       std::cerr << result.diagnostic << '\n';
-      for (const auto &task : result.execution.taskResults) std::cerr << task.stderrEvidence << '\n';
+      for (const auto &task : result.execution.taskResults)
+        std::cerr << task.errorMessage << '\n' << task.stdoutEvidence << task.stderrEvidence << '\n';
     }
     require(result.success(), "fixture native build failed");
   }
 }
-int main()
+int main(int argc, char **argv)
 try
 {
+#ifndef _WIN32
+  // Test-only compiler wrapper with an observable alternate ABI default. All tool
+  // execution still uses the installed compiler and Engine's process layer.
+  if (argc > 1)
+  {
+    vix::engine::process::Command command;
+    command.argv = {VIX_CLI_TEST_COMPILER, u::native_path_from_text(argv[0]).filename() == "ABI one compiler" ?
+        "-D_GLIBCXX_USE_CXX11_ABI=1" : "-D_GLIBCXX_USE_CXX11_ABI=0"};
+    command.mergeStdErr = false;
+    for (int index = 1; index < argc; ++index) command.argv.emplace_back(argv[index]);
+    const auto result = vix::engine::process::observe(command);
+    std::cout << result.stdoutEvidence; std::cerr << result.stderrEvidence;
+    return result.started && result.errorMessage.empty() ? result.exitCode : 1;
+  }
+#else
+  (void)argc; (void)argv;
+#endif
   vix::cli::tests::DistributionTestDirectory fixture{"native-sdk-export"};
   const auto root = fs::canonical(fixture.root) / fs::path{u8"source space é"};
   write(root / "vix.toml", R"(format=2
@@ -108,7 +126,9 @@ includes={public=["private include"]}
 definitions={public=["PROVIDER_POLICY=1"]}
 )");
   write(root / "api/include/vix/fixture.hpp", R"(#pragma once
+#include <string>
 int sdk_value();
+std::string sdk_text();
 #if defined(_WIN32)
 #define SDK_IMPORT __declspec(dllimport)
 #else
@@ -116,13 +136,15 @@ int sdk_value();
 #endif
 extern "C" SDK_IMPORT int dynamic_value();
 )");
-  write(root / "api/library.cpp", R"(#include <vix/fixture.hpp>
+  const std::string librarySource = R"(#include <vix/fixture.hpp>
 #include <provider.h>
 #ifndef PROVIDER_POLICY
 #error private provider requirements were lost
 #endif
 int sdk_value(){return provider_value()+1;}
-)");
+std::string sdk_text(){return "forty-two";}
+)";
+  write(root / "api/library.cpp", librarySource);
   write(root / "api/dynamic.cpp", R"(#if defined(_WIN32)
 #define SDK_EXPORT __declspec(dllexport)
 #else
@@ -152,7 +174,8 @@ int provider_value(void);
   const auto projected = d::project_native_sdk_export(*workspace.value, built, components);
   if (!projected.valid()) std::cerr << projected.error->message << '\n';
   require(projected.valid(), "native SDK export projection failed");
-  require(projected.value->project.targets.size() == 6 && projected.value->components.size() == 3,
+  const bool libstdcxx = built.context.toolchain.cxxStandardLibrary == "libstdc++";
+  require(projected.value->project.targets.size() == (libstdcxx ? 7u : 6u) && projected.value->components.size() == 3,
       "SDK projection omitted a private static dependency or invented a target");
   require(projected.value->artifactDigests.size() >= 3, "SDK machine files lack their content assertions");
   const auto prefix = fixture.root / fs::path{u8"SDK préfixe"};
@@ -234,7 +257,7 @@ int provider_value(void);
 #ifdef PRIVATE_POLICY
 #error private compilation requirements leaked
 #endif
-int main(){std::printf("%d\n",sdk_value()+dynamic_value());}
+int main(){if(sdk_text()!="forty-two")return 1; std::printf("%d\n",sdk_value()+dynamic_value());}
 )");
   write(consumer / "vix.toml", R"(format=2
 [project]
@@ -258,6 +281,9 @@ sdk={private=["Files","Process"]}
   require(run.started && run.exitCode == 0 && run.stdoutEvidence == "42\n", "projected SDK consumer produced an incorrect result");
   const auto warm = engine.build(application); check(warm);
   require(warm.plan.tasks.empty(), "projected SDK consumer repeated work on an unchanged build");
+  const auto producerWarm = engine.build(request); check(producerWarm);
+  require(producerWarm.plan.tasks.empty() && producerWarm.plan.libstdcxxAbiRequirements == built.plan.libstdcxxAbiRequirements,
+      "cache-only producer plan lost its retained ABI evidence");
   const auto internal = d::project_native_sdk_export(*workspace.value, built, {{"Engine", "api::library"}});
   require(!internal.valid() && internal.error->message.find("official Vix SDK catalog") != std::string::npos,
       "SDK export silently exposed a component outside the official SDK contract");
@@ -268,10 +294,90 @@ sdk={private=["Files","Process"]}
   auto unretained = built; unretained.verifiedInputSnapshots.clear();
   require(!d::project_native_sdk_export(*workspace.value, unretained, components).valid(),
       "SDK projection accepted an unretained successful result");
+  if (libstdcxx)
+  {
+    auto missingAbi = built; missingAbi.plan.libstdcxxAbiRequirements.clear();
+    const auto missingEvidence = d::project_native_sdk_export(*workspace.value, missingAbi, components);
+    require(!missingEvidence.valid() && missingEvidence.error->message.find("lacks a known retained libstdc++ ABI setting") != std::string::npos,
+        "SDK export certified missing producer ABI evidence");
+    auto unknownAbi = built;
+    for (auto &[target, abi] : unknownAbi.plan.libstdcxxAbiRequirements) { (void)target; abi.clear(); }
+    const auto unknownEvidence = d::project_native_sdk_export(*workspace.value, unknownAbi, components);
+    require(!unknownEvidence.valid() && unknownEvidence.error->message.find("lacks a known retained libstdc++ ABI setting") != std::string::npos,
+        "SDK export certified unknown producer ABI evidence");
+  }
   write(root / "api/library.cpp", "int sdk_value(){return 99;}\n");
   const auto changed = d::project_native_sdk_export(*workspace.value, built, components);
   require(!changed.valid() && changed.error->message.find("successful build inputs changed") != std::string::npos,
       "SDK export certified sources changed after the successful build");
+  if (libstdcxx)
+  {
+    const std::string alternateAbi = built.context.toolchain.libstdcxxAbi == "1" ? "0" : "1";
+    write(root / "api/library.cpp", librarySource);
+    std::ifstream manifestFile(root / "api/vix.toml", std::ios::binary);
+    const std::string original{std::istreambuf_iterator<char>{manifestFile}, std::istreambuf_iterator<char>{}};
+    auto abiManifest = original;
+    const auto privatePolicy = abiManifest.find("PRIVATE_POLICY=1");
+    require(privatePolicy != std::string::npos, "ABI fixture lost its private compiler definition");
+    abiManifest.replace(privatePolicy, std::string{"PRIVATE_POLICY=1"}.size(), "PRIVATE_POLICY=1\",\"_GLIBCXX_USE_CXX11_ABI=" + alternateAbi);
+    write(root / "api/vix.toml", abiManifest);
+    const auto mixedWorkspace = n::load_native_workspace(root);
+    require(mixedWorkspace.valid(), "mixed ABI SDK fixture did not load");
+    const auto mixedBuild = engine.build(request); check(mixedBuild);
+    const auto mixed = d::project_native_sdk_export(*mixedWorkspace.value, mixedBuild, components);
+    require(!mixed.valid() && mixed.error->message.find("incompatible libstdc++ ABI settings") != std::string::npos,
+        "SDK export certified incompatible private ABI settings as one compiler-default ABI");
+    const auto dynamicSource = abiManifest.find("sources=[\"dynamic.cpp\"]");
+    require(dynamicSource != std::string::npos, "ABI fixture lost its dynamic library declaration");
+    abiManifest.insert(dynamicSource, "definitions={private=[\"_GLIBCXX_USE_CXX11_ABI=" + alternateAbi + "\"]}\n");
+    write(root / "api/vix.toml", abiManifest);
+    const auto abiWorkspace = n::load_native_workspace(root);
+    require(abiWorkspace.valid(), "alternate-ABI SDK fixture did not load");
+    const auto abiBuild = engine.build(request); check(abiBuild);
+    const auto abiExport = d::project_native_sdk_export(*abiWorkspace.value, abiBuild, components);
+    require(abiExport.valid() && abiExport.value->effectiveLibstdcxxAbi == alternateAbi &&
+        abiExport.value->toolchain.libstdcxxAbi == built.context.toolchain.libstdcxxAbi,
+        "SDK export confused explicit private ABI settings with the observed compiler default");
+    const auto abiPrefix = output / "alternate ABI SDK";
+    const auto abiAssembly = d::assemble_native_sdk(*abiWorkspace.value, abiBuild, components, abiPrefix, revision);
+    if (!abiAssembly.valid()) std::cerr << abiAssembly.error->message << '\n';
+    require(abiAssembly.valid(), "alternate-ABI SDK could not be assembled");
+    providerIssue.clear();
+    const auto abiUsage = vix::cli::project::native::load_native_sdk_usage(abiPrefix, {"Files", "Process"}, providerIssue, false,
+        n::native_source_platform_from_compiler_target(abiBuild.context.toolchain.compilerTarget));
+    require(abiUsage && abiUsage->libstdcxxAbi == alternateAbi, "published SDK metadata retained the compiler default instead of its actual ABI setting");
+    application.usage = *abiUsage;
+    application.configurationInputs = vix::cli::project::native::native_sdk_configuration_inputs(*abiUsage);
+    const auto incompatible = engine.build(application);
+    require(!incompatible.success() && incompatible.diagnostic.find("libstdc++ ABI") != std::string::npos &&
+        incompatible.execution.taskResults.empty(), "incompatible SDK ABI was not rejected before compilation");
+#ifndef _WIN32
+    const auto wrapper = fixture.root / (alternateAbi == "0" ? "ABI zero compiler" : "ABI one compiler");
+    fs::copy_file(fs::absolute(u::native_path_from_text(argv[0])), wrapper);
+    application.compiler = u::native_path_text(wrapper);
+    const auto wrapperIdentity = n::native_toolchain_identity(consumer, application.compiler);
+    if (wrapperIdentity.libstdcxxAbi != alternateAbi || !wrapperIdentity.dataLayout.valid())
+      std::cerr << "fixture wrapper observation: family=" << wrapperIdentity.compilerFamily << " target=" << wrapperIdentity.compilerTarget
+          << " library=" << wrapperIdentity.cxxStandardLibrary << " ABI=" << wrapperIdentity.libstdcxxAbi
+          << " layout=" << wrapperIdentity.dataLayout.identity() << '\n';
+    require(wrapperIdentity.libstdcxxAbi == alternateAbi && wrapperIdentity.dataLayout.valid(),
+        "fixture compiler wrapper did not establish a compatible observable ABI environment");
+    const auto compatible = engine.build(application); check(compatible);
+    require(compatible.context.toolchain.libstdcxxAbi == alternateAbi, "fixture compiler wrapper did not establish its effective default ABI");
+    const auto compatibleBinary = std::find_if(compatible.plan.artifacts.begin(), compatible.plan.artifacts.end(),
+        [](const auto &artifact) { return artifact.target == "app"; });
+    require(compatibleBinary != compatible.plan.artifacts.end(), "alternate-ABI SDK consumer lacks its executable");
+    command.argv = {u::native_path_text(compatibleBinary->path)};
+    const auto compatibleRun = vix::engine::process::observe(command);
+    require(compatibleRun.started && compatibleRun.exitCode == 0 && compatibleRun.stdoutEvidence == "42\n",
+        "compatible alternate-ABI SDK consumer did not execute its std::string interface correctly");
+    const auto compatibleWarm = engine.build(application); check(compatibleWarm);
+    require(compatibleWarm.plan.tasks.empty(), "compatible alternate-ABI SDK consumer repeated work");
+#endif
+    const auto abiWarm = engine.build(request); check(abiWarm);
+    require(abiWarm.plan.tasks.empty() && abiWarm.plan.libstdcxxAbiRequirements == abiBuild.plan.libstdcxxAbiRequirements,
+        "warm alternate-ABI producer lost its effective compilation settings");
+  }
   std::cout << checks << " native SDK export checks passed\n";
   return 0;
 }

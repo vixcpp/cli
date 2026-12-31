@@ -24,6 +24,9 @@ namespace vix::cli::distribution
     std::map<std::string, std::string> artifactDigests;
     vix::engine::native::NativeToolchainIdentity toolchain;
     std::string buildConfiguration;
+    // Effective command-line setting of the compiled C++ closure, distinct
+    // from the compiler probe's default; not a universal ABI certificate.
+    std::optional<std::string> effectiveLibstdcxxAbi;
   };
 
   // Project an SDK inventory from an observed workspace and one successful

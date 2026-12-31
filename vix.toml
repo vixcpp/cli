@@ -1736,6 +1736,34 @@ target = "native-sdk-target-metadata-tests"
 timeout-ms = 30000
 
 [[targets]]
+name = "installer-provisioning-header-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/InstallerProvisioningHeaderTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[targets.path-definitions]]
+name = "VIX_CLI_TEST_COMPILER"
+tool = "c++"
+visibility = "private"
+
+[[targets.path-definitions]]
+name = "VIX_CLI_TEST_SOURCE_DIR"
+source = "."
+visibility = "private"
+
+[[tests]]
+name = "installer-provisioning-header-tests"
+target = "installer-provisioning-header-tests"
+timeout-ms = 120000
+
+[[targets]]
 name = "native-sdk-export-tests"
 kind = "executable"
 default-build = false

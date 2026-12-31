@@ -32,7 +32,8 @@ namespace vix::cli::project::native
       const PackageBuildGraphResult &graph, const std::filesystem::path &prefix,
       std::string &diagnostic, const std::optional<std::string> &target,
       const std::set<std::string> &defaultTargets,
-      const vix::engine::native::NativeSourcePlatform &platform);
+      const vix::engine::native::NativeSourcePlatform &platform,
+      const vix::engine::native::NativeBuildControls *controls = nullptr);
 
   // Plans validated package-free native manifest targets into Engine tasks.
   [[nodiscard]] NativeBuildPlan plan_native_project(

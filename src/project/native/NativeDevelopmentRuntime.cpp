@@ -1271,7 +1271,7 @@ namespace vix::cli::project::native
               vix::engine::native::native_host_source_platform();
           const auto sdk = vix::engine::native::native_environment_value(nullptr, "VIX_SELECTED_SDK_PREFIX");
           request.usage = resolve_native_graph_sdk_usage(inputBackend.verified->graph,
-              sdk && !sdk->empty() ? fs::path{std::u8string{sdk->begin(), sdk->end()}} : fs::path{}, diagnostic, target, roots, platform);
+              sdk && !sdk->empty() ? fs::path{std::u8string{sdk->begin(), sdk->end()}} : fs::path{}, diagnostic, target, roots, platform, controls);
           if (!diagnostic.empty()) return failure("native SDK usage metadata is unavailable: " + diagnostic, 2);
           // Do not acquire the consumer's build/signal ownership while Engine
           // builds independently locked shared dependency contexts.

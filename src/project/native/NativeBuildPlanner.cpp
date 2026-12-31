@@ -14,11 +14,10 @@ namespace vix::cli::project::native
         const std::filesystem::path &prefix, std::string &error,
         const std::optional<std::string> &requested, const std::set<std::string> &roots = {},
         const NativeToolchainIdentity *toolchain = nullptr,
-        const vix::engine::native::NativeSourcePlatform *platform = nullptr)
+        const vix::engine::native::NativeSourcePlatform *platform = nullptr, bool produceFinal = true)
     {
       if (std::none_of(targets.begin(), targets.end(), [](const auto &target) { return !target.sdkRequirements.empty(); }))
         return std::nullopt;
-      std::vector<std::string> components;
       auto projected = targets;
       for (auto &target : projected)
         if (!target.artifactUses.empty())
@@ -29,14 +28,10 @@ namespace vix::cli::project::native
           if (!selected.valid()) { error = selected.issues.front(); return std::nullopt; }
           target = std::move(*selected.target);
         }
-      const auto selection = vix::engine::native::resolve_targets(projected, requested, roots);
-      if (!selection.valid()) return std::nullopt;
-      for (const auto &target : targets)
-        if (selection.selected.contains(target.name))
-        for (const auto &requirement : target.sdkRequirements)
-          components.push_back(requirement.component);
-      if (components.empty()) return std::nullopt;
-      return load_native_sdk_usage(prefix, components, error, false, toolchain ?
+      const auto selection = vix::engine::native::native_sdk_components(projected, requested, roots, produceFinal);
+      if (!selection.valid()) { error = selection.issues.front(); return std::nullopt; }
+      if (selection.components.empty()) return std::nullopt;
+      return load_native_sdk_usage(prefix, selection.components, error, false, toolchain ?
           std::optional{vix::engine::native::native_source_platform_from_compiler_target(toolchain->compilerTarget)} :
           platform ? std::optional{*platform} : std::nullopt);
     }
@@ -45,12 +40,14 @@ namespace vix::cli::project::native
       const PackageBuildGraphResult &graph, const std::filesystem::path &prefix,
       std::string &diagnostic, const std::optional<std::string> &target,
       const std::set<std::string> &defaultTargets,
-      const vix::engine::native::NativeSourcePlatform &platform)
+      const vix::engine::native::NativeSourcePlatform &platform,
+      const vix::engine::native::NativeBuildControls *controls)
   {
     if (!graph.valid()) { diagnostic = "verified native package graph is unavailable"; return std::nullopt; }
     const auto bound = vix::engine::native::resolve_native_target_bindings(graph.resolvedTargets);
     if (!bound.valid()) { diagnostic = bound.issues.front(); return std::nullopt; }
-    return resolve_usage(bound.targets, prefix, diagnostic, target, defaultTargets, nullptr, &platform);
+    return resolve_usage(bound.targets, prefix, diagnostic, target, defaultTargets, nullptr, &platform,
+        !controls || vix::engine::native::native_emission_requires_final_artifact(*controls));
   }
   NativeBuildPlan plan_native_project(const NativeProject &project,
       const std::filesystem::path &root, const std::filesystem::path &build,
@@ -87,7 +84,8 @@ namespace vix::cli::project::native
       if (value.defaultBuild && !value.hostTool && !vix::engine::native::native_target_is_imported(value) && value.kind != TargetKind::interface_library)
         roots.insert(value.name);
     std::string error;
-    auto usage = resolve_usage(bound.targets, sdk, error, target, defaultTargets.empty() ? roots : defaultTargets, targetToolchain);
+    auto usage = resolve_usage(bound.targets, sdk, error, target, defaultTargets.empty() ? roots : defaultTargets,
+        targetToolchain, nullptr, !compileTest && (!controls || vix::engine::native::native_emission_requires_final_artifact(*controls)));
     if (!error.empty()) { NativeBuildPlan failed; failed.issues.push_back(
         "native SDK usage metadata is unavailable: " + error); return failed; }
     return vix::engine::native::plan_resolved_native_graph(project, graph.resolvedTargets,

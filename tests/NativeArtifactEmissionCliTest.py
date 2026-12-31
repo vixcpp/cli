@@ -200,6 +200,36 @@ class NativeArtifactEmission(unittest.TestCase):
         self.env["VIX_SELECTED_SDK_PREFIX"] = str(self.fixture / "invalid-sdk")
         self.assertIn("Selected native SDK metadata is unavailable", self.invoke("build", self.source.name, "-e=object", expected=1))
 
+    def test_object_emission_does_not_require_an_unbuilt_dependency_private_sdk(self):
+        (self.root / "library.cpp").write_text("#error unselected_library_must_not_compile\n")
+        declarations = ('format=2\n[project]\nname="sdk-emission-scope"\n'
+            '[[targets]]\nname="library"\nkind="static"\nsources=["library.cpp"]\n'
+            'sdk={private=["Files"]}\n'
+            '[[targets]]\nname="app"\nkind="executable"\nsources=["main file.cpp"]\n'
+            'uses={private=["library"]}\n')
+        manifest = self.root / "vix.toml"
+        manifest.write_text(declarations)
+        outputs = self.outputs(self.invoke("build", "app", "-r", "-e", "object"))
+        self.assertEqual([kind for kind, _ in outputs], ["object"])
+        self.assertTrue(outputs[0][1].is_file())
+        commands = self.actual_commands()
+        self.assertEqual(len(commands), 1)
+        self.assertIn("-c", commands[0])
+        self.assertFalse((self.root / "executed").exists())
+        self.invoke("build", "app", "-r", "-e", "object")
+        self.assertEqual(self.actual_commands(), commands, "warm emission repeated compilation")
+        for content in (declarations, declarations.replace('private=["Files"]', 'public=["Files"]')):
+            manifest.write_text(content)
+            arguments = ["build", "app", "-r"]
+            if 'public=["Files"]' in content:
+                arguments += ["-e", "object"]
+            result = subprocess.run([VIX, *arguments], cwd=self.root, env=self.env,
+                capture_output=True, text=True, timeout=45)
+            self.assertNotEqual(result.returncode, 0, "a required SDK was silently omitted")
+            self.assertIn("SDK", result.stdout + result.stderr)
+            self.assertNotIn("unselected_library_must_not_compile", result.stdout + result.stderr)
+            self.assertEqual(self.actual_commands(), commands, "missing SDK admission started compilation or linkage")
+
     def test_native_test_artifact_arguments(self):
         archive_log = self.fixture / "archiver.jsonl"
         archiver = shutil.which("ar")

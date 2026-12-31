@@ -295,6 +295,12 @@ default-build = false
 output-name = "vix-release-tool"
 sources = [
   "tools/vix-release/main.cpp",
+  "tools/vix-release/SdkPreparation.cpp",
+  "src/distribution/NativeSdkExport.cpp",
+  "src/distribution/NativeSdkAssembly.cpp",
+  "src/distribution/NativeSdkCmake.cpp",
+  "src/project/native/SdkUsage.cpp",
+  "src/project/native/TomlParser.cpp",
 ]
 includes = { private = ["include"] }
 compile = { private = { warnings = "strict", warnings-as-errors = true } }
@@ -313,6 +319,11 @@ visibility = "private"
 [[targets.local-uses]]
 member = "zlib"
 target = "zlib"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "json"
+target = "json"
 visibility = "private"
 
 [[targets]]
@@ -2781,6 +2792,13 @@ runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/Rel
 arguments = []
 run-serial = true
 environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+
+[[tests]]
+name = "native-sdk-preparation-workflow"
+target = "release-tool"
+runner = ["python3", "-B", "tests/NativeSdkPreparationTest.py", "--tool"]
+run-serial = true
+timeout-ms = 180000
 
 [[tests]]
 name = "diagnostic-presentation-boundary-workflow"

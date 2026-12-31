@@ -1,5 +1,7 @@
 #include <vix/cli/distribution/Distribution.hpp>
 #include <vix/engine/detail/tomlplusplus/toml.hpp>
+#include <vix/cli/util/NativePathText.hpp>
+#include "SdkPreparation.hpp"
 
 #include <cstdlib>
 #include <algorithm>
@@ -297,14 +299,26 @@ namespace
   }
 }
 
-int main(int argc, char **argv)
+static int release_main(int argc, char **argv)
 {
   using namespace vix::cli::distribution;
+  // Preparation does not consume signing inputs. Run it without signing
+  // credentials; signing is an independent, explicitly provisioned invocation.
+  if (argc > 1 && std::string_view{argv[1]} == "--sdk-spec")
+  {
+    if (argc != 3)
+    {
+      std::cerr << "Usage: vix-release-tool --sdk-spec <sdk-preparation.toml>\n";
+      return 2;
+    }
+    return prepare_sdk_from_spec(vix::cli::util::native_path_from_text(argv[2]));
+  }
   const bool specMode = argc == 3 && std::string_view{argv[1]} == "--spec";
   if (!specMode && argc != 5)
   {
     std::cerr << "Usage: vix-release-tool <version> <host> <artifact-location> <archive>\n"
-                 "       vix-release-tool --spec <release-spec.toml>\n";
+                 "       vix-release-tool --spec <release-spec.toml>\n"
+                 "       vix-release-tool --sdk-spec <sdk-preparation.toml>\n";
     return 2;
   }
   const auto keyId = copied_environment_value("VIX_RELEASE_KEY_ID");
@@ -396,3 +410,29 @@ int main(int argc, char **argv)
     return 1;
   }
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t **argv)
+{
+  try
+  {
+    std::vector<std::string> owned;
+    for (int index = 0; index < argc; ++index)
+    {
+      const auto bytes = std::filesystem::path{argv[index]}.u8string();
+      owned.emplace_back(bytes.begin(), bytes.end());
+    }
+    std::vector<char *> arguments;
+    for (auto &argument : owned) arguments.push_back(argument.data());
+    arguments.push_back(nullptr);
+    return release_main(argc, arguments.data());
+  }
+  catch (const std::exception &)
+  {
+    std::cerr << "vix-release-tool: command arguments could not be decoded safely.\n";
+    return 1;
+  }
+}
+#else
+int main(int argc, char **argv) { return release_main(argc, argv); }
+#endif

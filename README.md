@@ -228,6 +228,23 @@ requests cannot select an unpublished prerelease candidate.
 System provider headers retain a separate SDK include root. Ordinary SDK headers
 keep their declared warning classification in both native and CMake consumers.
 
+Maintainers can prepare that SDK with the existing release utility:
+`vix-release-tool --sdk-spec sdk-preparation.toml`. This unsigned operation
+uses Engine directly and does not read release signing credentials. Run this
+source-executing operation in an environment without those credentials. The strict
+format-1 preparation specification requires `project-root`, `state-directory`,
+`output-prefix`, `target`, `profile` (`debug` or `release`), `version`, an exact
+lowercase source `revision`, and a `[components]` table mapping official SDK
+component names to native workspace target names. Optional fields are `compiler`,
+`c-compiler`, `sysroot`, `target-triple`, and positive integer `jobs` (default 2).
+Paths and explicit relative compiler locators are relative to the specification;
+bare compiler names use Engine's normal tool lookup. The output parent must
+already exist outside the source workspace. Preparation executes an explicit
+native build, retains its input evidence, and publishes the versioned SDK through
+the existing immutable transaction. It neither authenticates the source revision
+assertion nor supplies missing dependencies, licenses, release signatures or a
+complete user distribution; those remain release preparation responsibilities.
+
 The complete native distribution format contains the CLI, its matching native SDK, and the bundled target SDKs. Extract such an archive to a directory you control and run `bin/vix` (or `bin/vix.exe` on Windows) directly. A managed installation receipt, automatic PATH change, and a second Vix component download are not required. A compatible C++ compiler and the platform development tools remain external prerequisites. Target SDKs are isolated under `target-sdks/<target>`; cross-compilation must select that target prefix explicitly instead of the native prefix. Consult the official Downloads catalog for the archives that have actually been published; the initial 3.0.0 publication predates this complete format.
 
 `vix upgrade` is experimental and applies only to an installation that Vix itself manages. It does not adopt a manually extracted archive. Update such an archive by replacing it through your chosen installation method; use the owning package manager for externally managed installations. Unsupported managed-upgrade environments return an error before changing the active distribution.

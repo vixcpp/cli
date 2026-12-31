@@ -93,6 +93,10 @@ endif()
 
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_EXECUTABLE)
+  add_test(NAME vix_cli_native_sdk_preparation_workflow
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/NativeSdkPreparationTest.py
+      --tool $<TARGET_FILE:vix_release_tool> --compiler ${CMAKE_CXX_COMPILER})
+  set_tests_properties(vix_cli_native_sdk_preparation_workflow PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
   add_test(NAME vix_cli_compiler_warnings_workflow
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/CompilerWarningsCliTest.py
       --cli $<TARGET_FILE:vix_cli>)

@@ -110,6 +110,12 @@ target_include_directories(vix_installer PRIVATE
 # manifest. The private signing key is read only from the invoking CI secret.
 add_executable(vix_release_tool
   tools/vix-release/main.cpp
+  tools/vix-release/SdkPreparation.cpp
+  src/distribution/NativeSdkExport.cpp
+  src/distribution/NativeSdkAssembly.cpp
+  src/distribution/NativeSdkCmake.cpp
+  src/project/native/SdkUsage.cpp
+  src/project/native/TomlParser.cpp
   src/distribution/Distribution.cpp
   src/project/native/CanonicalHash.cpp
   src/project/native/Validation.cpp
@@ -439,6 +445,8 @@ if (TARGET vix::crypto)
 else()
   message(FATAL_ERROR "[cli] Registry signature verification requires vix::crypto")
 endif()
+
+target_link_libraries(vix_release_tool PRIVATE vix::json)
 
 # ----------------------------------------------------
 if (TARGET vix_warnings)

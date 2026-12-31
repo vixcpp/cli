@@ -52,6 +52,12 @@ namespace vix::cli::distribution
           [&](const auto &actual) { return actual.path == input.path && actual.sha256 == input.sha256 &&
               actual.expectAbsent == input.expectAbsent && actual.sourceRootAtLoad == input.sourceRootAtLoad; }))
         reject("workspace manifest observations do not match the successful native build");
+    // A single-project Engine plan retains source-level target names. Workspace
+    // plans expose their scoped producer names through targetNames instead.
+    // Adapt those identity domains only when the observed owner is the same
+    // single source root; manifest/source-root evidence above is mandatory.
+    const bool localPlan = workspace.projects.size() == 1 && built.plan.targetNames.empty() &&
+        workspace.projects.front().root == built.plan.projectRoot;
     auto bindings = n::resolve_native_target_bindings(workspace.targets);
     if (!bindings.valid()) reject(bindings.issues.front());
     const auto platform = n::native_source_platform_from_compiler_target(built.context.toolchain.compilerTarget);
@@ -142,14 +148,15 @@ namespace vix::cli::distribution
     {
       if (!closure.selected.contains(declared.name)) continue;
       const auto &owner = *owners.at(declared.name);
+      const auto &producerName = localPlan ? owner.localName : declared.name;
       if (declared.hostTool || declared.artifactRole != n::NativeBuildRole::target ||
           declared.kind == n::TargetKind::executable || !declared.sdkRequirements.empty())
         reject("SDK closure requires independent target-role libraries without another SDK");
       const bool publicTarget = publicClosure.selected.contains(declared.name);
       const bool compiled = declared.kind != n::TargetKind::interface_library && !n::native_target_is_imported(declared);
-      if (compiled && built.plan.minimumCxxStandards.contains(declared.name) && result.toolchain.cxxStandardLibrary == "libstdc++")
+      if (compiled && built.plan.minimumCxxStandards.contains(producerName) && result.toolchain.cxxStandardLibrary == "libstdc++")
       {
-        const auto abi = built.plan.libstdcxxAbiRequirements.find(declared.name);
+        const auto abi = built.plan.libstdcxxAbiRequirements.find(producerName);
         if (abi == built.plan.libstdcxxAbiRequirements.end() || (abi->second != "0" && abi->second != "1"))
           reject("compiled SDK library lacks a known retained libstdc++ ABI setting");
         if (result.effectiveLibstdcxxAbi && *result.effectiveLibstdcxxAbi != abi->second)
@@ -160,7 +167,7 @@ namespace vix::cli::distribution
       target.name = names.at(declared.name); target.kind = declared.kind; target.defaultBuild = false;
       target.language = declared.language;
       if (declared.kind != n::TargetKind::interface_library && !n::native_target_is_imported(declared))
-        target.language = built.plan.minimumCxxStandards.contains(declared.name) ? n::NativeLanguage::cxx : n::NativeLanguage::c;
+        target.language = built.plan.minimumCxxStandards.contains(producerName) ? n::NativeLanguage::cxx : n::NativeLanguage::c;
       target.cxxStandard = declared.cxxStandard ? declared.cxxStandard : owner.projectStandard;
       target.cStandard = declared.cStandard ? declared.cStandard : owner.projectCStandard;
       target.systemRequirements = declared.systemRequirements;
@@ -221,7 +228,7 @@ namespace vix::cli::distribution
           if (requirement.visibility != n::UsageVisibility::private_) target.compileRequirements.push_back(requirement);
         if (compiled && result.toolchain.compilerFamily == "msvc")
         {
-          const auto actual = built.plan.compileRequirements.find(declared.name);
+          const auto actual = built.plan.compileRequirements.find(producerName);
           if (actual == built.plan.compileRequirements.end() || !actual->second.msvcRuntime)
             reject("compiled SDK library lacks a retained MSVC runtime setting");
           n::NativeCompileOptions runtime;
@@ -251,8 +258,8 @@ namespace vix::cli::distribution
           result.project.targets.push_back(std::move(language));
         }
         target.cxxStandard.reset(); target.cStandard.reset();
-        const auto qualified = built.plan.targetNames.find(declared.name);
-        const auto artifact = artifacts.find(qualified == built.plan.targetNames.end() ? declared.name : qualified->second);
+        const auto qualified = built.plan.targetNames.find(producerName);
+        const auto artifact = artifacts.find(qualified == built.plan.targetNames.end() ? producerName : qualified->second);
         if (artifact == artifacts.end() || artifact->second->kind != target.kind || artifact->second->linkFile.empty())
           reject("selected library lacks its native build artifact and link operand");
         const auto &output = *artifact->second;

@@ -1941,6 +1941,15 @@ when = { os = ["linux"] }
 timeout-ms = 90000
 
 [[tests]]
+name = "native-project-authority-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeProjectAuthorityCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "2" }
+when = { os = ["linux", "macos"] }
+timeout-ms = 180000
+
+[[tests]]
 name = "native-workspace-workflow"
 target = "cli"
 runner = ["python3", "-B", "tests/NativeWorkspaceCliTest.py"]

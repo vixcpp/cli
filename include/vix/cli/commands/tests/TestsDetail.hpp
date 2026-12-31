@@ -19,6 +19,7 @@
 #include <vector>
 
 #include <vix/cli/commands/DiagnosticMode.hpp>
+#include <vix/cli/project/ProjectLocation.hpp>
 
 namespace vix::commands::TestsCommand::detail
 {
@@ -44,6 +45,7 @@ namespace vix::commands::TestsCommand::detail
 
     fs::path projectDir;
     std::vector<std::string> ctestArgs;
+    std::optional<vix::cli::project::ProjectSystem> projectSystem;
   };
 
   Options parse(const std::vector<std::string> &args);

@@ -270,7 +270,7 @@ namespace
   static int run_normalized_cmake_tests(
       const vix::commands::TestsCommand::detail::Options &opt)
   {
-    const auto location = vix::cli::project::discover_project(opt.projectDir);
+    const auto location = vix::cli::project::discover_project(opt.projectDir, opt.projectSystem);
     if (!location.success() ||
         location.location->system != vix::cli::project::ProjectSystem::cmake)
       return -1;
@@ -291,6 +291,8 @@ namespace
         "--preset", presetName,
         "--require-project-metadata",
         "--quiet"};
+    if (opt.projectSystem)
+      buildArgs.push_back("--backend=" + std::string(vix::cli::project::project_system_name(*opt.projectSystem)));
     // A project preset owns whether tests are configured. Keep legacy Vix
     // behavior for projects without a matching configure preset.
     if (!projectPreset.preset)
@@ -401,11 +403,17 @@ namespace
 
   static int run_tests_once(vix::commands::TestsCommand::detail::Options opt)
   {
-    const auto discovered = vix::cli::project::discover_project(opt.projectDir);
+    const auto discovered = vix::cli::project::discover_project(opt.projectDir, opt.projectSystem);
     if (!discovered.success() &&
         discovered.error == vix::cli::project::ProjectError::ambiguous_project_authority)
     {
       error("Project contains both vix.toml and CMakeLists.txt; project authority is ambiguous.");
+      return 1;
+    }
+    if (!discovered.success() && opt.projectSystem)
+    {
+      error("Requested --backend " + std::string(vix::cli::project::project_system_name(*opt.projectSystem)) +
+            " is unavailable in the nearest project.");
       return 1;
     }
     const auto projectKind = discovered.success()
@@ -642,7 +650,7 @@ namespace vix::commands::TestsCommand
     if (!opt.quiet)
       info("Watching test inputs. Press Ctrl+C to stop.");
 
-    const auto location = vix::cli::project::discover_project(opt.projectDir);
+    const auto location = vix::cli::project::discover_project(opt.projectDir, opt.projectSystem);
     const fs::path projectDir =
         location.success() ? location.location->root : fs::absolute(opt.projectDir);
 
@@ -706,6 +714,7 @@ namespace vix::commands::TestsCommand
     out << "  [filter]                  Literal, case-sensitive test-name substring\n\n";
     out << "Options:\n";
     out << "  -d, --dir <path>          Project root\n";
+    out << "      --backend <native|cmake> Select the project build authority explicitly\n";
     out << "  -r, --release             Use the Release configuration\n";
     out << "  --preset <name>           Select a Vix profile or project CMake configure preset\n";
     out << "  --list                    List tests without running them\n";

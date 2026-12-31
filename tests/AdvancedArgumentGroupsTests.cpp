@@ -48,5 +48,8 @@ int main()
   CHECK(vix::commands::detail::has_native_emission_request({"main.cpp", "--emit=assembly"}));
   CHECK(!vix::commands::detail::has_native_emission_request({"main.cpp", "--", "-e", "all"}));
   CHECK(!vix::commands::detail::has_native_emission_request({"main.cpp", "--compiler-arg", "-e"}));
+  const auto authority = normalize_advanced_argument_groups({"app", "-c", "-O2", "--backend", "native", "-l", "-pthread", "--backend= native"});
+  CHECK(authority.valid());
+  CHECK(authority.arguments == (std::vector<std::string>{"app", "--compiler-arg=-O2", "--backend", "native", "--linker-arg=-pthread", "--backend= native"}));
   return 0;
 }

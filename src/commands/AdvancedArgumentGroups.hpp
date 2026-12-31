@@ -29,7 +29,7 @@ namespace vix::commands::detail
       "--clean", "--san", "--asan", "--ubsan", "--tsan", "--diagnostics",
       "--watch", "--check", "--list", "--cmake-verbose", "--linker",
       "--launcher", "--sysroot", "--static", "--fast", "--no-cache",
-      "--linker-mode", "-e", "--emit",
+      "--linker-mode", "-e", "--emit", "--backend",
       "--explain", "--targets", "--bin", "--compiler-fingerprint"
     };
     return std::any_of(std::begin(options), std::end(options), [&](std::string_view option)

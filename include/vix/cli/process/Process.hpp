@@ -24,6 +24,7 @@
 #include <vix/engine/ExecutionPlan.hpp>
 #include <vix/engine/Preset.hpp>
 #include <vix/engine/SanitizerMode.hpp>
+#include <vix/cli/project/ProjectLocation.hpp>
 
 namespace vix::cli::process
 {
@@ -101,6 +102,7 @@ namespace vix::cli::process
     bool warningsLimitSet{false};
     bool warningCheck{false};
     std::optional<bool> heartbeat;
+    std::optional<vix::cli::project::ProjectSystem> projectSystem;
   };
 
   /**

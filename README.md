@@ -55,6 +55,24 @@ files or services used by a wrapper.
 
 ## Native manifests
 
+Project discovery rejects a directory containing both `vix.toml` and
+`CMakeLists.txt` unless the build authority is selected explicitly:
+
+```sh
+vix build app --backend native
+vix run app --backend native
+vix test --backend native
+vix build app --backend cmake
+```
+
+`build`, `run`, `test` and `dev` accept `--backend native|cmake` and
+`--backend=native|cmake`. The requested description must exist in the nearest
+project; selection never skips an incompatible child project to find an
+ancestor. Identical repeated choices are accepted, conflicting choices fail.
+This option selects project authority and does not apply to standalone sources
+or executables. Native builds use Engine; external CMake projects retain their
+own configuration, source selection and toolchain authority.
+
 Existing `vix.toml` format-1 projects retain their C++ declaration contract.
 Format 2 adds C99, C11 and C17 and mixed C/C++ targets in the Linux GCC/Clang
 native Engine backend. Set `c-standard` in `[project]` or `[[targets]]`; its

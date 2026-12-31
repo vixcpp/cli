@@ -295,7 +295,20 @@ namespace vix::commands::RunCommand::detail
         continue;
       }
 
-      if (a == "--preset")
+      if (a == "--backend" || a.starts_with("--backend="))
+      {
+        const auto value = a == "--backend" ? take_value(args, i, a, opt) : a.substr(10);
+        if (opt.parseFailed) return opt;
+        std::string issue;
+        if (!vix::cli::project::select_project_system(value, opt.projectSystem, issue))
+        {
+          error(issue, vix::cli::diagnostics::Category::arguments);
+          opt.parseFailed = true;
+          opt.parseExitCode = 2;
+          return opt;
+        }
+      }
+      else if (a == "--preset")
       {
         opt.preset = take_value(args, i, "--preset", opt);
         if (opt.parseFailed)
@@ -957,7 +970,7 @@ namespace vix::commands::RunCommand::detail
       if (fs::is_directory(fs::path(opt.appName), error) && !error)
         start = fs::path(opt.appName);
     }
-    const auto discovered = vix::cli::project::discover_project(start);
+    const auto discovered = vix::cli::project::discover_project(start, opt.projectSystem);
     if (!discovered.success())
       return std::nullopt;
     return discovered.location->root;

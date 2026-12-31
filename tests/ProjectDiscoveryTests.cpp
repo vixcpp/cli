@@ -97,6 +97,31 @@ namespace
     assert(!ambiguousResult.success());
     assert(ambiguousResult.error == project::ProjectError::ambiguous_project_authority);
 
+    for (const auto system : {project::ProjectSystem::native_vix, project::ProjectSystem::cmake})
+    {
+      const auto explicitResult = project::discover_project(ambiguous, system);
+      assert(explicitResult.success());
+      assert(explicitResult.location->root == ambiguous);
+      assert(explicitResult.location->system == system);
+    }
+    const auto wrongSystem = project::discover_project(native, project::ProjectSystem::cmake);
+    assert(!wrongSystem.success());
+    assert(wrongSystem.error == project::ProjectError::unsupported_project_system);
+
+    std::optional<project::ProjectSystem> selected;
+    std::string issue;
+    assert(project::select_project_system("native", selected, issue));
+    assert(project::select_project_system("native", selected, issue));
+    assert(!project::select_project_system("cmake", selected, issue));
+    assert(issue.find("Conflicting") != std::string::npos);
+    assert(selected == project::ProjectSystem::native_vix);
+    for (const auto value : {"", "Native", "auto", "native,cmake", "unknown"})
+    {
+      issue.clear();
+      assert(!project::select_project_system(value, selected, issue));
+      assert(issue.find("--backend") != std::string::npos);
+    }
+
     const fs::path outer = root / "outer";
     const fs::path inner = outer / "inner";
     fs::create_directories(inner / "src" / "deep");
@@ -106,6 +131,10 @@ namespace
     assert(nearest.success());
     assert(nearest.location->root == inner);
     assert(nearest.location->system == project::ProjectSystem::cmake);
+    touch(outer / "vix.toml");
+    const auto incompatibleChild = project::discover_project(inner / "src", project::ProjectSystem::native_vix);
+    assert(!incompatibleChild.success());
+    assert(incompatibleChild.error == project::ProjectError::unsupported_project_system);
 
     const fs::path obsoleteMarker = root / "obsolete-marker";
     fs::create_directories(obsoleteMarker / "nested");

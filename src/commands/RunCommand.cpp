@@ -113,7 +113,7 @@ namespace
       const Options &opt,
       const std::string &requestedName)
   {
-    const auto location = vix::cli::project::discover_project(projectDir);
+    const auto location = vix::cli::project::discover_project(projectDir, opt.projectSystem);
     if (!location.success() ||
         location.location->system != vix::cli::project::ProjectSystem::cmake)
       return -1;
@@ -123,6 +123,8 @@ namespace
         "--preset", opt.preset,
         "--require-project-metadata",
         "--quiet"};
+    if (opt.projectSystem)
+      buildArgs.push_back("--backend=" + std::string(vix::cli::project::project_system_name(*opt.projectSystem)));
     if (requestedName.empty())
       buildArgs.push_back("--build-default-runnable");
     for (const auto &argument : opt.cmakeArgs)
@@ -895,7 +897,7 @@ namespace vix::commands::RunCommand
           normalized.push_back(std::move(preset));
           continue;
         }
-        if (arg == "-d" || arg == "--dir" || arg == "--cwd" || arg == "--env")
+        if (arg == "-d" || arg == "--dir" || arg == "--cwd" || arg == "--env" || arg == "--backend")
         {
           if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].front() == '-')
           {
@@ -912,7 +914,8 @@ namespace vix::commands::RunCommand
           normalized.push_back(value);
           continue;
         }
-        if (arg.rfind("--dir=", 0) == 0 || arg.rfind("--cwd=", 0) == 0 || arg.rfind("--env=", 0) == 0)
+        if (arg.rfind("--dir=", 0) == 0 || arg.rfind("--cwd=", 0) == 0 || arg.rfind("--env=", 0) == 0 ||
+            arg.rfind("--backend=", 0) == 0)
         {
           const auto equal = arg.find('=');
           if (equal + 1 == arg.size())
@@ -1055,6 +1058,12 @@ namespace vix::commands::RunCommand
 
     if (opt.singleCpp)
     {
+      if (opt.projectSystem)
+      {
+        error("--backend selects a project build system and cannot be combined with a standalone source.",
+              vix::cli::diagnostics::Category::arguments);
+        return 2;
+      }
       if (!opt.cmakeArgs.empty())
       {
         error("--cmake is available only for an external CMake project.");
@@ -1071,6 +1080,12 @@ namespace vix::commands::RunCommand
     // CMake project.  A URI, executable, script, or container target has its
     // own public execution route and is not a CMake target name.
     const RunTarget directTarget = resolve_target(opt);
+    if (opt.projectSystem && (directTarget.kind == RunTargetKind::Binary || directTarget.kind == RunTargetKind::Script))
+    {
+      error("--backend selects a project build system and cannot be combined with a standalone input.",
+            vix::cli::diagnostics::Category::arguments);
+      return 2;
+    }
     switch (directTarget.kind)
     {
     case RunTargetKind::Binary:
@@ -1104,11 +1119,17 @@ namespace vix::commands::RunCommand
         ? directTarget.path
         : (!opt.dir.empty() ? fs::absolute(fs::path(opt.dir)) : cwd);
     const auto normalizedProject =
-        vix::cli::project::discover_project(normalizedBase);
+        vix::cli::project::discover_project(normalizedBase, opt.projectSystem);
     if (!normalizedProject.success() &&
         normalizedProject.error == vix::cli::project::ProjectError::ambiguous_project_authority)
     {
       error("Project contains both vix.toml and CMakeLists.txt; project authority is ambiguous.");
+      return 1;
+    }
+    if (!normalizedProject.success() && opt.projectSystem)
+    {
+      error("Requested --backend " + std::string(vix::cli::project::project_system_name(*opt.projectSystem)) +
+            " is unavailable in the nearest project.");
       return 1;
     }
     if (normalizedProject.success())
@@ -1315,6 +1336,7 @@ namespace vix::commands::RunCommand
     out << "\n";
     out << "Options:\n";
     out << "  -d, --dir <path>          Project directory\n";
+    out << "      --backend <native|cmake> Select the project build authority explicitly\n";
     out << "  -r, --release             Build with release settings\n";
     out << "  --preset <name>           Select a Vix profile or project CMake configure preset\n";
     out << "  --cwd <path>              Runtime working directory\n";

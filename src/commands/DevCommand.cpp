@@ -24,7 +24,7 @@ namespace vix::commands::DevCommand
       const auto &argument = grouped.arguments[index];
       // Run owns option validation. Only positional input can select source mode;
       // option payloads and the program tail must remain untouched.
-      if (argument == "--dir" || argument == "-d" || argument == "--cwd" || argument == "--env" ||
+      if (argument == "--dir" || argument == "-d" || argument == "--cwd" || argument == "--env" || argument == "--backend" ||
           argument == "--cmake" || argument == "--compiler-arg" || argument == "--linker-arg" ||
           argument == "-m" || argument == "-c" || argument == "-l")
       {
@@ -54,6 +54,7 @@ namespace vix::commands::DevCommand
         << "External CMake projects currently run once; automatic watching is not available.\n\n"
         << "Options:\n"
         << "  -d, --dir <path>          Project directory\n"
+        << "      --backend <native|cmake> Select the project build authority explicitly\n"
         << "  -r, --release             Build with release settings\n"
         << "  --cwd <path>              Runtime working directory\n"
         << "  --env <K=V>               Override a runtime variable (shell variables are inherited)\n"

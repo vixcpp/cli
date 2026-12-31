@@ -28,7 +28,29 @@ namespace vix::cli::project
     }
   } // namespace
 
-  ProjectDiscoveryResult discover_project(const Path &input)
+  bool select_project_system(std::string_view value,
+      std::optional<ProjectSystem> &selection, std::string &error)
+  {
+    error.clear();
+    std::optional<ProjectSystem> parsed;
+    if (value == "native") parsed = ProjectSystem::native_vix;
+    else if (value == "cmake") parsed = ProjectSystem::cmake;
+    if (!parsed)
+    {
+      error = "Invalid --backend value: expected native or cmake.";
+      return false;
+    }
+    if (selection && selection != parsed)
+    {
+      error = "Conflicting --backend selections.";
+      return false;
+    }
+    selection = parsed;
+    return true;
+  }
+
+  ProjectDiscoveryResult discover_project(
+      const Path &input, std::optional<ProjectSystem> requestedSystem)
   {
     Path current = normalized_start(input);
 
@@ -36,6 +58,13 @@ namespace vix::cli::project
     {
       const bool hasCMake = marker_is_regular_file(current / "CMakeLists.txt");
       const bool hasNative = marker_is_regular_file(current / "vix.toml");
+      if (requestedSystem && (hasCMake || hasNative))
+      {
+        const bool present = *requestedSystem == ProjectSystem::native_vix ? hasNative : hasCMake;
+        if (!present)
+          return {std::nullopt, ProjectError::unsupported_project_system};
+        return {ProjectLocation{current, *requestedSystem}, std::nullopt};
+      }
       if (hasCMake && hasNative)
         return {std::nullopt, ProjectError::ambiguous_project_authority};
       if (hasNative)

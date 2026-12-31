@@ -849,6 +849,9 @@ if (UNIX AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
         ${CMAKE_BINARY_DIR}/vix NativeLinkedArtifactIdentity.${link_identity_case} -v)
     set_tests_properties(vix_cli_native_linked_artifact_identity.${link_identity_case} PROPERTIES TIMEOUT 180)
   endforeach()
+  add_test(NAME vix_cli_native_project_authority
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeProjectAuthorityCliTest.py ${CMAKE_BINARY_DIR}/vix)
+  set_tests_properties(vix_cli_native_project_authority PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
   add_test(NAME vix_cli_native_workspace
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/NativeWorkspaceCliTest.py ${CMAKE_BINARY_DIR}/vix)
   set_tests_properties(vix_cli_native_workspace PROPERTIES TIMEOUT 180)

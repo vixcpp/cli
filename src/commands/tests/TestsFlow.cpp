@@ -3,6 +3,7 @@
  * Public argument parsing for the generic `vix test` command.
  */
 #include <vix/cli/commands/tests/TestsDetail.hpp>
+#include <vix/cli/project/ProjectDiscovery.hpp>
 
 #include <filesystem>
 #include <system_error>
@@ -59,7 +60,20 @@ namespace vix::commands::TestsCommand::detail
         opt.diagnosticRequest = *diagnosticRequest;
         continue;
       }
-      if (arg == "--watch" || arg == "-w") opt.watch = true;
+      if (arg == "--backend" || arg.starts_with("--backend="))
+      {
+        std::string value;
+        if (arg == "--backend")
+        {
+          if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].front() == '-')
+          { opt.parseFailed = true; opt.parseError = "Missing value for --backend."; return opt; }
+          value = args[++i];
+        }
+        else value = arg.substr(10);
+        if (!vix::cli::project::select_project_system(value, opt.projectSystem, opt.parseError))
+        { opt.parseFailed = true; return opt; }
+      }
+      else if (arg == "--watch" || arg == "-w") opt.watch = true;
       else if (arg == "-r" || arg == "--release")
       {
         if (selectedPreset && *selectedPreset != "release")

@@ -1705,6 +1705,16 @@ namespace vix::commands::BuildCommand
           continue;
         }
 
+        if (a == "--backend" || a.starts_with("--backend="))
+        {
+          const auto value = a == "--backend" ? take_exact_argument(a) :
+              std::optional<std::string>{a.substr(10)};
+          if (!value) return o;
+          std::string issue;
+          if (!vix::cli::project::select_project_system(*value, o.projectSystem, issue))
+          { error(issue, vix::cli::diagnostics::Category::arguments); exitCode = 2; return o; }
+          continue;
+        }
         if (a == "--emit" || a.starts_with("--emit="))
         {
           const auto value = a == "--emit" ? take_exact_argument(a) : std::optional<std::string>{a.substr(7)};
@@ -2492,7 +2502,7 @@ namespace vix::commands::BuildCommand
 
       fs::path userProjectDir;
       // Logical project identity comes only from canonical discovery.
-      const auto discovered = vix::cli::project::discover_project(base);
+      const auto discovered = vix::cli::project::discover_project(base, opt.projectSystem);
 
       if (discovered.success())
       {
@@ -4607,7 +4617,7 @@ namespace vix::commands::BuildCommand
         if (needsCmakeProjectMetadata)
         {
           const auto discovered =
-              vix::cli::project::discover_project(plan_.userProjectDir);
+              vix::cli::project::discover_project(plan_.userProjectDir, opt_.projectSystem);
           if (!discovered.success())
           {
             error("Unable to resolve the CMake project for --build-target.");
@@ -5612,6 +5622,8 @@ namespace vix::commands::BuildCommand
           normalized.push_back("--dir"); normalized.push_back(args[++i]); continue;
         }
         if (arg.rfind("--dir=", 0) == 0) { if (arg.size() == 6) { error("Missing value for --dir", vix::cli::diagnostics::Category::arguments); return false; } normalized.push_back(arg); continue; }
+        if (take_option_value("--backend")) continue;
+        if (arg == "--backend" || arg.starts_with("--backend=")) return false;
         if (take_option_value("--sysroot")) continue;
         if (arg == "--sysroot" || arg.starts_with("--sysroot=")) return false;
         if (take_option_value("--linker-mode")) continue;
@@ -5765,11 +5777,23 @@ namespace vix::commands::BuildCommand
     if (parseExit != 0)
       return parseExit;
 
+    if (opt.singleCpp && opt.projectSystem)
+    {
+      error("--backend selects a project build system and cannot be combined with a standalone source.",
+            vix::cli::diagnostics::Category::arguments);
+      return 2;
+    }
     const fs::path projectBase = opt.dir.empty() ? fs::current_path() : fs::absolute(fs::path(opt.dir));
-    const auto projectLocation = vix::cli::project::discover_project(projectBase);
+    const auto projectLocation = vix::cli::project::discover_project(projectBase, opt.projectSystem);
     if (!projectLocation.success() && projectLocation.error == vix::cli::project::ProjectError::ambiguous_project_authority)
     {
       error("Project contains both vix.toml and CMakeLists.txt; project authority is ambiguous.");
+      return 1;
+    }
+    if (!projectLocation.success() && opt.projectSystem)
+    {
+      error("Requested --backend " + std::string(vix::cli::project::project_system_name(*opt.projectSystem)) +
+            " is unavailable in the nearest project.");
       return 1;
     }
     const bool nativeProject = !opt.singleCpp && projectLocation.success() &&
@@ -6978,6 +7002,7 @@ namespace vix::commands::BuildCommand
     out << "  -j, --jobs <n>            Number of parallel jobs\n";
     out << "  --clean                   Remove Vix build state, then rebuild\n";
     out << "  -p, --platform <triple>   Build for a target platform\n";
+    out << "      --backend <native|cmake> Select the authority for a project with both descriptions\n";
     out << "      --sysroot <path>      Select a GNU-compatible SDK root (standalone requires --emit)\n";
     out << "  -o, --out <path>          Output path for one source file\n";
     out << "  -r, --release             Build with release settings\n";

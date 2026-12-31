@@ -30,6 +30,7 @@
 #include <vix/cli/ErrorHandler.hpp>
 #include <vix/cli/commands/DiagnosticMode.hpp>
 #include <vix/cli/project/native/SdkUsage.hpp>
+#include <vix/cli/project/ProjectLocation.hpp>
 
 #ifndef _WIN32
 #include <sys/wait.h>
@@ -141,6 +142,7 @@ namespace vix::commands::RunCommand::detail
     bool parseFailed = false;
     bool localCache = false;
     std::optional<bool> docs;
+    std::optional<vix::cli::project::ProjectSystem> projectSystem;
   };
 
   /**

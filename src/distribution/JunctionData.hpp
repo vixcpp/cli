@@ -2,6 +2,7 @@
 #define VIX_CLI_DISTRIBUTION_JUNCTION_DATA_HPP
 
 #include <vix/cli/distribution/Distribution.hpp>
+#include <vix/engine/detail/WindowsReparseRecord.hpp>
 
 #include <algorithm>
 #include <span>
@@ -49,24 +50,16 @@ namespace vix::cli::distribution::detail
   {
     const auto reject = []() -> Result<std::u16string>
     { return {{}, Error{ErrorCode::activation_failed, "managed Windows directory pointer has invalid or unsupported reparse data"}}; };
-    if (bytes.size() < 24 || bytes.size() > 16 * 1024) return reject();
-    const auto get16 = [&](std::size_t offset) -> std::uint16_t
-    { return static_cast<std::uint16_t>(bytes[offset] | (static_cast<unsigned>(bytes[offset + 1]) << 8u)); };
-    const auto tag = static_cast<std::uint32_t>(get16(0)) | (static_cast<std::uint32_t>(get16(2)) << 16u);
-    const auto substituteBytes = static_cast<std::size_t>(get16(10));
-    const auto printOffset = static_cast<std::size_t>(get16(12));
-    const auto printBytes = static_cast<std::size_t>(get16(14));
-    if (tag != 0xa0000003u || get16(4) != bytes.size() - 8 || get16(6) != 0 || get16(8) != 0 ||
-        substituteBytes % 2 != 0 || printBytes % 2 != 0 || printOffset != substituteBytes + 2 ||
-        16 + substituteBytes + 2 + printBytes + 2 != bytes.size() ||
-        get16(16 + substituteBytes) != 0 || get16(bytes.size() - 2) != 0)
-      return reject();
-    std::u16string substitute, target;
-    for (std::size_t offset = 0; offset < substituteBytes; offset += 2)
-      substitute.push_back(static_cast<char16_t>(get16(16 + offset)));
-    for (std::size_t offset = 0; offset < printBytes; offset += 2)
-      target.push_back(static_cast<char16_t>(get16(16 + printOffset + offset)));
-    if (!local_junction_target(target) || substitute != u"\\??\\" + target) return reject();
+    const auto decoded = vix::engine::detail::decode_windows_reparse_record(std::as_bytes(bytes));
+    if (!decoded || decoded->tag != 0xa0000003u || decoded->relative ||
+        !local_junction_target(decoded->printName) ||
+        decoded->substituteName != u"\\??\\" + decoded->printName) return reject();
+    // The installer accepts only its own canonical writer profile. Decoding
+    // and lookup classification remain owned by the shared Engine primitive.
+    const auto canonical = junction_data(decoded->printName);
+    if (!canonical.valid() || canonical.value->size() != bytes.size() ||
+        !std::equal(canonical.value->begin(), canonical.value->end(), bytes.begin())) return reject();
+    auto target = decoded->printName;
     return {std::move(target), {}};
   }
 }

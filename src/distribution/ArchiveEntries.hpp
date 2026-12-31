@@ -3,6 +3,7 @@
 
 #include <vix/cli/distribution/Distribution.hpp>
 #include <vix/cli/util/Utf8.hpp>
+#include <vix/cli/util/NativePathText.hpp>
 #include <vix/engine/detail/PortableOutputComponent.hpp>
 
 #include <deque>
@@ -40,7 +41,7 @@ namespace vix::cli::distribution::detail
       return false;
     }
     static Path path(std::string_view bytes)
-    { return Path{std::u8string{bytes.begin(), bytes.end()}}; }
+    { return util::native_path_from_text(bytes); }
     static bool missing(const std::error_code &error)
     { return !error || error == std::errc::no_such_file_or_directory; }
     bool spelling(std::string_view name, bool linkTarget = false)

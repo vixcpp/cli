@@ -2,6 +2,7 @@
 #include <vix/env/Legacy.hpp>
 
 #include <vix/cli/distribution/Runtime.hpp>
+#include <vix/cli/util/NativePathText.hpp>
 
 #include <cstdlib>
 #include <filesystem>
@@ -214,7 +215,7 @@ namespace vix::commands
       { auto finding = vix::cli::diagnostics::from_distribution_error(*receipt.error); finding.notes.push_back("vix: upgrade failed: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
       return 1;
     }
-    const fs::path root{receipt.value->installationRoot};
+    const fs::path root = vix::cli::util::native_path_from_text(receipt.value->installationRoot);
     const auto previousVersion = version_text(receipt.value->version);
     if (root.empty())
     {

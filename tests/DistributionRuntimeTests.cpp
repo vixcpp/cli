@@ -2,6 +2,7 @@
 #include <vix/crypto/hex.hpp>
 #include <vix/crypto/signature.hpp>
 #include "DistributionTestDirectory.hpp"
+#include <vix/cli/util/NativePathText.hpp>
 
 #include <algorithm>
 #include <array>
@@ -550,6 +551,21 @@ namespace
 
 int main(int argc, char **argv)
 {
+  if (argc == 2 && std::string_view{argv[1]} == "--installation-paths")
+  {
+    const auto unicode = vix::cli::util::native_path_from_text("source \xc3\xa9/file with spaces");
+    if (vix::cli::util::native_path_text(unicode) != "source \xc3\xa9/file with spaces")
+      throw std::runtime_error("native path text did not round trip without locale conversion");
+    const auto home = default_managed_vix_home(), executable = default_vix_executable_path();
+    if (!home.valid() || !executable.valid())
+    {
+      std::cerr << (!home.valid() ? home.error->message : executable.error->message) << '\n';
+      return 2;
+    }
+    std::cout << vix::cli::util::native_path_text(*home.value) << '\n'
+              << vix::cli::util::native_path_text(*executable.value) << '\n';
+    return 0;
+  }
   if (argc == 2 && std::string_view{argv[1]} == "--verified-byte-input")
     return run_verified_archive_input_tests();
 #if !defined(_WIN32)

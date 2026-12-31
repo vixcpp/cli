@@ -1472,7 +1472,7 @@ endif()
 if (TARGET vix::requests)
   target_link_libraries(vix_cli_distribution_foundation_tests PRIVATE vix::requests)
 endif()
-target_link_libraries(vix_cli_distribution_foundation_tests PRIVATE ZLIB::ZLIB)
+target_link_libraries(vix_cli_distribution_foundation_tests PRIVATE vix::engine vix::env ZLIB::ZLIB)
 if (TARGET vix_warnings)
   target_link_libraries(vix_cli_distribution_foundation_tests PRIVATE vix_warnings)
 endif()
@@ -1512,7 +1512,7 @@ add_executable(vix_cli_distribution_runtime_tests
 target_include_directories(vix_cli_distribution_runtime_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
-target_link_libraries(vix_cli_distribution_runtime_tests PRIVATE ZLIB::ZLIB)
+target_link_libraries(vix_cli_distribution_runtime_tests PRIVATE vix::engine vix::env ZLIB::ZLIB)
 if (TARGET vix::crypto)
   target_link_libraries(vix_cli_distribution_runtime_tests PRIVATE vix::crypto)
 endif()
@@ -1526,6 +1526,13 @@ add_test(NAME vix_cli_distribution_runtime_tests
   COMMAND vix_cli_distribution_runtime_tests)
 add_test(NAME vix_cli_distribution_verified_archive_input_tests
   COMMAND vix_cli_distribution_runtime_tests --verified-byte-input)
+if(Python3_Interpreter_FOUND)
+  add_test(NAME vix_cli_distribution_installation_path_tests
+    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/DistributionInstallationPathsTest.py"
+      --runtime $<TARGET_FILE:vix_cli_distribution_runtime_tests>)
+  set_tests_properties(vix_cli_distribution_installation_path_tests PROPERTIES
+    TIMEOUT 90 ENVIRONMENT "PYTHONOPTIMIZE=0")
+endif()
 if(UNIX)
   add_test(NAME vix_cli_distribution_installer_transaction_tests
     COMMAND vix_cli_distribution_runtime_tests --installer-transactions)

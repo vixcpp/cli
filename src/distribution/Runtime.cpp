@@ -1,5 +1,7 @@
 #include <vix/cli/distribution/Runtime.hpp>
 #include "ArchiveInput.hpp"
+#include <vix/cli/util/NativePathText.hpp>
+#include <vix/env/GetNative.hpp>
 
 #include <vix/engine/detail/tomlplusplus/toml.hpp>
 #include <vix/requests/Client.hpp>
@@ -317,24 +319,16 @@ namespace vix::cli::distribution
       return {std::move(bytes), {}};
     }
 
-    std::optional<std::string> environment_value(const char *name)
+    std::optional<fs::path> environment_path(const char *name)
     {
-#if defined(_WIN32)
-      char *value = nullptr;
-      std::size_t length = 0;
-      if (_dupenv_s(&value, &length, name) != 0 || value == nullptr)
-        return std::nullopt;
-      std::string result{value};
-      std::free(value);
-#else
-      const char *value = std::getenv(name);
-      if (value == nullptr)
-        return std::nullopt;
-      std::string result{value};
-#endif
-      if (result.empty())
-        return std::nullopt;
-      return result;
+      const auto value = vix::env::get_native(name);
+      if (!value)
+      {
+        if (value.error().code() == vix::error::ErrorCode::NotFound) return std::nullopt;
+        throw std::runtime_error(std::string{"cannot read installation environment variable: "} + name);
+      }
+      if (value.value().empty()) return std::nullopt;
+      return fs::path{value.value()};
     }
 
     bool https_url(const std::string &text)
@@ -511,25 +505,28 @@ namespace vix::cli::distribution
   }
 
   Result<fs::path> default_managed_vix_home()
+  try
   {
-#ifdef _WIN32
-    return {{}, fail(ErrorCode::unsupported_activation_platform, "managed bootstrap is not supported on Windows yet")};
-#else
-    if (const auto overrideRoot = environment_value("VIX_HOME"))
+    if (const auto overrideRoot = environment_path("VIX_HOME"))
     {
       const fs::path path{*overrideRoot};
       if (!path.is_absolute())
         return {{}, fail(ErrorCode::invalid_value, "VIX_HOME must be an absolute path")};
       return {path, {}};
     }
-    if (const auto xdg = environment_value("XDG_DATA_HOME"))
+#ifdef _WIN32
+    if (const auto local = environment_path("LOCALAPPDATA"); local && local->is_absolute())
+      return {*local / "Programs" / "Vix", {}};
+    return {{}, fail(ErrorCode::invalid_value, "an absolute LOCALAPPDATA or VIX_HOME is required for managed installation")};
+#else
+    if (const auto xdg = environment_path("XDG_DATA_HOME"))
     {
       const fs::path path{*xdg};
       if (!path.is_absolute())
         return {{}, fail(ErrorCode::invalid_value, "XDG_DATA_HOME must be an absolute path")};
       return {path / "vix", {}};
     }
-    if (const auto home = environment_value("HOME"))
+    if (const auto home = environment_path("HOME"))
     {
       const fs::path path{*home};
       if (!path.is_absolute())
@@ -539,13 +536,18 @@ namespace vix::cli::distribution
     return {{}, fail(ErrorCode::invalid_value, "HOME or XDG_DATA_HOME is required for managed installation")};
 #endif
   }
+  catch (const std::exception &error)
+  { return {{}, fail(ErrorCode::invalid_value, error.what())}; }
 
   Result<fs::path> default_vix_executable_path()
+  try
   {
 #ifdef _WIN32
-    return {{}, fail(ErrorCode::unsupported_activation_platform, "managed bootstrap is not supported on Windows yet")};
+    const auto root = default_managed_vix_home();
+    if (!root.valid()) return root;
+    return {*root.value / "bin" / "vix.exe", {}};
 #else
-    const auto home = environment_value("HOME");
+    const auto home = environment_path("HOME");
     if (!home)
       return {{}, fail(ErrorCode::invalid_value, "HOME is required to expose vix on PATH")};
     const fs::path path{*home};
@@ -554,6 +556,8 @@ namespace vix::cli::distribution
     return {path / ".local" / "bin" / "vix", {}};
 #endif
   }
+  catch (const std::exception &error)
+  { return {{}, fail(ErrorCode::invalid_value, error.what())}; }
 
 #ifndef _WIN32
   Result<Unit> PosixExecutableExposure::expose(const fs::path &installationRoot, const fs::path &activeExecutable)
@@ -750,7 +754,7 @@ namespace vix::cli::distribution
       fs::remove_all(staging, ec);
       return {{}, fail(ErrorCode::staging_failed, "validated version could not be promoted")};
     }
-    const InstallReceipt receipt{1, "current", manifest.version, host, channel, InstallKind::managed, {}, installationRoot.string()};
+    const InstallReceipt receipt{1, "current", manifest.version, host, channel, InstallKind::managed, {}, util::native_path_text(installationRoot)};
     RemoveTreeOnExit versionCleanup{layout.value->versionRoot};
     const auto activated = activator_.activate(version);
     if (!activated.valid())
@@ -1021,7 +1025,7 @@ namespace vix::cli::distribution
       return {{},
               fail(ErrorCode::wrong_generation,
                    "this Vix distribution generation cannot self-upgrade")};
-    const fs::path root = receipt.installationRoot;
+    const fs::path root = util::native_path_from_text(receipt.installationRoot);
     std::error_code fileError;
     const auto absoluteReceipt = fs::absolute(receiptPath, fileError);
     if (root.empty() || !root.is_absolute() || root != root.lexically_normal() || fileError ||
@@ -1060,7 +1064,7 @@ namespace vix::cli::distribution
               fail(ErrorCode::invalid_receipt,
                    "installation receipt changed while waiting for the upgrade lock")};
     auto refreshedReceipt = parse_install_receipt(*refreshedBytes.value);
-    if (!refreshedReceipt.valid() || refreshedReceipt.value->installationRoot != root.string() ||
+    if (!refreshedReceipt.valid() || refreshedReceipt.value->installationRoot != util::native_path_text(root) ||
         refreshedReceipt.value->installKind != InstallKind::managed)
       return {{},
               fail(ErrorCode::invalid_receipt,

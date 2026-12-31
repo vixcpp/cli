@@ -67,6 +67,11 @@ member = "zlib"
 target = "zlib"
 visibility = "private"
 
+[[targets.local-uses]]
+member = "env"
+target = "env-native"
+visibility = "private"
+
 [[targets]]
 name = "ubsan-report-hook"
 kind = "shared"
@@ -1544,6 +1549,11 @@ visibility = "private"
 name = "distribution-foundation-tests"
 target = "distribution-foundation-tests"
 
+[[targets.local-uses]]
+member = "env"
+target = "env-native"
+visibility = "private"
+
 [[targets]]
 name = "distribution-runtime-tests"
 kind = "executable"
@@ -1580,6 +1590,11 @@ visibility = "private"
 [[tests]]
 name = "distribution-runtime-tests"
 target = "distribution-runtime-tests"
+
+[[targets.local-uses]]
+member = "env"
+target = "env-native"
+visibility = "private"
 
 [[targets]]
 name = "child-setup-tests"
@@ -2836,4 +2851,11 @@ name = "distribution-installer-transaction-tests"
 target = "distribution-runtime-tests"
 arguments = ["--installer-transactions"]
 when = { os = ["linux", "macos"] }
+timeout-ms = 90000
+
+[[tests]]
+name = "distribution-installation-path-tests"
+target = "distribution-runtime-tests"
+runner = ["python3", "-B", "tests/DistributionInstallationPathsTest.py", "--runtime"]
+environment = { PYTHONOPTIMIZE = "0" }
 timeout-ms = 90000

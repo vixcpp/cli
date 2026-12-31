@@ -2854,6 +2854,14 @@ when = { os = ["linux", "macos"] }
 timeout-ms = 90000
 
 [[tests]]
+name = "distribution-installation-interruption-tests"
+target = "distribution-runtime-tests"
+runner = ["python3", "-B", "tests/DistributionInstallationInterruptionTest.py", "--runtime"]
+environment = { PYTHONOPTIMIZE = "0" }
+when = { os = ["linux", "macos"] }
+timeout-ms = 240000
+
+[[tests]]
 name = "distribution-installation-path-tests"
 target = "distribution-runtime-tests"
 runner = ["python3", "-B", "tests/DistributionInstallationPathsTest.py", "--runtime"]
@@ -2876,3 +2884,20 @@ visibility = "private"
 [[tests]]
 name = "distribution-activation-tests"
 target = "distribution-activation-tests"
+
+[[targets]]
+name = "distribution-version-reuse-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/DistributionVersionReuseTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "distribution-version-reuse-tests"
+target = "distribution-version-reuse-tests"

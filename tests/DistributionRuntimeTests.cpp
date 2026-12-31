@@ -3,11 +3,14 @@
 #include <vix/crypto/signature.hpp>
 #include "DistributionTestDirectory.hpp"
 #include <vix/cli/util/NativePathText.hpp>
+#include <vix/engine/ObjectCache.hpp>
+#include "../src/distribution/InstallationIntent.hpp"
 
 #include <algorithm>
 #include <array>
 #include <barrier>
 #include <cassert>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -79,13 +82,16 @@ namespace
     std::string receivedBytes;
     int pathCalls{0};
     std::function<void()> beforeVerifiedExtraction;
+    std::function<void()> afterVerifiedExtraction;
     Result<fs::path> extract_verified_bytes(ArchiveFormat format, std::string_view bytes,
         const fs::path &staging) override
     {
       if (beforeVerifiedExtraction) beforeVerifiedExtraction();
       receivedBytes.assign(bytes);
       (void)format;
-      return produce(staging);
+      const auto result = produce(staging);
+      if (afterVerifiedExtraction) afterVerifiedExtraction();
+      return result;
     }
     Result<fs::path> extract(ArchiveFormat, const fs::path &, const fs::path &staging) override
     {
@@ -424,6 +430,11 @@ namespace
       const auto again = installer.install(root, trust, path, *host.value);
       require(again.valid() && again.value->version == "2.4.0" && fetcher.calls == 1 && extractor.calls == 1 &&
           activator.activations == 1, "reinstalling the signed current version repeated work");
+      // A previous process can have promoted the complete next version before
+      // activation. A new verified extraction must prove equality before reuse.
+      const auto promoted = extractor.produce(root / "orphan-preparation");
+      require(promoted.valid(), "cannot prepare orphan version fixture");
+      fs::rename(*promoted.value, root / "versions/2.5.0");
       source.value = signed_fixture(payload, "current", {}, {2, 5, 0, {}});
       const auto replaced = installer.install(root, trust, path, *host.value);
       require(replaced.valid() && replaced.value->version == "2.5.0" && activator.active == "2.5.0" &&
@@ -451,6 +462,32 @@ namespace
           "embedded NUL in an installation locator reached filesystem operations");
     }
     {
+      const auto root = make_root("installer-initial-version-reuse");
+      const auto trust = trusted_release_store(root);
+      FakeSource source; source.value = signed_fixture(payload);
+      FakeFetcher fetcher; FakeExtractor extractor; FakeActivator activator; FakeExposure exposure;
+      activator.active.reset();
+      const auto ready = extractor.produce(root / "prepare");
+      require(ready.valid(), "cannot prepare initial promoted version fixture");
+      fs::create_directory(root / "versions");
+      fs::rename(*ready.value, root / "versions/2.4.0");
+      const auto binary = root / "versions/2.4.0/bin/vix";
+      vix::engine::InputFingerprintSession observations;
+      const auto before = observations.file_observation_identity(binary, false);
+      require(before.has_value(), "cannot witness an existing immutable version");
+      ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
+      exposure.fail = true;
+      const auto failed = installer.install(root, trust, root / "bin/vix", *host.value);
+      require(!failed.valid() && failed.error->code == ErrorCode::executable_exposure_failed &&
+          fs::is_regular_file(binary) && !activator.active && !fs::exists(root / "install.toml") &&
+          observations.file_observation_identity(binary, false) == before,
+          "failed first installation deleted or changed a verified pre-existing version");
+      exposure.fail = false;
+      require(installer.install(root, trust, root / "bin/vix", *host.value).valid() &&
+          observations.file_observation_identity(binary, false) == before,
+          "first installation could not safely reuse the previous process's version");
+    }
+    {
       const auto root = make_root("installer-external-owner");
       const auto trust = trusted_release_store(root);
       write_receipt(root, InstallKind::external);
@@ -476,7 +513,9 @@ namespace
       if (kind == "receipt")
       {
         std::ofstream(outside) << "leave intact";
-        fs::create_symlink(outside, root / "install.toml.next");
+        // Inject at publication, after preflight has retired an interrupted
+        // ordinary temporary. A hostile alias must never be opened for output.
+        extractor.beforeVerifiedExtraction = [&] { fs::create_symlink(outside, root / "install.toml.next"); };
       }
       ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
       const auto result = installer.install(root, trust, root / "bin/vix", *host.value);
@@ -491,8 +530,48 @@ namespace
         fs::remove(root / "install.toml.next");
       }
       activator.failActivation = false; exposure.fail = false;
+      extractor.beforeVerifiedExtraction = {};
       require(installer.install(root, trust, root / "bin/vix", *host.value).valid(),
           "first installation did not recover after a deterministic failure");
+    }
+    {
+      const auto root = make_root("installer-pinned-recovery");
+      const auto trust = trusted_release_store(root);
+      FakeSource source; source.value = signed_fixture(payload);
+      FakeFetcher fetcher; FakeExtractor extractor; FakeActivator activator; FakeExposure exposure;
+      activator.active.reset(); exposure.fail = true;
+      ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
+      require(!installer.install(root, trust, root / "bin/vix", *host.value).valid() &&
+          fs::is_regular_file(root / "install.pending.toml"), "failed first installation lost its signed recovery candidate");
+      source.value = signed_fixture(payload, "current", {}, {2, 5, 0, {}});
+      exposure.fail = false;
+      const auto recovered = installer.install(root, trust, root / "bin/vix", *host.value);
+      require(recovered.valid() && recovered.value->version == "2.4.0" && source.calls == 1 &&
+          !fs::exists(root / "install.pending.toml"), "recovery silently switched to a different release or retained its intent");
+      const auto latest = installer.install(root, trust, root / "bin/vix", *host.value);
+      require(latest.valid() && latest.value->version == "2.5.0", "completed recovery prevented a later managed replacement");
+    }
+    {
+      const auto root = make_root("installer-invalid-intent");
+      const auto trust = trusted_release_store(root);
+      FakeSource source; source.value = signed_fixture(payload);
+      FakeFetcher fetcher; FakeExtractor extractor; FakeActivator activator; FakeExposure exposure;
+      activator.active.reset();
+      auto candidate = source.value;
+      candidate.signature.signature[0] = candidate.signature.signature[0] == '0' ? '1' : '0';
+      const auto intent = detail::serialize_installation_intent({vix::cli::util::native_path_text(root),
+          vix::cli::util::native_path_text(root / "bin/vix"), host.value->canonical(), "stable", candidate});
+      require(intent.valid(), "cannot prepare signed intent corruption fixture");
+      std::ofstream(root / "install.pending.toml", std::ios::binary) << *intent.value;
+      fs::create_directories(root / "staging/2.4.0");
+      std::ofstream(root / "staging/2.4.0/preserved") << "partial";
+      ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
+      const auto rejected = installer.install(root, trust, root / "bin/vix", *host.value);
+      require(!rejected.valid() && rejected.error->code == ErrorCode::invalid_signature && fetcher.calls == 0 &&
+          fs::is_regular_file(root / "staging/2.4.0/preserved"), "an invalid recovery signature authorized staging deletion or installation");
+      require(!detail::parse_installation_intent(*intent.value + "\nunknown = true\n").valid(),
+          "unknown pending installation fields were silently admitted");
+      require(!detail::parse_installation_intent("format = 9\n").valid(), "unknown intent version was admitted");
     }
     {
       const auto root = make_root("installer-concurrent");
@@ -519,6 +598,77 @@ namespace
       require(results[0].valid() && results[1].valid() && fetcher.calls == 1 && extractor.calls == 1 &&
           activator.activations == 1, "concurrent first installers duplicated or raced the publication transaction");
     }
+    return 0;
+  }
+
+  int run_interrupted_install_worker(const fs::path &root, std::string_view checkpoint)
+  {
+    const auto stop = [&](std::string_view point)
+    {
+      if (checkpoint != point) return;
+      { std::ofstream ready(root / "checkpoint", std::ios::binary); ready << point; ready.flush();
+        if (!ready) throw std::runtime_error("cannot publish interruption barrier"); }
+      for (;;) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    };
+    struct Activator final : InstallationActivator
+    {
+      ManagedInstallationActivator actual;
+      std::function<void(std::string_view)> stop;
+      Activator(const fs::path &path, std::function<void(std::string_view)> callback)
+          : actual(path), stop(std::move(callback)) {}
+      Result<std::optional<std::string>> current_version() override { return actual.current_version(); }
+      Result<Unit> activate(const std::string &version) override
+      {
+        stop("promoted");
+        const auto result = actual.activate(version);
+        if (result.valid()) stop("activated");
+        return result;
+      }
+      Result<Unit> rollback(const std::optional<std::string> &version) override { return actual.rollback(version); }
+    };
+    struct Exposure final : ExecutableExposure
+    {
+      ManagedExecutableExposure actual;
+      std::function<void(std::string_view)> stop;
+      Exposure(const fs::path &path, std::function<void(std::string_view)> callback)
+          : actual(path), stop(std::move(callback)) {}
+      Result<Unit> expose(const fs::path &path, const fs::path &executable) override
+      {
+        stop("receipt");
+        const auto result = actual.expose(path, executable);
+        if (result.valid()) stop("exposed");
+        return result;
+      }
+    };
+    const auto home = root / "installation";
+    struct Extractor final : ArchiveExtractor
+    {
+      SafeDistributionArchiveExtractor actual;
+      std::function<void(std::string_view)> stop;
+      explicit Extractor(std::function<void(std::string_view)> callback) : stop(std::move(callback)) {}
+      Result<fs::path> extract(ArchiveFormat format, const fs::path &path, const fs::path &stage) override
+      { return actual.extract(format, path, stage); }
+      Result<fs::path> extract_verified_bytes(ArchiveFormat format, std::string_view bytes, const fs::path &stage) override
+      {
+        stop("downloaded");
+        const auto result = actual.extract_verified_bytes(format, bytes, stage);
+        if (result.valid()) stop("extracted");
+        return result;
+      }
+    };
+    const auto archive = write_minimal_distribution_archive(root / "candidate.tar.gz");
+    std::ifstream input(archive, std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+    FakeSource source; source.value = signed_fixture(bytes);
+    FakeFetcher fetcher; fetcher.bytes = bytes;
+    Extractor extractor{stop};
+    Activator activator{home, stop}; Exposure exposure{root / "bin/vix", stop};
+    ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
+    const auto result = installer.install(home, trusted_release_store(root), root / "bin/vix",
+        *parse_host_platform("x86_64-linux-gnu").value);
+    if (!result.valid()) { std::cerr << result.error->message << '\n'; return 1; }
+    if (result.value->version != "2.4.0" || fs::exists(home / "install.pending.toml") ||
+        !fs::is_regular_file(root / "bin/vix") || !fs::is_regular_file(home / "install.toml")) return 2;
     return 0;
   }
 
@@ -576,6 +726,8 @@ int main(int argc, char **argv)
   if (argc == 2 && std::string_view{argv[1]} == "--verified-byte-input")
     return run_verified_archive_input_tests();
 #if !defined(_WIN32)
+  if (argc == 4 && std::string_view{argv[1]} == "--installation-interruption-worker")
+    return run_interrupted_install_worker(argv[2], argv[3]);
   if (argc == 2 && std::string_view{argv[1]} == "--installer-transactions")
     return run_installer_transaction_tests();
   if (argc > 1 && std::string_view{argv[1]} == "--real-distribution-bootstrap")

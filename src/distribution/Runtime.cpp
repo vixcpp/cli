@@ -1,6 +1,9 @@
 #include <vix/cli/distribution/Runtime.hpp>
 #include "ArchiveInput.hpp"
 #include "WindowsJunction.hpp"
+#include "DistributionTreeComparison.hpp"
+#include "InstallationIntent.hpp"
+#include "OwnedInstallationTree.hpp"
 #include <vix/cli/util/NativePathText.hpp>
 #include <vix/cli/util/Utf8.hpp>
 #include <vix/env/GetNative.hpp>
@@ -56,6 +59,29 @@ namespace vix::cli::distribution
       if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return false;
 #endif
       return true;
+    }
+
+    Result<bool> promote_release_tree(const fs::path &verifiedRoot, const fs::path &destination)
+    {
+      std::error_code error;
+      const auto status = fs::symlink_status(destination, error);
+      if (error && error != std::errc::no_such_file_or_directory)
+        return {{}, fail(ErrorCode::staging_failed, "release version destination could not be inspected")};
+      if (fs::exists(status))
+      {
+        if (!ordinary_directory(destination))
+          return {{}, fail(ErrorCode::invalid_distribution, "release version destination is aliased or has a conflicting type")};
+        const auto same = detail::distribution_trees_match(verifiedRoot, destination);
+        if (!same.valid()) return {{}, same.error};
+        if (!*same.value)
+          return {{}, fail(ErrorCode::already_installed, "existing version content differs from the authenticated release; refusing to overwrite it")};
+        return {false, {}}; // Verified reuse grants no deletion ownership.
+      }
+      error.clear();
+      fs::rename(verifiedRoot, destination, error);
+      if (error)
+        return {{}, fail(ErrorCode::staging_failed, "validated release version could not be promoted")};
+      return {true, {}};
     }
 
     class InstallationLock
@@ -145,16 +171,14 @@ namespace vix::cli::distribution
       {
         if (active)
         {
-          std::error_code ec;
-          fs::remove_all(path, ec);
+          (void)detail::retire_owned_installation_tree(path);
         }
       }
       void release() { active = false; }
     };
 
-    Result<Unit> clear_interrupted_receipt_temp(const fs::path &root)
+    Result<Unit> retire_installation_metadata(const fs::path &path)
     {
-      const auto path = root / "install.toml.next";
       std::error_code ec;
       const auto status = fs::symlink_status(path, ec);
       if (ec == std::errc::no_such_file_or_directory || status.type() == fs::file_type::not_found)
@@ -173,6 +197,9 @@ namespace vix::cli::distribution
                      "stale receipt staging file is unsafe or cannot be retired")};
       return {Unit{}, {}};
     }
+
+    Result<Unit> clear_interrupted_receipt_temp(const fs::path &root)
+    { return retire_installation_metadata(root / "install.toml.next"); }
 
     Result<Unit> clear_interrupted_upgrade_staging(const fs::path &root)
     {
@@ -203,21 +230,16 @@ namespace vix::cli::distribution
         if (ec)
           return {{},
                   fail(ErrorCode::staging_failed, "interrupted staging data could not be retired")};
-        fs::remove_all(path, ec);
-        if (ec)
-          return {{},
-                  fail(ErrorCode::staging_failed, "interrupted staging data could not be retired")};
+        const auto retired = detail::retire_owned_installation_tree(path);
+        if (!retired.valid()) return retired;
       }
       if (ec)
         return {{}, fail(ErrorCode::staging_failed, "interrupted staging could not be inspected")};
       return {Unit{}, {}};
     }
 
-    Result<Unit> publish_install_receipt(const fs::path &receiptPath, const InstallReceipt &receipt)
+    Result<Unit> publish_installation_metadata(const fs::path &receiptPath, std::string_view bytes)
     {
-      const auto encoded = serialize_install_receipt(receipt);
-      if (!encoded.valid())
-        return {{}, encoded.error};
       auto temporary = receiptPath;
       temporary += ".next";
       bool written = true;
@@ -227,14 +249,14 @@ namespace vix::cli::distribution
       if (output == INVALID_HANDLE_VALUE)
         return {
             {},
-            fail(ErrorCode::activation_failed, "updated installation receipt could not be staged")};
+            fail(ErrorCode::activation_failed, "installation metadata could not be staged")};
       std::size_t offset = 0;
-      while (offset < encoded.value->size())
+      while (offset < bytes.size())
       {
         const DWORD amount = static_cast<DWORD>(std::min<std::size_t>(
-            encoded.value->size() - offset, static_cast<std::size_t>(MAXDWORD)));
+            bytes.size() - offset, static_cast<std::size_t>(MAXDWORD)));
         DWORD count = 0;
-        if (!WriteFile(output, encoded.value->data() + offset, amount, &count, nullptr) ||
+        if (!WriteFile(output, bytes.data() + offset, amount, &count, nullptr) ||
             count == 0)
         {
           written = false;
@@ -249,7 +271,7 @@ namespace vix::cli::distribution
         DeleteFileW(temporary.c_str());
         return {{},
                 fail(ErrorCode::activation_failed,
-                     "updated installation receipt could not be written")};
+                     "installation metadata could not be written")};
       }
       if (!MoveFileExW(temporary.c_str(), receiptPath.c_str(),
                        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
@@ -257,7 +279,7 @@ namespace vix::cli::distribution
         DeleteFileW(temporary.c_str());
         return {{},
                 fail(ErrorCode::activation_failed,
-                     "updated installation receipt could not be replaced")};
+                     "installation metadata could not be replaced")};
       }
 #else
       const int output =
@@ -265,12 +287,12 @@ namespace vix::cli::distribution
       if (output < 0)
         return {
             {},
-            fail(ErrorCode::activation_failed, "updated installation receipt could not be staged")};
+            fail(ErrorCode::activation_failed, "installation metadata could not be staged")};
       std::size_t offset = 0;
-      while (offset < encoded.value->size())
+      while (offset < bytes.size())
       {
         const auto count =
-            ::write(output, encoded.value->data() + offset, encoded.value->size() - offset);
+            ::write(output, bytes.data() + offset, bytes.size() - offset);
         if (count < 0 && errno == EINTR)
           continue;
         if (count <= 0)
@@ -292,13 +314,21 @@ namespace vix::cli::distribution
         ::unlink(temporary.c_str());
         return {{},
                 fail(ErrorCode::activation_failed,
-                     "updated installation receipt could not be replaced")};
+                     "installation metadata could not be replaced")};
       }
 #endif
       return {Unit{}, {}};
     }
 
-    Result<std::string> read_install_receipt_bytes(const fs::path &path)
+    Result<Unit> publish_install_receipt(const fs::path &path, const InstallReceipt &receipt)
+    {
+      const auto bytes = serialize_install_receipt(receipt);
+      if (!bytes.valid()) return {{}, bytes.error};
+      return publish_installation_metadata(path, *bytes.value);
+    }
+
+    Result<std::string> read_install_receipt_bytes(const fs::path &path,
+        std::uint64_t maximumBytes = maximum_install_receipt_bytes)
     {
       std::error_code ec;
       const auto status = fs::symlink_status(path, ec);
@@ -312,7 +342,7 @@ namespace vix::cli::distribution
                 fail(ErrorCode::invalid_receipt, "installation receipt is unavailable or unsafe")};
 #endif
       const auto size = fs::file_size(path, ec);
-      if (ec || size > maximum_install_receipt_bytes)
+      if (ec || size > maximumBytes)
         return {
             {},
             fail(ErrorCode::invalid_receipt, "installation receipt exceeds the supported size")};
@@ -691,14 +721,40 @@ namespace vix::cli::distribution
       const auto exposed = exposure_.expose(installationRoot, installationRoot / "current" / "bin" /
           (host.operatingSystem == "windows" ? "vix.exe" : "vix"));
       if (!exposed.valid()) return {{}, exposed.error};
+      // The receipt is authoritative after activation. Retire a first-install
+      // intent left by interruption only while holding the shared root lock.
+      installationLock.emplace(installationRoot);
+      if (!installationLock->valid())
+        return {{}, fail(ErrorCode::activation_failed, "installation lock is unavailable or unsafe")};
+      const auto retired = retire_installation_metadata(installationRoot / "install.pending.toml");
+      if (!retired.valid()) return {{}, retired.error};
       return {BootstrapOutcome{*installed.value->version, installationRoot, exposedExecutable}, {}};
+    }
+    const auto intentPath = installationRoot / "install.pending.toml";
+    std::optional<detail::InstallationIntent> pending;
+    const auto intentStatus = fs::symlink_status(intentPath, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory)
+      return {{}, fail(ErrorCode::invalid_receipt, "pending installation metadata could not be inspected")};
+    ec.clear();
+    if (fs::exists(intentStatus))
+    {
+      const auto bytes = read_install_receipt_bytes(intentPath, detail::maximum_installation_intent_bytes);
+      if (!bytes.valid()) return {{}, bytes.error};
+      const auto intent = detail::parse_installation_intent(*bytes.value);
+      if (!intent.valid()) return {{}, intent.error};
+      if (intent.value->root != rootText || intent.value->executable != exposedText ||
+          intent.value->host != host.canonical() || intent.value->channel != channel)
+        return {{}, fail(ErrorCode::invalid_receipt, "pending installation belongs to a different root, executable, host or channel")};
+      pending = *intent.value;
     }
     auto current = activator_.current_version();
     if (!current.valid()) return {{}, current.error};
-    if (current.value->has_value())
+    if (current.value->has_value() && !pending)
       return {{}, fail(ErrorCode::already_installed, "an active installation without a valid receipt cannot be overwritten")};
 
-    auto signedManifest = source_.fetch(channel);
+    // Resume the original signed candidate, even if the latest release has
+    // changed. The current trust policy is always applied again on recovery.
+    auto signedManifest = pending ? Result<SignedReleaseManifest>{pending->candidate, {}} : source_.fetch(channel);
     if (!signedManifest.valid())
       return {{}, signedManifest.error};
     auto verified = verify_release_manifest(signedManifest.value->manifestText, signedManifest.value->signature, trustStore, "current");
@@ -719,11 +775,11 @@ namespace vix::cli::distribution
     if (artifactIt == manifest.artifacts.end())
       return {{}, fail(ErrorCode::unsupported_host_artifact, "release has no exact artifact for this host")};
     const auto version = version_string(manifest.version);
+    if (current.value->has_value() && **current.value != version)
+      return {{}, fail(ErrorCode::invalid_receipt, "active version differs from the interrupted installation candidate")};
     const auto layout = installation_layout(installationRoot, version);
     if (!layout.valid())
       return {{}, layout.error};
-    if (fs::exists(layout.value->versionRoot, ec) || ec)
-      return {{}, fail(ErrorCode::already_installed, "the release version directory already exists; bootstrap will not overwrite it")};
 
     const auto staging = installationRoot / "staging" / version;
     const auto stagingParent = fs::symlink_status(installationRoot / "staging", ec);
@@ -736,39 +792,60 @@ namespace vix::cli::distribution
       return {{}, fail(ErrorCode::staging_failed, "managed staging parent must not be a Windows reparse point")};
 #endif
     ec.clear();
-    if (fs::exists(staging, ec) || ec)
-      return {{}, fail(ErrorCode::staging_failed, "version staging path already exists")};
+    const auto stageStatus = fs::symlink_status(staging, ec);
+    if (ec && ec != std::errc::no_such_file_or_directory)
+      return {{}, fail(ErrorCode::staging_failed, "version staging path could not be inspected")};
+    ec.clear();
+    if (fs::exists(stageStatus))
+    {
+      if (!pending || !ordinary_directory(staging))
+        return {{}, fail(ErrorCode::staging_failed, "version staging path is not owned by this installation transaction")};
+      const auto retired = detail::retire_owned_installation_tree(staging);
+      if (!retired.valid()) return {{}, retired.error};
+    }
+    const auto retiredTemp = retire_installation_metadata(installationRoot / "install.pending.toml.next");
+    if (!retiredTemp.valid()) return {{}, retiredTemp.error};
+    const auto retiredReceiptTemp = clear_interrupted_receipt_temp(installationRoot);
+    if (!retiredReceiptTemp.valid()) return {{}, retiredReceiptTemp.error};
+    if (!pending)
+    {
+      const auto bytes = detail::serialize_installation_intent(
+          {rootText, exposedText, host.canonical(), channel, *signedManifest.value});
+      if (!bytes.valid()) return {{}, bytes.error};
+      const auto published = publish_installation_metadata(intentPath, *bytes.value);
+      if (!published.valid()) return {{}, published.error};
+    }
     fs::create_directories(staging, ec);
     if (ec)
       return {{}, fail(ErrorCode::staging_failed, "version staging directory could not be created")};
     const auto archive = fetcher_.fetch(artifactIt->location, staging / "release.archive");
     if (!archive.valid())
     {
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       return {{}, archive.error};
     }
     const auto archiveSize = fs::file_size(*archive.value, ec);
     if (ec || archiveSize > maximum_distribution_archive_bytes || (artifactIt->size && archiveSize != *artifactIt->size))
     {
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       return {{}, fail(ErrorCode::artifact_digest_mismatch, "downloaded artifact size is invalid or differs from signed metadata")};
     }
     const auto input = detail::read_archive_input(*archive.value, archiveSize);
     if (!input.valid())
     {
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       return {{}, input.error};
     }
     const auto &bytes = *input.value;
     if (bytes.size() != archiveSize || !verify_distribution_artifact(bytes, artifactIt->digest).valid())
     {
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       return {{}, fail(ErrorCode::artifact_digest_mismatch, "downloaded artifact differs from signed size or digest")};
     }
     const auto extracted = extractor_.extract_verified_bytes(artifactIt->archive, bytes, staging / "unpacked");
     if (!extracted.valid())
     {
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       return {{}, extracted.error};
     }
     const auto executablePath = *extracted.value / "bin" / (host.operatingSystem == "windows" ? "vix.exe" : "vix");
@@ -776,40 +853,40 @@ namespace vix::cli::distribution
     if (ec || !fs::is_regular_file(executableStatus) ||
         !fs::is_directory(*extracted.value / "share" / "vix", ec) || ec)
     {
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       return {{}, fail(ErrorCode::invalid_distribution, "release is missing bin/vix or share/vix")};
     }
 #ifndef _WIN32
     if ((executableStatus.permissions() & fs::perms::owner_exec) == fs::perms::none)
     {
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       return {{}, fail(ErrorCode::invalid_distribution, "release bin/vix is not executable")};
     }
 #endif
     fs::create_directories(layout.value->versions, ec);
     if (ec)
     {
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       return {{}, fail(ErrorCode::staging_failed, "version directory could not be created")};
     }
     if (!ordinary_directory(layout.value->versions))
     {
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       return {{}, fail(ErrorCode::staging_failed, "versions directory is invalid or symlinked")};
     }
-    fs::rename(*extracted.value, layout.value->versionRoot, ec);
-    if (ec)
+    const auto promoted = promote_release_tree(*extracted.value, layout.value->versionRoot);
+    if (!promoted.valid())
     {
-      fs::remove_all(staging, ec);
-      return {{}, fail(ErrorCode::staging_failed, "validated version could not be promoted")};
+      (void)detail::retire_owned_installation_tree(staging);
+      return {{}, promoted.error};
     }
-    RemoveTreeOnExit versionCleanup{layout.value->versionRoot};
+    RemoveTreeOnExit versionCleanup{layout.value->versionRoot, *promoted.value};
     const InstallReceipt receipt{1, "current", manifest.version, host, channel, InstallKind::managed, {}, rootText};
     const auto activated = activator_.activate(version);
     if (!activated.valid())
     {
       const auto restored = activator_.rollback(std::nullopt);
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       if (!restored.valid())
       {
         versionCleanup.release();
@@ -823,7 +900,7 @@ namespace vix::cli::distribution
     if (!published.valid())
     {
       const auto restored = activator_.rollback(std::nullopt);
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       if (!restored.valid())
       {
         versionCleanup.release();
@@ -836,7 +913,7 @@ namespace vix::cli::distribution
     if (!exposed.valid())
     {
       const auto restored = activator_.rollback(std::nullopt);
-      fs::remove_all(staging, ec);
+      (void)detail::retire_owned_installation_tree(staging);
       if (!restored.valid())
       {
         versionCleanup.release();
@@ -846,7 +923,10 @@ namespace vix::cli::distribution
       return {{}, exposed.error};
     }
     versionCleanup.release();
-    fs::remove_all(staging, ec);
+    const auto retiredStage = detail::retire_owned_installation_tree(staging);
+    if (!retiredStage.valid()) return {{}, retiredStage.error};
+    const auto retiredIntent = retire_installation_metadata(intentPath);
+    if (!retiredIntent.valid()) return {{}, retiredIntent.error};
     return {BootstrapOutcome{version, installationRoot, exposedExecutable}, {}};
   }
   catch (const fs::filesystem_error &)
@@ -1224,9 +1304,8 @@ namespace vix::cli::distribution
     if (!ec && fs::is_symlink(stageStatus))
       return {{}, fail(ErrorCode::staging_failed, "version staging path must not be a symlink")};
     ec.clear();
-    fs::remove_all(staging, ec);
-    if (ec)
-      return {{}, fail(ErrorCode::staging_failed, "stale version staging data could not be cleared")};
+    const auto retiredStage = detail::retire_owned_installation_tree(staging);
+    if (!retiredStage.valid()) return {{}, retiredStage.error};
     fs::create_directories(staging, ec);
     if (ec)
       return {{}, fail(ErrorCode::staging_failed, "version staging directory could not be created")};
@@ -1263,13 +1342,9 @@ namespace vix::cli::distribution
     fs::create_directories(layout.value->versions, ec);
     if (ec || !ordinary_directory(layout.value->versions))
       return {{}, fail(ErrorCode::staging_failed, "version directory could not be created")};
-    const bool versionExists = fs::exists(layout.value->versionRoot, ec);
-    if (ec || versionExists)
-      return {{}, fail(ErrorCode::staging_failed, "version destination exists or cannot be created")};
-    fs::rename(*extracted.value, layout.value->versionRoot, ec);
-    if (ec)
-      return {{}, fail(ErrorCode::staging_failed, "validated version could not be promoted")};
-    RemoveTreeOnExit versionCleanup{layout.value->versionRoot};
+    const auto promoted = promote_release_tree(*extracted.value, layout.value->versionRoot);
+    if (!promoted.valid()) return {{}, promoted.error};
+    RemoveTreeOnExit versionCleanup{layout.value->versionRoot, *promoted.value};
     auto activated = activator_.activate(newVersion);
     if (!activated.valid())
     {
@@ -1387,8 +1462,7 @@ namespace vix::cli::distribution
       return {{}, fail(ErrorCode::staging_failed, "unique target SDK staging directory could not be created")};
     const auto cleanup = [&]
     {
-      std::error_code ignored;
-      fs::remove_all(staging, ignored);
+      (void)detail::retire_owned_installation_tree(staging);
     };
     const auto archive = fetcher_.fetch(selected->location, staging / "component.archive");
     if (!archive.valid()) { cleanup(); return {{}, archive.error}; }

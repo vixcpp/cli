@@ -163,8 +163,16 @@ namespace vix::cli::distribution
     if (version) provenance["version"] = std::to_string(version->major) + '.' + std::to_string(version->minor) + '.' +
         std::to_string(version->patch) + (version->prerelease ? '-' + *version->prerelease : "");
     for (const auto &project : workspace.projects) provenance["manifests"][project.member] = project.manifestIdentity;
-    write("share/vix/native-sdk-build.json", provenance.dump(2) + '\n');
     write("share/vix/native-sdk-usage.json", metadata.dump(2) + '\n');
+    // Release assembly consumes this finite native publication inventory,
+    // never a source/include scan or a parse of generated CMake exports. The
+    // provenance file excludes itself; the outer release inventory/signature
+    // authenticates that file together with the complete SDK payload.
+    provenance["files"] = Json::object();
+    for (const auto &file : result.files)
+      provenance["files"][file.destination] = {{"sha256", file.sha256},
+          {"bytes", fs::file_size(staging / util::native_path_from_text(file.destination))}};
+    write("share/vix/native-sdk-build.json", provenance.dump(2) + '\n');
     std::string issue;
     const auto validated = p::load_native_sdk_usage(staging, {}, issue, true, platform);
     if (!validated) reject("candidate metadata does not satisfy the native provider contract: " + issue);

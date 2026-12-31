@@ -11,6 +11,7 @@
 #include <vix/engine/Process.hpp>
 #include <vix/engine/ContentHash.hpp>
 #include <vix/engine/ExecutableLookup.hpp>
+#include <nlohmann/json.hpp>
 #include "DistributionTestDirectory.hpp"
 #include <algorithm>
 #include <chrono>
@@ -306,6 +307,19 @@ API int runtime_leaf(void){return 1;}
   for (const auto &file : assembled.value->files)
     require(file.source == assembled.value->prefix / u::native_path_from_text(file.destination) &&
         vix::engine::sha256_file(file.source) == file.sha256, "candidate file inventory differs from the published bytes");
+  {
+    std::ifstream input(assembled.value->prefix / "share/vix/native-sdk-build.json", std::ios::binary);
+    const auto provenance = nlohmann::json::parse(input);
+    const auto &inventory = provenance.at("files");
+    require(inventory.is_object() && inventory.size() + 1 == assembled.value->files.size() &&
+        !inventory.contains("share/vix/native-sdk-build.json"),
+        "finite SDK publication inventory omitted payloads or introduced a self-digest cycle");
+    for (const auto &file : assembled.value->files)
+      if (file.destination != "share/vix/native-sdk-build.json")
+        require(inventory.at(file.destination).at("sha256") == file.sha256 &&
+            inventory.at(file.destination).at("bytes") == fs::file_size(file.source),
+            "persisted native SDK inventory differs from its observed publication");
+  }
   std::string providerIssue;
   const auto installed = vix::cli::project::native::load_native_sdk_usage(assembled.value->prefix,
       {"Files", "Process"}, providerIssue, false,

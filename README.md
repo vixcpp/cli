@@ -244,6 +244,9 @@ native build, retains its input evidence, and publishes the versioned SDK throug
 the existing immutable transaction. It neither authenticates the source revision
 assertion nor supplies missing dependencies, licenses, release signatures or a
 complete user distribution; those remain release preparation responsibilities.
+The resulting `share/vix/native-sdk-build.json` records the finite payload file
+inventory with sizes and SHA-256 identities. It excludes its own digest; the
+outer authenticated release inventory covers that provenance file as well.
 
 The complete native distribution format contains the CLI, its matching native SDK, and the bundled target SDKs. Extract such an archive to a directory you control and run `bin/vix` (or `bin/vix.exe` on Windows) directly. A managed installation receipt, automatic PATH change, and a second Vix component download are not required. A compatible C++ compiler and the platform development tools remain external prerequisites. Target SDKs are isolated under `target-sdks/<target>`; cross-compilation must select that target prefix explicitly instead of the native prefix. Consult the official Downloads catalog for the archives that have actually been published; the initial 3.0.0 publication predates this complete format.
 

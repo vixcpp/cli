@@ -1518,6 +1518,12 @@ endif()
 add_test(NAME vix_cli_distribution_version_reuse_tests COMMAND vix_cli_distribution_version_reuse_tests)
 if(Python3_Interpreter_FOUND AND
     EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/build_complete_host.py")
+  add_test(NAME vix_cli_distribution_native_sdk_payload_tests
+    COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../../tests/native_sdk_payload.py"
+      --tool $<TARGET_FILE:vix_release_tool>)
+  set_tests_properties(vix_cli_distribution_native_sdk_payload_tests PROPERTIES
+    TIMEOUT 180 RUN_SERIAL TRUE ENVIRONMENT "PYTHONOPTIMIZE=0")
   add_test(NAME vix_cli_distribution_archive_writer_tests
     COMMAND "${Python3_EXECUTABLE}" -B
       "${CMAKE_CURRENT_SOURCE_DIR}/../../../tests/distribution_archive_contract.py"

@@ -2801,6 +2801,13 @@ run-serial = true
 timeout-ms = 180000
 
 [[tests]]
+name = "distribution-native-sdk-payload"
+target = "release-tool"
+runner = ["python3", "-B", "../../tests/native_sdk_payload.py", "--tool"]
+run-serial = true
+timeout-ms = 180000
+
+[[tests]]
 name = "diagnostic-presentation-boundary-workflow"
 target = "cli"
 runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/DiagnosticPresentationBoundary.cmake", "--executable-variable", "VIX_BIN"]

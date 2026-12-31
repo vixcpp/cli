@@ -27,8 +27,8 @@ namespace vix::cli::distribution
   };
 
   // Project an SDK inventory from an observed workspace and one successful
-  // native build of its selected library closure. Component selection is a
-  // distribution policy; target resolution and usage semantics remain Engine's.
+  // native build of its selected library closure. The existing official SDK
+  // component catalog is distribution policy; resolution/usage remain Engine's.
   // Reads only explicit files and revalidates the retained native input evidence.
   // Does not publish files, authenticate sources or certify universal C++ ABI.
   // Public generated/path-valued requirements and LTO imports currently need

@@ -1,4 +1,5 @@
 #include <vix/cli/distribution/NativeSdkExport.hpp>
+#include <vix/cli/project/native/SdkComponentContract.hpp>
 #include <vix/cli/util/NativePathText.hpp>
 #include <vix/engine/NativeBuild.hpp>
 #include <vix/engine/NativePublicHeaders.hpp>
@@ -37,7 +38,8 @@ namespace vix::cli::distribution
       reject("a successful native publication with retained input snapshots is required");
     if (built.plan.role != n::NativeBuildRole::target || built.context.diagnosticMode != vix::engine::SanitizerMode::None)
       reject("SDK export requires target-role libraries without sanitizer instrumentation");
-    if (components.empty() || components.size() > 256 || workspace.targets.size() > 100000)
+    if (components.empty() || components.size() > vix::cli::project::native::sdkComponentContracts.size() ||
+        workspace.targets.size() > 100000)
       reject("component or workspace target inventory exceeds its budget");
     std::string issue;
     const auto revalidate = [&] {
@@ -66,9 +68,8 @@ namespace vix::cli::distribution
     std::vector<std::string> roots;
     for (const auto &[component, requested] : components)
     {
-      if (component.empty() || component.size() > 128 || !std::all_of(component.begin(), component.end(), [](char c) {
-            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; }))
-        reject("component identity must be a bounded ASCII token");
+      if (!vix::cli::project::native::find_sdk_component(component))
+        reject("component is not part of the official Vix SDK catalog");
       const auto found = workspace.targetIdentities.find(requested);
       if (found == workspace.targetIdentities.end()) reject("component names an unknown workspace target: " + requested);
       roots.push_back(found->second);

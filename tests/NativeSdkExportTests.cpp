@@ -145,7 +145,7 @@ int provider_value(void);
   vix::engine::Engine engine;
   const auto built = engine.build(request); check(built);
   const std::map<std::string, std::string> components{{"Standard", "api::standard"},
-      {"Library", "api::library"}, {"Dynamic", "api::dynamic"}};
+      {"Files", "api::library"}, {"Process", "api::dynamic"}};
   const auto projected = d::project_native_sdk_export(*workspace.value, built, components);
   if (!projected.valid()) std::cerr << projected.error->message << '\n';
   require(projected.valid(), "native SDK export projection failed");
@@ -199,7 +199,7 @@ name="sdk-export-consumer"
 name="app"
 kind="executable"
 sources=["main.cpp"]
-sdk={private=["Library","Dynamic"]}
+sdk={private=["Files","Process"]}
 )");
   auto application = request; application.projectRoot = consumer; application.target = "app";
   n::NativeSdkUsage usage;
@@ -219,6 +219,9 @@ sdk={private=["Library","Dynamic"]}
   require(run.started && run.exitCode == 0 && run.stdoutEvidence == "42\n", "projected SDK consumer produced an incorrect result");
   const auto warm = engine.build(application); check(warm);
   require(warm.plan.tasks.empty(), "projected SDK consumer repeated work on an unchanged build");
+  const auto internal = d::project_native_sdk_export(*workspace.value, built, {{"Engine", "api::library"}});
+  require(!internal.valid() && internal.error->message.find("official Vix SDK catalog") != std::string::npos,
+      "SDK export silently exposed a component outside the official SDK contract");
   auto incomplete = built; incomplete.plan.artifacts.clear();
   const auto missing = d::project_native_sdk_export(*workspace.value, incomplete, components);
   require(!missing.valid() && missing.error->message.find("lacks its native build artifact") != std::string::npos,

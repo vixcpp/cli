@@ -1742,10 +1742,11 @@ set_tests_properties(vix_cli_native_sdk_target_metadata_tests PROPERTIES TIMEOUT
 
 add_executable(vix_cli_native_sdk_export_tests
   NativeSdkExportTests.cpp ../src/distribution/NativeSdkExport.cpp ../src/distribution/NativeSdkAssembly.cpp
+  ../src/distribution/NativeSdkCmake.cpp
   ../src/project/native/TomlParser.cpp ../src/project/native/Validation.cpp
   ../src/project/native/SdkUsage.cpp ../src/project/native/CanonicalHash.cpp)
 target_include_directories(vix_cli_native_sdk_export_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
-target_link_libraries(vix_cli_native_sdk_export_tests PRIVATE vix::engine vix::json)
+target_link_libraries(vix_cli_native_sdk_export_tests PRIVATE vix::engine vix::json ${CMAKE_DL_LIBS})
 target_compile_definitions(vix_cli_native_sdk_export_tests PRIVATE
   VIX_CLI_TEST_COMPILER="${CMAKE_CXX_COMPILER}" VIX_CLI_TEST_C_COMPILER="${CMAKE_C_COMPILER}")
 add_test(NAME vix_cli_native_sdk_export_tests COMMAND vix_cli_native_sdk_export_tests)

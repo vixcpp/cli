@@ -1,4 +1,6 @@
 #include <vix/cli/distribution/NativeSdkAssembly.hpp>
+#include <vix/cli/distribution/NativeSdkCmake.hpp>
+#include <vix/cli/project/native/Validation.hpp>
 #include <vix/cli/project/native/SdkComponentContract.hpp>
 #include <vix/cli/project/native/SdkUsage.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
@@ -31,12 +33,14 @@ namespace vix::cli::distribution
     { throw std::runtime_error("native SDK assembly: " + std::move(message)); }
   }
 
-  Result<NativeSdkAssembly> assemble_native_sdk(const n::NativeWorkspace &workspace,
+  static Result<NativeSdkAssembly> assemble_native_sdk_impl(const n::NativeWorkspace &workspace,
       const vix::engine::NativeBuildResult &built, const std::map<std::string, std::string> &components,
-      const fs::path &requestedPrefix, std::string_view revision, const std::atomic<bool> *stopRequested)
+      const fs::path &requestedPrefix, std::string_view revision, const std::atomic<bool> *stopRequested,
+      const n::Version *version)
   try
   {
     stop(stopRequested);
+    if (version && !p::valid_semver(*version)) reject("distribution version is invalid");
     if (revision.size() != 40 || !std::all_of(revision.begin(), revision.end(), [](char c) {
           return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
       reject("an exact distribution revision is required");
@@ -62,6 +66,13 @@ namespace vix::cli::distribution
     stop(stopRequested);
     const auto exported = project_native_sdk_export(workspace, built, components);
     if (!exported.valid()) return {{}, exported.error};
+    std::map<std::string, std::string> compatibility;
+    if (version)
+    {
+      auto projected = project_native_sdk_cmake(*exported.value, *version);
+      if (!projected.valid()) return {{}, projected.error};
+      compatibility = std::move(*projected.value);
+    }
     stop(stopRequested);
     const auto manifest = p::serialize_native_manifest(p::NativeProject{exported.value->project});
     if (!manifest.valid()) reject("SDK native project could not be serialized");
@@ -79,6 +90,7 @@ namespace vix::cli::distribution
     }
     if (staging.empty()) reject("cannot claim isolated output staging");
     detail::OwnedDistributionStage cleanup{staging};
+    std::uintmax_t candidateBytes = 0;
     for (const auto &file : exported.value->files)
     {
       stop(stopRequested);
@@ -93,7 +105,9 @@ namespace vix::cli::distribution
         stop(stopRequested);
         const auto count = static_cast<std::uintmax_t>(input.gcount());
         if (count > 256u * 1024u * 1024u - bytes) reject("source file grew beyond its admitted byte limit");
+        if (count > 512u * 1024u * 1024u - candidateBytes) reject("complete SDK candidate exceeds its 512 MiB budget");
         bytes += count;
+        candidateBytes += count;
         output.write(buffer.data(), input.gcount());
         if (!output) reject("explicit output file could not be copied");
       }
@@ -103,6 +117,8 @@ namespace vix::cli::distribution
     }
     const auto write = [&](std::string destination, const std::string &bytes) {
       stop(stopRequested);
+      if (bytes.size() > 512u * 1024u * 1024u - candidateBytes) reject("complete SDK candidate exceeds its 512 MiB budget");
+      candidateBytes += bytes.size();
       const auto path = staging / util::native_path_from_text(destination);
       fs::create_directories(path.parent_path());
       std::ofstream output(path, std::ios::binary); output << bytes; output.close();
@@ -110,6 +126,7 @@ namespace vix::cli::distribution
       result.files.push_back({{}, std::move(destination), vix::engine::sha256_hex(bytes)});
     };
     write("vix.toml", *manifest.text);
+    for (const auto &[path, bytes] : compatibility) write(path, bytes);
     using Json = nlohmann::json;
     const auto &toolchain = exported.value->toolchain;
     const auto platform = n::native_source_platform_from_compiler_target(toolchain.compilerTarget);
@@ -143,6 +160,8 @@ namespace vix::cli::distribution
     Json provenance{{"format", 1}, {"distribution", revision}, {"configuration", exported.value->buildConfiguration},
         {"toolchain_identity_sha256", vix::engine::sha256_hex(n::native_toolchain_identity_material(toolchain))},
         {"manifests", Json::object()}};
+    if (version) provenance["version"] = std::to_string(version->major) + '.' + std::to_string(version->minor) + '.' +
+        std::to_string(version->patch) + (version->prerelease ? '-' + *version->prerelease : "");
     for (const auto &project : workspace.projects) provenance["manifests"][project.member] = project.manifestIdentity;
     write("share/vix/native-sdk-build.json", provenance.dump(2) + '\n');
     write("share/vix/native-sdk-usage.json", metadata.dump(2) + '\n');
@@ -178,4 +197,14 @@ namespace vix::cli::distribution
   { return {{}, Error{ErrorCode::staging_failed, "native SDK assembly contains an unavailable or conflicting filesystem path"}}; }
   catch (const std::exception &error)
   { return {{}, Error{ErrorCode::staging_failed, error.what()}}; }
+
+  Result<NativeSdkAssembly> assemble_native_sdk(const n::NativeWorkspace &workspace,
+      const vix::engine::NativeBuildResult &built, const std::map<std::string, std::string> &components,
+      const fs::path &prefix, std::string_view revision, const std::atomic<bool> *stopRequested)
+  { return assemble_native_sdk_impl(workspace, built, components, prefix, revision, stopRequested, nullptr); }
+
+  Result<NativeSdkAssembly> assemble_native_sdk(const n::NativeWorkspace &workspace,
+      const vix::engine::NativeBuildResult &built, const std::map<std::string, std::string> &components,
+      const fs::path &prefix, std::string_view revision, const std::atomic<bool> *stopRequested, const n::Version &version)
+  { return assemble_native_sdk_impl(workspace, built, components, prefix, revision, stopRequested, &version); }
 }

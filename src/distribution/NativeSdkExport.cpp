@@ -91,6 +91,8 @@ namespace vix::cli::distribution
     result.project.format = 2; result.project.name = "vix-sdk";
     result.toolchain = built.context.toolchain;
     result.buildConfiguration = built.context.configuration;
+    struct SharedImage { std::filesystem::path source; std::string name; };
+    std::map<std::string, SharedImage> sharedImages;
     for (const auto &[component, requested] : components)
       result.components.emplace(component, names.at(workspace.targetIdentities.at(requested)));
     vix::engine::InputFingerprintSession fingerprints;
@@ -246,6 +248,7 @@ namespace vix::cli::distribution
           if (platform.operatingSystem == n::NativeOperatingSystem::macos && name.starts_with("@rpath/"))
             name.erase(0, std::string_view{"@rpath/"}.size());
           target.runtime = n::NativeImportedRuntime{name, {}, {}};
+          sharedImages.emplace(target.name, SharedImage{image, name});
           for (const auto &dependency : runtime->dependencies)
             if (n::native_platform_runtime_name(dependency, platform)) target.runtime->system.push_back(dependency);
           if (image != output.linkFile)
@@ -271,6 +274,19 @@ namespace vix::cli::distribution
       if (result.project.targets.size() >= 4096) reject("projected SDK exceeds its 4096-target budget");
       result.project.targets.push_back(std::move(target));
     }
+    // Ordinary SDK imports require loader-relative images. Preserve that
+    // contract when the verified libraries are placed in distinct SDK target
+    // directories: each shared image receives its declared runtime closure.
+    // Resolution stays in Engine; this is only an explicit file projection.
+    for (const auto &target : result.project.targets)
+      if (target.kind == n::TargetKind::shared_library)
+      {
+        const auto dependencies = n::resolve_target_closure(result.project.targets, {target.name}, false);
+        if (!dependencies.valid()) reject(dependencies.issues.front());
+        const auto directory = "lib/" + target.name + '/';
+        for (const auto &[name, image] : sharedImages)
+          if (name != target.name && dependencies.selected.contains(name)) file(image.source, directory + image.name, true);
+      }
     if (result.effectiveLibstdcxxAbi)
     {
       if (result.project.targets.size() >= 4096) reject("projected SDK exceeds its 4096-target budget");

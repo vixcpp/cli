@@ -186,6 +186,7 @@ sources = [
   "src/project/native/ResolutionCatalog.cpp",
   "src/project/native/Resolver.cpp",
   "src/distribution/NativeSdkExport.cpp",
+  "src/distribution/NativeSdkCmake.cpp",
   "src/distribution/NativeSdkAssembly.cpp",
   "src/project/native/SdkUsage.cpp",
   "src/project/native/TomlParser.cpp",
@@ -1727,9 +1728,13 @@ timeout-ms = 30000
 name = "native-sdk-export-tests"
 kind = "executable"
 default-build = false
-sources = ["tests/NativeSdkExportTests.cpp", "src/distribution/NativeSdkExport.cpp", "src/distribution/NativeSdkAssembly.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp", "src/project/native/SdkUsage.cpp", "src/project/native/CanonicalHash.cpp"]
+sources = ["tests/NativeSdkExportTests.cpp", "src/distribution/NativeSdkExport.cpp", "src/distribution/NativeSdkAssembly.cpp", "src/distribution/NativeSdkCmake.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp", "src/project/native/SdkUsage.cpp", "src/project/native/CanonicalHash.cpp"]
 includes = { private = ["include"] }
 compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.platform-requirements]]
+when = { os = ["linux", "android"] }
+system = { private = ["dynamic-loader"] }
 
 [[targets.local-uses]]
 member = "engine"

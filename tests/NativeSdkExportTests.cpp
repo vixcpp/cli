@@ -1,5 +1,6 @@
 #include <vix/cli/distribution/NativeSdkExport.hpp>
 #include <vix/cli/distribution/NativeSdkAssembly.hpp>
+#include <vix/cli/distribution/NativeSdkCmake.hpp>
 #include <vix/cli/project/native/SdkUsage.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/util/NativePathText.hpp>
@@ -9,12 +10,17 @@
 #include <vix/engine/NativeWorkspace.hpp>
 #include <vix/engine/Process.hpp>
 #include <vix/engine/ContentHash.hpp>
+#include <vix/engine/ExecutableLookup.hpp>
 #include "DistributionTestDirectory.hpp"
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <future>
 #include <iostream>
 #include <stdexcept>
+#if defined(__linux__)
+#include <dlfcn.h>
+#endif
 
 namespace fs = std::filesystem;
 namespace n = vix::engine::native;
@@ -45,6 +51,17 @@ namespace
 int main(int argc, char **argv)
 try
 {
+#if defined(__linux__)
+  if (argc == 3 && std::string_view{argv[1]} == "--load-sdk-runtime")
+  {
+    void *image = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
+    if (!image) { std::cerr << dlerror() << '\n'; return 1; }
+    const auto symbol = dlsym(image, "dynamic_value");
+    const bool valid = symbol && reinterpret_cast<int (*)()>(symbol)() == 1;
+    dlclose(image);
+    return valid ? 0 : 1;
+  }
+#endif
 #ifndef _WIN32
   // Test-only compiler wrapper with an observable alternate ABI default. All tool
   // execution still uses the installed compiler and Engine's process layer.
@@ -93,7 +110,8 @@ cxx-standard="c++20"
 name="standard"
 kind="interface"
 includes={interface=["include"]}
-definitions={interface=["SDK_VISIBLE=1"]}
+definitions={interface=["SDK_VISIBLE=1", "SDK_LITERAL=\"literal;$<CONFIG>\""]}
+compile={interface={exceptions=false,rtti=false}}
 [[targets.public-headers]]
 root="include"
 files=["vix/fixture.hpp"]
@@ -113,6 +131,10 @@ name="dynamic"
 kind="shared"
 sources=["dynamic.cpp"]
 uses={public=["standard"]}
+[[targets.local-uses]]
+member="provider"
+target="runtime"
+visibility="private"
 )");
   write(root / "provider/vix.toml", R"(format=2
 [project]
@@ -124,6 +146,15 @@ kind="static"
 sources=["provider.c"]
 includes={public=["private include"]}
 definitions={public=["PROVIDER_POLICY=1"]}
+[[targets]]
+name="runtime"
+kind="shared"
+sources=["runtime.c"]
+uses={private=["runtime-leaf"]}
+[[targets]]
+name="runtime-leaf"
+kind="shared"
+sources=["runtime-leaf.c"]
 )");
   write(root / "api/include/vix/fixture.hpp", R"(#pragma once
 #include <string>
@@ -150,7 +181,8 @@ std::string sdk_text(){return "forty-two";}
 #else
 #define SDK_EXPORT
 #endif
-extern "C" SDK_EXPORT int dynamic_value(){return 1;}
+extern "C" int provider_runtime(void);
+extern "C" SDK_EXPORT int dynamic_value(){return provider_runtime();}
 )");
   write(root / "provider/private include/provider.h", R"(#ifdef __cplusplus
 extern "C" {
@@ -161,6 +193,21 @@ int provider_value(void);
 #endif
 )");
   write(root / "provider/provider.c", "#include <provider.h>\nint provider_value(void){return 40;}\n");
+  write(root / "provider/runtime.c", R"(#if defined(_WIN32)
+#define API __declspec(dllexport)
+#else
+#define API
+#endif
+int runtime_leaf(void);
+API int provider_runtime(void){return runtime_leaf();}
+)");
+  write(root / "provider/runtime-leaf.c", R"(#if defined(_WIN32)
+#define API __declspec(dllexport)
+#else
+#define API
+#endif
+API int runtime_leaf(void){return 1;}
+)");
   const auto workspace = n::load_native_workspace(root);
   require(workspace.valid(), "native SDK workspace did not load");
   vix::engine::NativeBuildRequest request;
@@ -175,7 +222,7 @@ int provider_value(void);
   if (!projected.valid()) std::cerr << projected.error->message << '\n';
   require(projected.valid(), "native SDK export projection failed");
   const bool libstdcxx = built.context.toolchain.cxxStandardLibrary == "libstdc++";
-  require(projected.value->project.targets.size() == (libstdcxx ? 7u : 6u) && projected.value->components.size() == 3,
+  require(projected.value->project.targets.size() == (libstdcxx ? 9u : 8u) && projected.value->components.size() == 3,
       "SDK projection omitted a private static dependency or invented a target");
   require(projected.value->artifactDigests.size() >= 3, "SDK machine files lack their content assertions");
   const auto prefix = fixture.root / fs::path{u8"SDK préfixe"};
@@ -204,6 +251,18 @@ int provider_value(void);
   write(prefix / "vix.toml", *document.text);
   const auto sdk = n::load_native_sdk_project(prefix, projected.value->components, projected.value->artifactDigests, nullptr);
   require(sdk.valid(), "projected SDK does not obey the common imported project contract");
+  const auto compatibility = d::project_native_sdk_cmake(*projected.value, {0, 1, 0, {}}); // Synthetic fixture version.
+  if (!compatibility.valid()) std::cerr << compatibility.error->message << '\n';
+  require(compatibility.valid() && compatibility.value->size() == 3, "SDK compatibility metadata could not be projected from native results");
+  for (const auto &[relative, contents] : *compatibility.value)
+  {
+    require(contents.find(u::native_path_text(root)) == contents.npos, "SDK compatibility metadata exposes a producer source locator");
+    write(prefix / u::native_path_from_text(relative), contents);
+  }
+  auto invalidCompatibility = *projected.value;
+  invalidCompatibility.components.emplace("Engine", invalidCompatibility.components.begin()->second);
+  require(!d::project_native_sdk_cmake(invalidCompatibility, {0, 1, 0, {}}).valid(),
+      "SDK compatibility metadata exposed Engine through an invented SDK component");
   const auto output = fixture.root / "candidate output";
   fs::create_directory(output);
   const auto assembledPrefix = output / fs::path{u8"assembled SDK é"};
@@ -219,6 +278,21 @@ int provider_value(void);
       {"Files", "Process"}, providerIssue, false,
       n::native_source_platform_from_compiler_target(built.context.toolchain.compilerTarget));
   require(installed && installed->nativeProject && providerIssue.empty(), "assembled SDK failed the production metadata reader");
+  const auto compatibilityPrefix = output / "versioned SDK candidate";
+  const n::Version sdkVersion{0, 1, 0, {}}; // Synthetic fixture version, never a Vix release.
+  const auto versioned = d::assemble_native_sdk(*workspace.value, built, components, compatibilityPrefix, revision, nullptr, sdkVersion);
+  if (!versioned.valid()) std::cerr << versioned.error->message << '\n';
+  require(versioned.valid() && !versioned.value->unchanged &&
+      fs::is_regular_file(compatibilityPrefix / "lib/cmake/Vix/VixConfig.cmake"),
+      "versioned SDK transaction omitted its native-derived CMake compatibility files");
+  for (const auto &file : versioned.value->files)
+    require(vix::engine::sha256_file(file.source) == file.sha256, "versioned SDK candidate differs from its complete inventory");
+  const auto versionedWarm = d::assemble_native_sdk(*workspace.value, built, components, compatibilityPrefix, revision, nullptr, sdkVersion);
+  require(versionedWarm.valid() && versionedWarm.value->unchanged, "identical versioned SDK candidate was not reused");
+  const auto differentVersion = d::assemble_native_sdk(*workspace.value, built, components, compatibilityPrefix, revision,
+      nullptr, n::Version{0, 2, 0, {}});
+  require(!differentVersion.valid() && differentVersion.error->code == d::ErrorCode::already_installed,
+      "SDK transaction overwrote a different version's compatibility metadata");
   auto first = std::async(std::launch::async, [&] {
     return d::assemble_native_sdk(*workspace.value, built, components, assembledPrefix, revision);
   });
@@ -247,6 +321,7 @@ int provider_value(void);
         "failed or reused SDK preparation left an owned staging tree");
   const auto consumer = fixture.root / "consumer";
   write(consumer / "main.cpp", R"(#include <cstdio>
+#include <string_view>
 #include <vix/fixture.hpp>
 #ifndef SDK_VISIBLE
 #error public SDK requirement missing
@@ -257,7 +332,10 @@ int provider_value(void);
 #ifdef PRIVATE_POLICY
 #error private compilation requirements leaked
 #endif
-int main(){if(sdk_text()!="forty-two")return 1; std::printf("%d\n",sdk_value()+dynamic_value());}
+#if defined(__EXCEPTIONS) || defined(__GXX_RTTI) || defined(_CPPUNWIND) || defined(_CPPRTTI)
+#error public scalar compilation constraints were lost
+#endif
+int main(){if(sdk_text()!="forty-two" || std::string_view{SDK_LITERAL}!="literal;$<CONFIG>")return 1; std::printf("%d\n",sdk_value()+dynamic_value());}
 )");
   write(consumer / "vix.toml", R"(format=2
 [project]
@@ -281,6 +359,139 @@ sdk={private=["Files","Process"]}
   require(run.started && run.exitCode == 0 && run.stdoutEvidence == "42\n", "projected SDK consumer produced an incorrect result");
   const auto warm = engine.build(application); check(warm);
   require(warm.plan.tasks.empty(), "projected SDK consumer repeated work on an unchanged build");
+  if (const auto cmake = vix::engine::resolve_executable_on_path("cmake", fixture.root))
+  {
+    const auto cmakeSource = fixture.root / "CMake consumer", cmakeBuild = fixture.root / "CMake build";
+    const std::string cmakeProject = R"(cmake_minimum_required(VERSION 3.23)
+project(NativeSdkConsumer LANGUAGES CXX)
+find_package(Vix 0.1.0 EXACT CONFIG REQUIRED COMPONENTS Standard Files Process)
+find_package(Vix CONFIG REQUIRED COMPONENTS Files)
+if(TARGET vix::engine OR TARGET vix::diagnostics)
+  message(FATAL_ERROR "Internal Engine or Diagnostics API leaked into the official SDK")
+endif()
+get_target_property(kind vix::vix_files TYPE)
+if(NOT kind STREQUAL "STATIC_LIBRARY")
+  message(FATAL_ERROR "Canonical SDK target lost its actual library kind")
+endif()
+add_executable(consumer main.cpp)
+target_link_libraries(consumer PRIVATE vix::vix_files vix::vix_process)
+if(WIN32)
+  add_custom_command(TARGET consumer POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:consumer> $<TARGET_FILE_DIR:consumer>
+    COMMAND_EXPAND_LISTS)
+endif()
+)";
+    write(cmakeSource / "CMakeLists.txt", cmakeProject);
+    fs::copy_file(consumer / "main.cpp", cmakeSource / "main.cpp");
+    const auto invoke = [&](std::vector<std::string> arguments, std::string_view expectedFailure = {}) {
+      vix::engine::process::Command external;
+      external.argv = std::move(arguments); external.workingDirectory = fixture.root;
+      vix::engine::process::ObservationOptions options; options.timeout = std::chrono::seconds{30}; options.ownProcessGroup = true;
+      const auto result = vix::engine::process::observe(external, options);
+      if (!expectedFailure.empty())
+      {
+        require(result.started && result.exitCode != 0 && !result.timedOut &&
+            (result.stdoutEvidence + result.stderrEvidence).find(expectedFailure) != std::string::npos,
+            "external CMake SDK admission failed for an unexpected reason or accepted invalid content");
+        return;
+      }
+      if (!result.started || result.exitCode != 0) std::cerr << result.errorMessage << result.stdoutEvidence << result.stderrEvidence;
+      require(result.started && result.exitCode == 0 && !result.timedOut, "external CMake SDK consumer command failed");
+    };
+    std::vector<std::string> configure{u::native_path_text(*cmake), "-S", u::native_path_text(cmakeSource), "-B", u::native_path_text(cmakeBuild),
+        "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_CXX_COMPILER=" VIX_CLI_TEST_COMPILER, "-DCMAKE_PREFIX_PATH=" + u::native_path_text(compatibilityPrefix)};
+    if (built.context.toolchain.compilerFamily == "msvc") configure.emplace_back("-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL");
+    invoke(configure);
+    invoke({u::native_path_text(*cmake), "--build", u::native_path_text(cmakeBuild), "--parallel", "1", "--config", "Release"});
+    const auto cmakeBinary = fs::is_regular_file(cmakeBuild / "consumer") ? cmakeBuild / "consumer" :
+        fs::is_regular_file(cmakeBuild / "consumer.exe") ? cmakeBuild / "consumer.exe" : cmakeBuild / "Release/consumer.exe";
+    vix::engine::process::Command external; external.argv = {u::native_path_text(cmakeBinary)};
+    const auto executed = vix::engine::process::observe(external);
+    require(executed.started && executed.exitCode == 0 && executed.stdoutEvidence == "42\n",
+        "CMake SDK consumer lost literal data, native usage, private linkage or runtime behavior");
+    const auto processTarget = projected.value->components.at("Process");
+    std::string runtimeCopy;
+    for (const auto &target : projected.value->project.targets)
+      if (target.kind == n::TargetKind::shared_library && target.name != processTarget && target.runtime)
+      { runtimeCopy = "lib/" + processTarget + '/' + target.runtime->name; break; }
+    require(!runtimeCopy.empty() && fs::is_regular_file(compatibilityPrefix / u::native_path_from_text(runtimeCopy)),
+        "SDK shared image lost its loader-relative transitive runtime projection");
+    const auto runtimeFile = compatibilityPrefix / u::native_path_from_text(runtimeCopy);
+    const auto heldRuntime = fs::path{runtimeFile}.concat(".held");
+#if defined(__linux__)
+    const auto dynamic = std::find_if(projected.value->project.targets.begin(), projected.value->project.targets.end(),
+        [&](const auto &target) { return target.name == processTarget; });
+    require(dynamic != projected.value->project.targets.end() && dynamic->artifact, "runtime fixture lost its imported shared image");
+    vix::engine::process::Command runtimeCommand;
+    runtimeCommand.argv = {u::native_path_text(fs::absolute(u::native_path_from_text(argv[0]))), "--load-sdk-runtime",
+        u::native_path_text(compatibilityPrefix / u::native_path_from_text(*dynamic->artifact))};
+    const auto intact = vix::engine::process::observe(runtimeCommand);
+    require(intact.started && intact.exitCode == 0, "fresh loader process could not consume the SDK shared runtime closure");
+#endif
+    fs::rename(runtimeFile, heldRuntime);
+#if defined(__linux__)
+    if (n::native_source_platform_from_compiler_target(built.context.toolchain.compilerTarget).operatingSystem == n::NativeOperatingSystem::linux_)
+    {
+      const auto absent = vix::engine::process::observe(runtimeCommand);
+      require(absent.started && absent.exitCode != 0 &&
+          (absent.stdoutEvidence + absent.stderrEvidence).find(u::native_path_text(runtimeFile.filename())) != std::string::npos,
+          "ELF runtime fixture did not exercise its actual loader-relative shared dependency");
+    }
+#endif
+    invoke(configure, "Vix SDK inventory file is missing");
+    fs::rename(heldRuntime, runtimeFile);
+    auto missingComponent = cmakeProject;
+    const auto package = missingComponent.find("Standard Files Process");
+    require(package != std::string::npos, "CMake fixture lost its explicit component selection");
+    missingComponent.replace(package, std::string{"Standard Files Process"}.size(), "Engine");
+    write(cmakeSource / "CMakeLists.txt", missingComponent);
+    invoke(configure, "Vix SDK component is unavailable: Engine");
+    auto wrongVersion = cmakeProject;
+    const auto versionRequest = wrongVersion.find("0.1.0 EXACT");
+    require(versionRequest != std::string::npos, "CMake fixture lost its exact version request");
+    wrongVersion.replace(versionRequest, std::string{"0.1.0 EXACT"}.size(), "0.2.0");
+    write(cmakeSource / "CMakeLists.txt", wrongVersion);
+    invoke(configure, "Could not find a configuration file");
+    auto excludedVersion = cmakeProject;
+    excludedVersion.replace(versionRequest, std::string{"0.1.0 EXACT"}.size(), "0.0.0...<0.1.0");
+    write(cmakeSource / "CMakeLists.txt", excludedVersion);
+    invoke(configure, "Could not find a configuration file");
+    write(cmakeSource / "CMakeLists.txt", cmakeProject);
+    const auto prerelease = d::project_native_sdk_cmake(*projected.value, {0, 1, 0, "candidate"});
+    require(prerelease.valid(), "SDK prerelease fixture metadata could not be projected");
+    const std::string versionFile = "lib/cmake/Vix/VixConfigVersion.cmake";
+    write(compatibilityPrefix / u::native_path_from_text(versionFile), prerelease.value->at(versionFile));
+    invoke(configure, "Could not find a configuration file");
+    write(compatibilityPrefix / u::native_path_from_text(versionFile), compatibility.value->at(versionFile));
+    std::ifstream originalHeader(compatibilityPrefix / "include/vix/fixture.hpp", std::ios::binary);
+    const std::string headerBytes{std::istreambuf_iterator<char>{originalHeader}, std::istreambuf_iterator<char>{}};
+    originalHeader.close();
+    write(compatibilityPrefix / "include/vix/fixture.hpp", headerBytes + "\n// corrupted SDK fixture\n");
+    invoke(configure, "Vix SDK inventory content changed");
+    write(compatibilityPrefix / "include/vix/fixture.hpp", headerBytes);
+    write(compatibilityPrefix / "vix.toml", *document.text + "\n# stale SDK document\n");
+    invoke(configure, "Vix SDK inventory content changed");
+    write(compatibilityPrefix / "vix.toml", *document.text);
+    invoke(configure);
+    const auto relocated = fixture.root / fs::path{u8"relocated SDK space é"};
+    fs::copy(compatibilityPrefix, relocated, fs::copy_options::recursive);
+    const auto relocatedBuild = fixture.root / "relocated CMake build";
+    auto relocatedConfigure = configure;
+    for (auto &argument : relocatedConfigure)
+    {
+      if (argument == u::native_path_text(cmakeBuild)) argument = u::native_path_text(relocatedBuild);
+      else if (argument.starts_with("-DCMAKE_PREFIX_PATH=")) argument = "-DCMAKE_PREFIX_PATH=" + u::native_path_text(relocated);
+    }
+    invoke(std::move(relocatedConfigure));
+    invoke({u::native_path_text(*cmake), "--build", u::native_path_text(relocatedBuild), "--parallel", "1", "--config", "Release"});
+    const auto relocatedBinary = fs::relative(cmakeBinary, cmakeBuild);
+    external.argv = {u::native_path_text(relocatedBuild / relocatedBinary)};
+    const auto relocatedRun = vix::engine::process::observe(external);
+    require(relocatedRun.started && relocatedRun.exitCode == 0 && relocatedRun.stdoutEvidence == "42\n",
+        "relocated CMake SDK consumer retained stale paths or runtime requirements");
+    std::cout << "External CMake SDK consumer PASS\n";
+  }
+  else std::cout << "External CMake SDK consumer NOT RUN: CMake is unavailable\n";
   const auto producerWarm = engine.build(request); check(producerWarm);
   require(producerWarm.plan.tasks.empty() && producerWarm.plan.libstdcxxAbiRequirements == built.plan.libstdcxxAbiRequirements,
       "cache-only producer plan lost its retained ABI evidence");

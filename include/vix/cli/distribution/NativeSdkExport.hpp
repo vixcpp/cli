@@ -36,6 +36,9 @@ namespace vix::cli::distribution
   // Does not publish files, authenticate sources or certify universal C++ ABI.
   // Public generated/path-valued requirements and LTO imports currently need
   // additional relocation/link evidence and are rejected, never flattened away.
+  // Loader-relative shared images retain their declared transitive runtime
+  // files beside each image, using Engine's dependency closure and verified
+  // native outputs; no binary rewriting or independent runtime resolver.
   [[nodiscard]] Result<NativeSdkExport> project_native_sdk_export(
       const vix::engine::native::NativeWorkspace &workspace,
       const vix::engine::NativeBuildResult &built,

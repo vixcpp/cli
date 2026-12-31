@@ -217,6 +217,15 @@ or unknown libstdc++ ABI settings is rejected. Consumers still require a
 compatible observed toolchain; source-level macro behavior and universal C++ ABI
 compatibility are not certified by this metadata.
 
+Native SDK preparation derives optional CMake compatibility targets from the
+same verified native graph and explicit file inventory. The versioned assembly
+API includes those files in its immutable publication transaction, without
+executing CMake. External consumers retain the canonical SDK target names and
+use `find_package(Vix CONFIG REQUIRED)`. The generated package checks inventory
+content, target platform and requested components. MSVC consumers must select
+the SDK's compatible CRT; opaque CRT expressions are rejected. Numeric version
+requests cannot select an unpublished prerelease candidate.
+
 The complete native distribution format contains the CLI, its matching native SDK, and the bundled target SDKs. Extract such an archive to a directory you control and run `bin/vix` (or `bin/vix.exe` on Windows) directly. A managed installation receipt, automatic PATH change, and a second Vix component download are not required. A compatible C++ compiler and the platform development tools remain external prerequisites. Target SDKs are isolated under `target-sdks/<target>`; cross-compilation must select that target prefix explicitly instead of the native prefix. Consult the official Downloads catalog for the archives that have actually been published; the initial 3.0.0 publication predates this complete format.
 
 `vix upgrade` is experimental and applies only to an installation that Vix itself manages. It does not adopt a manually extracted archive. Update such an archive by replacing it through your chosen installation method; use the owning package manager for externally managed installations. Unsupported managed-upgrade environments return an error before changing the active distribution.

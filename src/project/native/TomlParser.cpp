@@ -429,6 +429,18 @@ namespace vix::cli::project::native
           runtime.insert("system", std::move(system)); item.insert("runtime", std::move(runtime));
         }
         if (target.outputName) item.insert("output-name", *target.outputName);
+        if (!target.publicHeaders.empty())
+        {
+          toml::array headers;
+          for (const auto &inventory : target.publicHeaders)
+          {
+            toml::table declaration;
+            declaration.insert("root", inventory.root);
+            declaration.insert("files", string_array(inventory.files));
+            headers.push_back(std::move(declaration));
+          }
+          item.insert("public-headers", std::move(headers));
+        }
         if (target.libraryPrefix) item.insert("library-prefix", *target.libraryPrefix);
         if (target.sharedVersion)
         {
@@ -515,14 +527,29 @@ namespace vix::cli::project::native
         }
         if (!target.uses.empty())
         {
-          toml::table uses;
-          for (const auto visibility : {UsageVisibility::private_, UsageVisibility::public_, UsageVisibility::interface_})
+          if (project.format >= 2)
           {
-            std::vector<std::string> values;
-            for (const auto &use : target.uses) if (use.visibility == visibility) values.push_back(use.target);
-            if (!values.empty()) uses.insert(visibility_name(visibility), string_array(values));
+            toml::array uses;
+            for (const auto &use : target.uses)
+            {
+              toml::table dependency;
+              dependency.insert("target", use.target);
+              dependency.insert("visibility", visibility_name(use.visibility));
+              uses.push_back(std::move(dependency));
+            }
+            item.insert("uses", std::move(uses));
           }
-          if (!uses.empty()) item.insert("uses", std::move(uses));
+          else
+          {
+            toml::table uses;
+            for (const auto visibility : {UsageVisibility::private_, UsageVisibility::public_, UsageVisibility::interface_})
+            {
+              std::vector<std::string> values;
+              for (const auto &use : target.uses) if (use.visibility == visibility) values.push_back(use.target);
+              if (!values.empty()) uses.insert(visibility_name(visibility), string_array(values));
+            }
+            if (!uses.empty()) item.insert("uses", std::move(uses));
+          }
         }
         toml::array packageUses;
         for (const auto &use : target.packageUses)

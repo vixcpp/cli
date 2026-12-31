@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -857,5 +858,39 @@ when={os=["android"],triple=["aarch64-linux-android21"],android-api-min=21}
       policyAgain.value->tests.back().architectures == policyTest.architectures);
   const auto policyStable = serialize_native_manifest(*policyAgain.value);
   assert(policyStable.valid() && policyStable.text == policyText.text);
+
+  const auto published = parse_native_manifest_text(R"(format=2
+[project]
+name="public-sdk-roundtrip"
+[[targets]]
+name="API"
+kind="static"
+sources=["api.cpp"]
+uses=[{target="A",visibility="public"},{target="B",visibility="private"},{target="A",visibility="public"}]
+public-headers=[{root="public include",files=["vix/api.hpp","vix/detail/value.hpp"]}]
+[[targets]]
+name="A"
+kind="interface"
+[[targets]]
+name="B"
+kind="interface"
+)");
+  if (!published.valid()) throw std::runtime_error("public SDK manifest fixture failed to parse");
+  const auto publishedText = serialize_native_manifest(*published.value);
+  if (!publishedText.valid()) throw std::runtime_error("public SDK manifest fixture failed to serialize");
+  const auto publishedAgain = parse_native_manifest_text(*publishedText.text);
+  if (!publishedAgain.valid()) throw std::runtime_error("serialized public SDK manifest failed to parse");
+  const auto &publishedTarget = publishedAgain.value->targets.front();
+  if (publishedTarget.uses.size() != 3 || publishedTarget.uses[0].target != "A" ||
+      publishedTarget.uses[0].visibility != UsageVisibility::public_ || publishedTarget.uses[1].target != "B" ||
+      publishedTarget.uses[1].visibility != UsageVisibility::private_ || publishedTarget.uses[2].target != "A" ||
+      publishedTarget.uses[2].visibility != UsageVisibility::public_)
+    throw std::runtime_error("native manifest serialization changed significant link order or visibility");
+  if (publishedTarget.publicHeaders.size() != 1 || publishedTarget.publicHeaders.front().root != "public include" ||
+      publishedTarget.publicHeaders.front().files != std::vector<std::string>{"vix/api.hpp", "vix/detail/value.hpp"})
+    throw std::runtime_error("native manifest serialization discarded the public header inventory");
+  const auto publishedStable = serialize_native_manifest(*publishedAgain.value);
+  if (!publishedStable.valid() || publishedStable.text != publishedText.text)
+    throw std::runtime_error("public SDK manifest serialization is not stable");
 
 }

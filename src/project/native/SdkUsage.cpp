@@ -231,11 +231,9 @@ namespace vix::cli::project::native
         component.linkOptions = strings(data, "link_options");
         for (const auto &system : component.systemRequirements)
         {
-          bool allowed = system == "Threads::Threads";
-          if (*platform == native::NativeOperatingSystem::windows)
-            allowed = allowed || system == "ws2_32" || system == "crypt32" || system == "advapi32";
-          if (!allowed)
-            throw std::runtime_error("unsupported SDK system requirement: " + system);
+          if (const auto issue = native::native_sdk_system_requirement_issue(system, *platform,
+                  *platform == native::NativeOperatingSystem::windows); !issue.empty())
+            throw std::runtime_error("unsupported SDK system requirement: " + system + ": " + issue);
         }
         for (const auto &dependency : component.managedRequirements)
         {

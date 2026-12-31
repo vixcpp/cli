@@ -66,7 +66,28 @@ int main()
           "SDK provider lost explicit target facts or retained a stale error");
       n::NativeToolchainIdentity tool; tool.compilerTarget = test.triple; tool.cxxStandardLibrary = std::string_view{test.library} == "msvc" ? "msvc-stl" : test.library;
       require(n::native_sdk_target_issue(*usage, target, &tool).empty(), "SDK provider and Engine disagree on the shared target contract");
+      auto capabilities = document;
+      auto &systems = capabilities["components"]["Standard"]["system"];
+      systems = Json::array({"math"});
+      if (std::string_view{test.platform} != "WASI")
+      { systems.push_back("threads"); systems.push_back("Threads::Threads"); }
+      if (std::string_view{test.platform} == "Windows")
+      { systems.push_back("user32"); systems.push_back("gdi32"); }
+      else if (std::string_view{test.platform} != "WASI") systems.push_back("dynamic-loader");
+      if (std::string_view{test.platform} == "Darwin") systems.push_back("framework:CoreFoundation");
+      write(metadata, capabilities.dump());
+      const auto systemUsage = vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false, target);
+      require(systemUsage && systemUsage->components.at("Standard").systemRequirements.size() == systems.size(),
+          "SDK provider rejected native system requirements or changed their ordered spelling: " + issue);
+      systems.push_back(std::string_view{test.platform} == "Windows" ? "dynamic-loader" : "user32");
+      write(metadata, capabilities.dump());
+      require(!vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false, target) &&
+          issue.find("system requirement") != issue.npos, "incompatible SDK system requirement reached native planning");
+      systems = Json::array({"framework:-Wl,injected"}); write(metadata, capabilities.dump());
+      require(!vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false, target) &&
+          issue.find("system requirement") != issue.npos, "command-like SDK capability was accepted");
       auto wrong = target; wrong.architecture = target.architecture == n::NativeArchitecture::x86_64 ? n::NativeArchitecture::aarch64 : n::NativeArchitecture::x86_64;
+      write(metadata, document.dump());
       require(!vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false, wrong) && issue.find("architecture") != issue.npos,
           "wrong SDK architecture was admitted");
       auto invalid = document; invalid["binary_abi"] = "unsupported"; write(metadata, invalid.dump());

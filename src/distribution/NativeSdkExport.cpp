@@ -57,6 +57,8 @@ namespace vix::cli::distribution
     const auto platform = n::native_source_platform_from_compiler_target(built.context.toolchain.compilerTarget);
     if (!platform.operatingSystem || !platform.architecture) reject("observed compiler target is incomplete");
     std::map<std::string, const n::ResolvedNativeTarget *> owners;
+    std::map<fs::path, std::string> sourceOwners;
+    for (const auto &project : workspace.projects) sourceOwners.try_emplace(project.root, project.member);
     for (const auto &entry : workspace.targets) owners.emplace(entry.buildName, &entry);
     for (auto &target : bindings.targets)
     {
@@ -170,10 +172,28 @@ namespace vix::cli::distribution
       {
         const auto headers = n::project_native_public_headers(declared, owner.sourceRoot, owner.projectFormat);
         if (!headers.valid()) reject(headers.issues.front().message);
-        std::vector<std::string> includePaths;
-        for (const auto &header : headers.files)
-        { file(header.source, "include/" + header.includePath, false); includePaths.push_back(header.includePath); }
-        if (!includePaths.empty()) target.publicHeaders.push_back({"include", std::move(includePaths)});
+        std::map<std::string, const n::NativePublicHeaderFile *> headerFiles;
+        for (const auto &header : headers.files) headerFiles.emplace(header.includePath, &header);
+        std::map<std::string, std::string> includeRoots;
+        for (const auto &inventory : declared.publicHeaders)
+        {
+          const auto source = util::native_path_from_text(inventory.root).lexically_normal();
+          const bool systemRoot = std::any_of(declared.includes.begin(), declared.includes.end(), [&](const auto &group) {
+            return group.visibility != n::UsageVisibility::private_ && group.system &&
+                std::any_of(group.paths.begin(), group.paths.end(), [&](const auto &path) {
+                  return util::native_path_from_text(path).lexically_normal() == source;
+                });
+          });
+          // Keep a system provider's lookup root distinct from the ordinary
+          // SDK headers. Flattening both to include/ changes warning policy.
+          const auto sourceOwner = sourceOwners.find(owner.sourceRoot);
+          if (sourceOwner == sourceOwners.end()) reject("header inventory lacks its workspace source owner");
+          const auto destination = systemRoot ? "include/system/" +
+              vix::engine::sha256_hex(sourceOwner->second + ':' + inventory.root) : "include";
+          includeRoots.emplace(inventory.root, destination);
+          for (const auto &name : inventory.files) file(headerFiles.at(name)->source, destination + '/' + name, false);
+          target.publicHeaders.push_back({destination, inventory.files});
+        }
         for (const auto &group : declared.includes)
         {
           if (group.visibility == n::UsageVisibility::private_) continue;
@@ -187,7 +207,8 @@ namespace vix::cli::distribution
               const auto source = (owner.sourceRoot / util::native_path_from_text(inventory.root)).lexically_normal();
               const auto relative = include.lexically_relative(source);
               if (relative.empty() || *relative.begin() == "..") continue;
-              projected.paths.push_back(relative == "." ? "include" : "include/" + util::native_path_text(relative));
+              const auto &destination = includeRoots.at(inventory.root);
+              projected.paths.push_back(relative == "." ? destination : destination + '/' + util::native_path_text(relative));
               mapped = true; break;
             }
             if (!mapped) reject("public include has no matching explicit header inventory: " + path);

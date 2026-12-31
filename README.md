@@ -225,6 +225,8 @@ use `find_package(Vix CONFIG REQUIRED)`. The generated package checks inventory
 content, target platform and requested components. MSVC consumers must select
 the SDK's compatible CRT; opaque CRT expressions are rejected. Numeric version
 requests cannot select an unpublished prerelease candidate.
+System provider headers retain a separate SDK include root. Ordinary SDK headers
+keep their declared warning classification in both native and CMake consumers.
 
 The complete native distribution format contains the CLI, its matching native SDK, and the bundled target SDKs. Extract such an archive to a directory you control and run `bin/vix` (or `bin/vix.exe` on Windows) directly. A managed installation receipt, automatic PATH change, and a second Vix component download are not required. A compatible C++ compiler and the platform development tools remain external prerequisites. Target SDKs are isolated under `target-sdks/<target>`; cross-compilation must select that target prefix explicitly instead of the native prefix. Consult the official Downloads catalog for the archives that have actually been published; the initial 3.0.0 publication predates this complete format.
 

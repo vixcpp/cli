@@ -112,9 +112,17 @@ kind="interface"
 includes={interface=["include"]}
 definitions={interface=["SDK_VISIBLE=1", "SDK_LITERAL=\"literal;$<CONFIG>\""]}
 compile={interface={exceptions=false,rtti=false}}
+uses={interface=["provider-headers"]}
 [[targets.public-headers]]
 root="include"
 files=["vix/fixture.hpp"]
+[[targets]]
+name="provider-headers"
+kind="interface"
+system-includes={interface=["system include"]}
+[[targets.public-headers]]
+root="system include"
+files=["provider_public.h"]
 [[targets]]
 name="library"
 kind="static"
@@ -130,7 +138,11 @@ visibility="private"
 name="dynamic"
 kind="shared"
 sources=["dynamic.cpp"]
+system-includes={public=["system include"]}
 uses={public=["standard"]}
+[[targets.public-headers]]
+root="system include"
+files=["provider_public.h"]
 [[targets.local-uses]]
 member="provider"
 target="runtime"
@@ -158,6 +170,10 @@ sources=["runtime-leaf.c"]
 )");
   write(root / "api/include/vix/fixture.hpp", R"(#pragma once
 #include <string>
+#include <provider_public.h>
+#ifdef SDK_WARN_OWN_HEADER
+inline int sdk_header_warning(){int unused_sdk_variable=0; return 42;}
+#endif
 int sdk_value();
 std::string sdk_text();
 #if defined(_WIN32)
@@ -166,6 +182,12 @@ std::string sdk_text();
 #define SDK_IMPORT
 #endif
 extern "C" SDK_IMPORT int dynamic_value();
+)");
+  write(root / "api/system include/provider_public.h", R"(#pragma once
+#define SDK_PROVIDER_VALUE 42
+#ifdef __cplusplus
+inline int provider_header_warning(){int unused_provider_variable=0; return SDK_PROVIDER_VALUE;}
+#endif
 )");
   const std::string librarySource = R"(#include <vix/fixture.hpp>
 #include <provider.h>
@@ -222,7 +244,7 @@ API int runtime_leaf(void){return 1;}
   if (!projected.valid()) std::cerr << projected.error->message << '\n';
   require(projected.valid(), "native SDK export projection failed");
   const bool libstdcxx = built.context.toolchain.cxxStandardLibrary == "libstdc++";
-  require(projected.value->project.targets.size() == (libstdcxx ? 9u : 8u) && projected.value->components.size() == 3,
+  require(projected.value->project.targets.size() == (libstdcxx ? 10u : 9u) && projected.value->components.size() == 3,
       "SDK projection omitted a private static dependency or invented a target");
   require(projected.value->artifactDigests.size() >= 3, "SDK machine files lack their content assertions");
   const auto prefix = fixture.root / fs::path{u8"SDK préfixe"};
@@ -237,7 +259,18 @@ API int runtime_leaf(void){return 1;}
     require(vix::engine::sha256_file(destination) == file.sha256, "projected SDK bytes differ from their observed content");
     if (file.destination.starts_with("include/")) ++headers;
   }
-  require(headers == 1, "shared public header inventory was duplicated");
+  require(headers == 2, "shared public header inventory was duplicated or a provider header was omitted");
+  bool separateSystemRoot = false;
+  for (const auto &target : projected.value->project.targets)
+    for (const auto &include : target.includes)
+      if (include.system)
+        for (const auto &path : include.paths)
+        {
+          require(path.starts_with("include/system/") && path != "include",
+              "SDK provider system headers absorbed the ordinary SDK include root's warning policy");
+          separateSystemRoot = true;
+        }
+  require(separateSystemRoot, "SDK provider header classification was lost");
   for (const auto &target : projected.value->project.targets)
     if (target.language == n::NativeLanguage::c && target.kind == n::TargetKind::static_library)
     {
@@ -332,6 +365,9 @@ API int runtime_leaf(void){return 1;}
 #ifdef PRIVATE_POLICY
 #error private compilation requirements leaked
 #endif
+#if SDK_PROVIDER_VALUE != 42
+#error public provider header was not relocated
+#endif
 #if defined(__EXCEPTIONS) || defined(__GXX_RTTI) || defined(_CPPUNWIND) || defined(_CPPRTTI)
 #error public scalar compilation constraints were lost
 #endif
@@ -347,6 +383,7 @@ sources=["main.cpp"]
 sdk={private=["Files","Process"]}
 )");
   auto application = request; application.projectRoot = consumer; application.target = "app";
+  if (built.context.toolchain.compilerFamily != "msvc") application.controls.compilerArguments = {"-Werror"};
   application.usage = *installed;
   application.configurationInputs = vix::cli::project::native::native_sdk_configuration_inputs(*installed);
   const auto executable = engine.build(application); check(executable);
@@ -359,6 +396,15 @@ sdk={private=["Files","Process"]}
   require(run.started && run.exitCode == 0 && run.stdoutEvidence == "42\n", "projected SDK consumer produced an incorrect result");
   const auto warm = engine.build(application); check(warm);
   require(warm.plan.tasks.empty(), "projected SDK consumer repeated work on an unchanged build");
+  if (built.context.toolchain.compilerFamily != "msvc")
+  {
+    auto warningRequest = application;
+    warningRequest.controls.compilerArguments.push_back("-DSDK_WARN_OWN_HEADER=1");
+    const auto warning = engine.build(warningRequest);
+    require(!warning.success() && std::any_of(warning.execution.taskResults.begin(), warning.execution.taskResults.end(), [](const auto &task) {
+          return (task.stdoutEvidence + task.stderrEvidence).find("unused_sdk_variable") != std::string::npos;
+        }), "ordinary SDK headers lost native warning diagnostics after a system provider was included");
+  }
   if (const auto cmake = vix::engine::resolve_executable_on_path("cmake", fixture.root))
   {
     const auto cmakeSource = fixture.root / "CMake consumer", cmakeBuild = fixture.root / "CMake build";
@@ -375,6 +421,9 @@ if(NOT kind STREQUAL "STATIC_LIBRARY")
 endif()
 add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE vix::vix_files vix::vix_process)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(consumer PRIVATE -Wall -Wextra -Werror)
+endif()
 if(WIN32)
   add_custom_command(TARGET consumer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_RUNTIME_DLLS:consumer> $<TARGET_FILE_DIR:consumer>
@@ -409,6 +458,17 @@ endif()
     const auto executed = vix::engine::process::observe(external);
     require(executed.started && executed.exitCode == 0 && executed.stdoutEvidence == "42\n",
         "CMake SDK consumer lost literal data, native usage, private linkage or runtime behavior");
+    if (built.context.toolchain.compilerFamily != "msvc")
+    {
+      std::ifstream originalMain(cmakeSource / "main.cpp", std::ios::binary);
+      const std::string mainBytes{std::istreambuf_iterator<char>{originalMain}, std::istreambuf_iterator<char>{}};
+      originalMain.close();
+      write(cmakeSource / "main.cpp", "#define SDK_WARN_OWN_HEADER 1\n" + mainBytes);
+      invoke({u::native_path_text(*cmake), "--build", u::native_path_text(cmakeBuild), "--parallel", "1", "--config", "Release"},
+          "unused_sdk_variable");
+      write(cmakeSource / "main.cpp", mainBytes);
+      invoke({u::native_path_text(*cmake), "--build", u::native_path_text(cmakeBuild), "--parallel", "1", "--config", "Release"});
+    }
     const auto processTarget = projected.value->components.at("Process");
     std::string runtimeCopy;
     for (const auto &target : projected.value->project.targets)

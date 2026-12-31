@@ -153,6 +153,9 @@ endfunction()
       targets.append("if(TARGET " + name + ")\n  message(FATAL_ERROR \"Vix SDK target already belongs to another provider\")\nendif()\n");
       targets.append("add_library(" + name + (target.kind == n::TargetKind::interface_library ? " INTERFACE" :
           target.kind == n::TargetKind::static_library ? " STATIC" : " SHARED") + " IMPORTED GLOBAL)\n");
+      // Imported targets are implicitly system targets in CMake. The native
+      // graph's explicit system roots, rather than that default, own this choice.
+      property(targets, name, "IMPORTED_NO_SYSTEM", "TRUE", false, false);
       if (target.artifact)
       {
         relative_path(*target.artifact);

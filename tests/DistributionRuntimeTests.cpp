@@ -717,8 +717,8 @@ int main(int argc, char **argv)
   }
 
   SafeTarGzExtractor extractor;
-  const auto unsupported = extractor.extract(ArchiveFormat::zip, {}, {});
-  assert(!unsupported.valid() && unsupported.error->code == ErrorCode::unsupported_archive);
+  const auto emptyZip = extractor.extract_verified_bytes(ArchiveFormat::zip, {}, {});
+  assert(!emptyZip.valid() && emptyZip.error->code == ErrorCode::unsafe_archive);
 
   const auto archiveRoot = make_root("archive-safety");
   const auto archiveFile = write_tar_gz(archiveRoot / "safe.tar.gz", "bin/vix", '0', {}, "binary");

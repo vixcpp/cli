@@ -164,11 +164,13 @@ namespace vix::cli::distribution
     ArchiveExtractor &extractor_;
   };
 
-  // Bounded gzip/TAR decoding: 512 MiB compressed/expanded, 256 MiB per
-  // member file, 100000 entries and at most 1024 concatenated gzip members.
+  // Bounded gzip/TAR and release-profile ZIP decoding: 512 MiB input/expanded,
+  // 256 MiB per file, 100000 tree nodes, 16 MiB aggregate path bytes, and
+  // at most 1024 concatenated gzip members. ZIP64/encryption/data descriptors
+  // and legacy non-ASCII filename encodings are explicitly unsupported.
   // Neither successful decoding nor the path convenience API authenticates
   // data; installation verifies the signature and digest before byte decoding.
-  class SafeTarGzExtractor final : public ArchiveExtractor
+  class SafeDistributionArchiveExtractor final : public ArchiveExtractor
   {
   public:
     Result<std::filesystem::path> extract(ArchiveFormat format, const std::filesystem::path &verifiedArchive,
@@ -176,6 +178,8 @@ namespace vix::cli::distribution
     Result<std::filesystem::path> extract_verified_bytes(ArchiveFormat format, std::string_view verifiedBytes,
                                           const std::filesystem::path &stagingDirectory) override;
   };
+  // Source compatibility for existing internal installer integrations.
+  using SafeTarGzExtractor = SafeDistributionArchiveExtractor;
 } // namespace vix::cli::distribution
 
 #endif

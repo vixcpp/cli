@@ -2820,6 +2820,13 @@ name = "distribution-archive-tests"
 target = "distribution-archive-tests"
 
 [[tests]]
+name = "distribution-archive-writer-tests"
+target = "distribution-archive-tests"
+runner = ["python3", "-B", "../../tests/distribution_archive_contract.py", "--reader"]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 90000
+
+[[tests]]
 name = "distribution-verified-archive-input-tests"
 target = "distribution-runtime-tests"
 arguments = ["--verified-byte-input"]

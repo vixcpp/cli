@@ -64,8 +64,8 @@ int main()
   const auto missingChannel = missingSource.fetch("beta");
   assert(!missingChannel.valid() && missingChannel.error->code == ErrorCode::release_source_missing);
   SafeTarGzExtractor safeExtractor;
-  const auto unsupportedZip = safeExtractor.extract(ArchiveFormat::zip, {}, {});
-  assert(!unsupportedZip.valid() && unsupportedZip.error->code == ErrorCode::unsupported_archive);
+  const auto emptyZip = safeExtractor.extract_verified_bytes(ArchiveFormat::zip, {}, {});
+  assert(!emptyZip.valid() && emptyZip.error->code == ErrorCode::unsafe_archive);
 
   for (const auto &tuple : {"x86_64-linux-gnu", "aarch64-linux-gnu", "x86_64-windows-msvc",
                             "aarch64-windows-msvc", "x86_64-macos", "aarch64-macos"})

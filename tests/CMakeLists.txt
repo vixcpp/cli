@@ -1490,6 +1490,15 @@ if(TARGET vix_warnings)
   target_link_libraries(vix_cli_distribution_archive_tests PRIVATE vix_warnings)
 endif()
 add_test(NAME vix_cli_distribution_archive_tests COMMAND vix_cli_distribution_archive_tests)
+if(Python3_Interpreter_FOUND AND
+    EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/build_complete_host.py")
+  add_test(NAME vix_cli_distribution_archive_writer_tests
+    COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/../../../tests/distribution_archive_contract.py"
+      --reader $<TARGET_FILE:vix_cli_distribution_archive_tests>)
+  set_tests_properties(vix_cli_distribution_archive_writer_tests PROPERTIES
+    TIMEOUT 90 ENVIRONMENT "PYTHONOPTIMIZE=0")
+endif()
 
 add_executable(vix_cli_distribution_runtime_tests
   DistributionRuntimeTests.cpp

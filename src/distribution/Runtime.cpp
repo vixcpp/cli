@@ -641,8 +641,6 @@ namespace vix::cli::distribution
                                          [&](const ReleaseArtifact &artifact) { return artifact.host == host; });
     if (artifactIt == manifest.artifacts.end())
       return {{}, fail(ErrorCode::unsupported_host_artifact, "release has no exact artifact for this host")};
-    if (artifactIt->archive != ArchiveFormat::tar_gz)
-      return {{}, fail(ErrorCode::unsupported_archive, "managed bootstrap currently supports tar.gz artifacts only")};
     const auto version = version_string(manifest.version);
     const auto layout = installation_layout(installationRoot, version);
     if (!layout.valid())
@@ -1224,8 +1222,6 @@ namespace vix::cli::distribution
     }
     if (!selected)
       return {{}, fail(ErrorCode::unsupported_host_artifact, "release has no target SDK component for the requested target")};
-    if (selected->archive != ArchiveFormat::tar_gz)
-      return {{}, fail(ErrorCode::unsupported_archive, "target SDK installation currently supports tar.gz artifacts only")};
 
     const auto version = version_string(manifest.version);
     if (selected->installPath && *selected->installPath != "target-sdks")

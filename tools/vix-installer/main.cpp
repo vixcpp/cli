@@ -81,7 +81,7 @@ int main(int argc, char **argv)
 
     HttpsReleaseManifestSource source{*sourceConfig.value};
     HttpsDistributionArtifactFetcher fetcher;
-    SafeTarGzExtractor extractor;
+    SafeDistributionArchiveExtractor extractor;
     PosixInstallationActivator activator{*home.value};
     PosixExecutableExposure pathExposure{*exposed.value};
     ManagedInstallerRuntime runtime{source, fetcher, extractor, activator, pathExposure};

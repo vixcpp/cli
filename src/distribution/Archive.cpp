@@ -1,12 +1,14 @@
 #include <vix/cli/distribution/Runtime.hpp>
 #include "ArchiveInput.hpp"
+#include "ArchiveEntries.hpp"
+#include "ArchiveZip.hpp"
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstring>
 #include <fstream>
 #include <limits>
-#include <set>
 #include <zlib.h>
 
 namespace vix::cli::distribution
@@ -16,6 +18,36 @@ namespace vix::cli::distribution
   {
     Result<fs::path> path_error(ErrorCode code, std::string message)
     { return {{}, Error{code, std::move(message)}}; }
+
+    using Pax = std::map<std::string, std::string>;
+    std::optional<Pax> local_pax(std::string_view bytes)
+    {
+      if (bytes.empty() || bytes.size() > 64 * 1024) return {};
+      Pax result;
+      while (!bytes.empty())
+      {
+        const auto space = bytes.find(' ');
+        if (space == bytes.npos || space == 0 || space > 6 || bytes.front() == '0') return {};
+        std::size_t length = 0;
+        const auto number = std::from_chars(bytes.data(), bytes.data() + space, length);
+        if (number.ec != std::errc{} || number.ptr != bytes.data() + space || length > bytes.size() ||
+            length < space + 4 || bytes[length - 1] != '\n') return {};
+        const auto record = bytes.substr(space + 1, length - space - 2);
+        const auto equals = record.find('=');
+        if (equals == record.npos || equals == 0 || equals > 128 || record.find('\0') != record.npos) return {};
+        const auto key = record.substr(0, equals), value = record.substr(equals + 1);
+        // Local path/link overrides emitted by the release writer; ownership
+        // and timestamps are metadata only and are never restored. Sparse,
+        // binary-encoding and other content-altering extensions fail closed.
+        if (key != "path" && key != "linkpath" && key != "size" && key != "mtime" && key != "atime" &&
+            key != "ctime" && key != "uid" && key != "gid" && key != "uname" && key != "gname" &&
+            key != "comment" && key != "charset" && key != "hdrcharset") return {};
+        if ((key == "hdrcharset" && value != "ISO-IR 10646 2000 UTF-8") ||
+            !result.emplace(key, value).second) return {};
+        bytes.remove_prefix(length);
+      }
+      return result;
+    }
   }
 
   Result<std::string> detail::read_archive_input(const fs::path &path,
@@ -40,25 +72,26 @@ namespace vix::cli::distribution
     return {std::move(bytes), {}};
   }
 
-  Result<fs::path> SafeTarGzExtractor::extract(ArchiveFormat format, const fs::path &verifiedArchive,
+  Result<fs::path> SafeDistributionArchiveExtractor::extract(ArchiveFormat format, const fs::path &verifiedArchive,
                                                const fs::path &stagingDirectory)
   {
-    if (format != ArchiveFormat::tar_gz)
-      return path_error(ErrorCode::unsupported_archive, "only tar.gz distribution archives are supported safely");
     const auto input = detail::read_archive_input(verifiedArchive);
     if (!input.valid())
       return {{}, input.error};
     return extract_verified_bytes(format, *input.value, stagingDirectory);
   }
 
-  Result<fs::path> SafeTarGzExtractor::extract_verified_bytes(ArchiveFormat format,
+  Result<fs::path> SafeDistributionArchiveExtractor::extract_verified_bytes(ArchiveFormat format,
       std::string_view verifiedBytes, const fs::path &stagingDirectory)
+  try
   {
-    if (format != ArchiveFormat::tar_gz)
-      return path_error(ErrorCode::unsupported_archive, "only tar.gz distribution archives are supported safely");
     if (verifiedBytes.empty() || verifiedBytes.size() > maximum_distribution_archive_bytes ||
         verifiedBytes.size() > std::numeric_limits<uInt>::max())
       return path_error(ErrorCode::unsafe_archive, "compressed release archive is empty or exceeds the supported bound");
+    if (format == ArchiveFormat::zip)
+      return detail::extract_zip(verifiedBytes, stagingDirectory);
+    if (format != ArchiveFormat::tar_gz)
+      return path_error(ErrorCode::unsupported_archive, "unsupported distribution archive format");
     struct Inflation
     {
       z_stream stream{};
@@ -113,42 +146,24 @@ namespace vix::cli::distribution
         ++begin;
       std::uint64_t result = 0;
       bool sawDigit = false;
-      for (std::size_t i = begin; i < field.size() && field[i] != '\0' && field[i] != ' '; ++i)
+      std::size_t i = begin;
+      for (; i < field.size() && field[i] != '\0' && field[i] != ' '; ++i)
       {
         if (field[i] < '0' || field[i] > '7' || result > (UINT64_MAX - 7) / 8)
           return std::nullopt;
         result = result * 8 + static_cast<unsigned>(field[i] - '0');
         sawDigit = true;
       }
+      for (; i < field.size(); ++i)
+        if (field[i] != '\0' && field[i] != ' ') return std::nullopt;
       return sawDigit ? std::optional<std::uint64_t>{result} : std::optional<std::uint64_t>{0};
     };
-    const auto safeRelative = [](std::string_view text)
-    {
-      if (text.empty() || text.front() == '/' || text.find('\\') != std::string_view::npos ||
-          text.find(':') != std::string_view::npos)
-        return false;
-      fs::path path{std::string{text}};
-      if (path.is_absolute() || path.has_root_name() || path.has_root_directory())
-        return false;
-      for (const auto &part : path)
-        if (part.empty() || part == "." || part == "..")
-          return false;
-      return true;
-    };
-    std::error_code ec;
-    fs::create_directories(stagingDirectory, ec);
-    if (ec)
-      return path_error(ErrorCode::staging_failed, "archive staging directory is unavailable");
-    if (fs::is_symlink(fs::symlink_status(stagingDirectory, ec)) || ec || !fs::is_empty(stagingDirectory, ec) || ec)
-      return path_error(ErrorCode::unsafe_archive, "archive extraction destination must be an empty real directory");
-    const auto root = fs::weakly_canonical(stagingDirectory, ec);
-    if (ec)
-      return path_error(ErrorCode::staging_failed, "archive staging root could not be canonicalized");
-    std::set<std::string> seen;
+    detail::ArchiveEntries outputs{stagingDirectory};
+    if (!outputs.valid()) return {{}, outputs.error()};
     std::size_t offset = 0;
     std::size_t entries = 0;
-    std::uint64_t totalFileBytes = 0;
     bool complete = false;
+    std::optional<Pax> pendingPax;
     while (offset + 512 <= tar.size())
     {
       const auto *header = reinterpret_cast<const unsigned char *>(tar.data() + offset);
@@ -189,89 +204,65 @@ namespace vix::cli::distribution
       if (!prefix.empty())
         name = prefix + "/" + name;
       const char type = static_cast<char>(header[156]);
+      const auto dataOffset = offset + 512;
+      const auto padded = ((*size + 511) / 512) * 512;
+      if (padded > tar.size() - offset - 512)
+        return path_error(ErrorCode::unsafe_archive, "release archive entry is truncated");
+      if (type == 'x')
+      {
+        if (pendingPax)
+          return path_error(ErrorCode::unsafe_archive, "release archive contains consecutive local PAX overrides");
+        pendingPax = local_pax(std::string_view{tar}.substr(dataOffset, static_cast<std::size_t>(*size)));
+        if (!pendingPax)
+          return path_error(ErrorCode::unsafe_archive, "release archive local PAX metadata is malformed or unsupported");
+        offset += 512 + static_cast<std::size_t>(padded);
+        continue;
+      }
+      std::string link = fieldText(157, 100);
+      if (pendingPax)
+      {
+        if (const auto found = pendingPax->find("path"); found != pendingPax->end()) name = found->second;
+        if (const auto found = pendingPax->find("linkpath"); found != pendingPax->end())
+        {
+          if (type != '2') return path_error(ErrorCode::unsafe_archive, "PAX link path has no symbolic link entry");
+          link = found->second;
+        }
+        if (const auto found = pendingPax->find("size"); found != pendingPax->end())
+        {
+          std::uint64_t length = 0;
+          const auto &value = found->second;
+          const auto parsed = std::from_chars(value.data(), value.data() + value.size(), length);
+          if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || length != *size)
+            return path_error(ErrorCode::unsafe_archive, "PAX size is invalid or conflicts with the bounded entry header");
+        }
+        pendingPax.reset();
+      }
       if (type == '5' && !name.empty() && name.back() == '/')
         name.pop_back();
       else if (!name.empty() && name.back() == '/')
         return path_error(ErrorCode::unsafe_archive, "non-directory archive entry has a directory path suffix");
-      if (!safeRelative(name))
-        return path_error(ErrorCode::unsafe_archive, "release archive contains an unsafe relative path");
-      const fs::path relative{name};
-      const std::string key = relative.generic_string();
-      if (!seen.insert(key).second)
-        return path_error(ErrorCode::unsafe_archive, "release archive contains duplicate paths");
-      const fs::path destination = root / relative;
-      const auto normalized = destination.lexically_normal();
-      const auto relativeToRoot = normalized.lexically_relative(root);
-      if (relativeToRoot.empty() || relativeToRoot.is_absolute() || *relativeToRoot.begin() == "..")
-        return path_error(ErrorCode::unsafe_archive, "release archive entry escapes staging");
-      fs::path parent = destination.parent_path();
-      for (auto cursor = parent; cursor != root && cursor.has_relative_path(); cursor = cursor.parent_path())
-      {
-        const auto status = fs::symlink_status(cursor, ec);
-        if (!ec && fs::is_symlink(status))
-          return path_error(ErrorCode::unsafe_archive, "release archive entry traverses a symlink");
-        ec.clear();
-      }
-      const auto dataOffset = offset + 512;
+      bool accepted = false;
       if (type == '\0' || type == '0')
-      {
-        if (*size > 256ull * 1024ull * 1024ull || totalFileBytes > maximumExpandedBytes - *size)
-          return path_error(ErrorCode::unsafe_archive, "release archive file exceeds the supported bound");
-        totalFileBytes += *size;
-        fs::create_directories(parent, ec);
-        if (ec)
-          return path_error(ErrorCode::unsafe_archive, "release archive parent directory could not be created");
-        std::ofstream output(destination, std::ios::binary | std::ios::trunc);
-        if (!output)
-          return path_error(ErrorCode::unsafe_archive, "release archive file could not be created");
-        output.write(tar.data() + dataOffset, static_cast<std::streamsize>(*size));
-        output.close();
-        if (!output)
-          return path_error(ErrorCode::unsafe_archive, "release archive file could not be written");
-        auto permissions = fs::perms::owner_read | fs::perms::group_read | fs::perms::others_read;
-        if ((*mode & 0111u) != 0)
-          permissions |= fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec;
-        fs::permissions(destination, permissions, fs::perm_options::replace, ec);
-        if (ec)
-          return path_error(ErrorCode::unsafe_archive, "release archive file permissions could not be set");
-      }
-      else if (type == '5')
+        accepted = outputs.file(name, std::string_view{tar}.substr(dataOffset, static_cast<std::size_t>(*size)), *mode);
+      else if (type == '5' || type == '2')
       {
         if (*size != 0)
-          return path_error(ErrorCode::unsafe_archive, "directory archive entry has a body");
-        fs::create_directories(destination, ec);
-        if (ec)
-          return path_error(ErrorCode::unsafe_archive, "release archive directory could not be created");
-      }
-      else if (type == '2')
-      {
-        const std::string target = fieldText(157, 100);
-        const fs::path targetPath{target};
-        if (*size != 0 || target.empty() || target.front() == '/' ||
-            target.find('\\') != std::string::npos || target.find(':') != std::string::npos ||
-            targetPath.is_absolute() || targetPath.has_root_name() || targetPath.has_root_directory())
-          return path_error(ErrorCode::unsafe_archive, "release archive symlink is unsafe");
-        const auto resolved = (relative.parent_path() / targetPath).lexically_normal();
-        const auto linkRelative = resolved.lexically_relative(fs::path{"."});
-        if (linkRelative.empty() || linkRelative.is_absolute() || *linkRelative.begin() == "..")
-          return path_error(ErrorCode::unsafe_archive, "release archive symlink escapes staging");
-        fs::create_directories(parent, ec);
-        if (ec)
-          return path_error(ErrorCode::unsafe_archive, "release archive symlink parent could not be created");
-        fs::create_symlink(target, destination, ec);
-        if (ec)
-          return path_error(ErrorCode::unsafe_archive, "release archive symlink could not be created");
+          return path_error(ErrorCode::unsafe_archive, "non-file archive entry has a body");
+        accepted = type == '5' ? outputs.directory(name) : outputs.symlink(name, link);
       }
       else
         return path_error(ErrorCode::unsafe_archive, "release archive contains a hardlink or special filesystem entry");
-      const auto padded = ((*size + 511) / 512) * 512;
-      if (padded > tar.size() - offset - 512)
-        return path_error(ErrorCode::unsafe_archive, "release archive entry is truncated");
+      if (!accepted) return {{}, outputs.error()};
       offset += 512 + static_cast<std::size_t>(padded);
     }
-    if (entries == 0 || !complete)
+    if (entries == 0 || !complete || pendingPax)
       return path_error(ErrorCode::unsafe_archive, "release archive is empty, malformed or missing its end records");
-    return {root, {}};
+    if (!outputs.complete()) return {{}, outputs.error()};
+    return {outputs.root(), {}};
+  }
+  catch (const fs::filesystem_error &)
+  {
+    return path_error(ErrorCode::unsafe_archive, "archive contains a path that cannot be represented on this filesystem");
   }
 
 } // namespace vix::cli::distribution

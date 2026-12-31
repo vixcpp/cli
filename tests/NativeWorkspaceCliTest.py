@@ -40,7 +40,8 @@ class NativeWorkspaceCommands(unittest.TestCase):
             if variable == "AR":
                 body = f"printf 'archive\\n' >> {shlex.quote(str(self.log))}\n"
             else:
-                body = ("mode=query\nfor arg do\n"
+                body = (f"for arg do\n  if [ \"$arg\" = '-###' ]; then exec {shlex.quote(real)} \"$@\"; fi\ndone\n"
+                        "mode=query\nfor arg do\n"
                         "  if [ \"$arg\" = -o ] && [ \"$mode\" != compile ]; then mode=link; fi\n"
                         "  if [ \"$arg\" = -c ]; then mode=compile; fi\ndone\n"
                         f"if [ \"$mode\" != query ]; then printf '%s\\n' \"$mode\" >> {shlex.quote(str(self.log))}; fi\n"
@@ -153,6 +154,24 @@ int main(){std::cout<<"OTHER=99\\n";return 0;}
 
     def program(self, *arguments):
         return self.command("run", "app::app", "-r", "--diagnostics=off", "--", *arguments)
+
+    def test_wrapper_distinguishes_driver_queries_from_compilation(self):
+        source = self.base / "query.cpp"
+        source.write_text("int main(){return 0;}\n")
+        object_file = self.base / "query.o"
+        arguments = [self.environment["CXX"], "-c", str(source), "-o", str(object_file)]
+        subprocess.run([arguments[0], "-###", *arguments[1:]], check=True,
+            env=self.environment, capture_output=True, timeout=30)
+        self.assertFalse(object_file.exists())
+        self.assertFalse(self.log.exists(), "driver inspection was counted as compilation")
+        subprocess.run(arguments, check=True, env=self.environment, capture_output=True, timeout=30)
+        self.assertTrue(object_file.is_file())
+        self.assertEqual(self.log.read_text(), "compile\n")
+        executable = self.base / "query-app"
+        subprocess.run([arguments[0], "-###", str(object_file), "-o", str(executable)],
+            check=True, env=self.environment, capture_output=True, timeout=30)
+        self.assertFalse(executable.exists())
+        self.assertEqual(self.log.read_text(), "compile\n", "driver inspection was counted as linkage")
 
     def test_build_run_test_share_the_resolved_workspace(self):
         listed = self.command("test", "--list", "--diagnostics=off",

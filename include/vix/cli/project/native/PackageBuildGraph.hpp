@@ -23,6 +23,9 @@ namespace vix::cli::project::native
     std::string nodeId;
     PackageContentId content;
     std::filesystem::path root;
+    // Optional provider-owned shared build state, outside the verified source
+    // materialization. Engine still validates every cached publication.
+    std::filesystem::path buildStateRoot{};
   };
 
   enum class PackageBuildGraphIssueCode

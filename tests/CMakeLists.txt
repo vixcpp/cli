@@ -733,6 +733,7 @@ add_test(NAME vix_cli_native_package_content_acquisition_tests
 
 add_executable(vix_cli_native_development_runtime_tests
   NativeDevelopmentRuntimeTests.cpp
+  NativeSharedPackageBuildTests.cpp
   ../src/diagnostics/IssueAdapters.cpp
   ../src/diagnostics/Presentation.cpp
   ../src/project/ProjectDiscovery.cpp
@@ -807,6 +808,21 @@ if (TARGET vix_warnings)
 endif()
 find_package(Threads REQUIRED)
 target_link_libraries(vix_cli_native_development_runtime_tests PRIVATE Threads::Threads)
+
+if(MSVC)
+  set(VIX_CLI_PACKAGE_TEST_C_COMPILER "${CMAKE_CXX_COMPILER}")
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  find_program(VIX_CLI_PACKAGE_TEST_C_COMPILER NAMES gcc cc REQUIRED)
+else()
+  find_program(VIX_CLI_PACKAGE_TEST_C_COMPILER NAMES clang cc REQUIRED)
+endif()
+target_compile_definitions(vix_cli_native_development_runtime_tests PRIVATE
+  VIX_ENGINE_TEST_COMPILER="${CMAKE_CXX_COMPILER}"
+  VIX_ENGINE_TEST_C_COMPILER="${VIX_CLI_PACKAGE_TEST_C_COMPILER}")
+add_test(NAME vix_cli_native_shared_package_build_tests
+  COMMAND vix_cli_native_development_runtime_tests --shared-package-cache)
+set_tests_properties(vix_cli_native_shared_package_build_tests PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+
 add_test(NAME vix_cli_native_development_runtime_tests
   COMMAND vix_cli_native_development_runtime_tests)
 set_tests_properties(vix_cli_native_development_runtime_tests PROPERTIES

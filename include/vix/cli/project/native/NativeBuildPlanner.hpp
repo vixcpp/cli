@@ -26,6 +26,14 @@ namespace vix::cli::project::native
       const std::filesystem::path &workingDirectory = {},
       const NativeToolchainIdentity *cToolchain = nullptr, std::string_view compilerTarget = {});
 
+  // Provider-owned SDK metadata for a selected, already verified native graph.
+  // Engine still checks it against the actual compiler and artifact platform.
+  [[nodiscard]] std::optional<NativeSdkUsage> resolve_native_graph_sdk_usage(
+      const PackageBuildGraphResult &graph, const std::filesystem::path &prefix,
+      std::string &diagnostic, const std::optional<std::string> &target,
+      const std::set<std::string> &defaultTargets,
+      const vix::engine::native::NativeSourcePlatform &platform);
+
   // Plans validated package-free native manifest targets into Engine tasks.
   [[nodiscard]] NativeBuildPlan plan_native_project(
       const NativeProject &project, const std::filesystem::path &projectRoot,

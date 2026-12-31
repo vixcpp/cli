@@ -13,7 +13,8 @@ namespace vix::cli::project::native
     std::optional<NativeSdkUsage> resolve_usage(const std::vector<NativeTarget> &targets,
         const std::filesystem::path &prefix, std::string &error,
         const std::optional<std::string> &requested, const std::set<std::string> &roots = {},
-        const NativeToolchainIdentity *toolchain = nullptr)
+        const NativeToolchainIdentity *toolchain = nullptr,
+        const vix::engine::native::NativeSourcePlatform *platform = nullptr)
     {
       if (std::none_of(targets.begin(), targets.end(), [](const auto &target) { return !target.sdkRequirements.empty(); }))
         return std::nullopt;
@@ -24,7 +25,7 @@ namespace vix::cli::project::native
         {
           auto selected = vix::engine::native::select_native_artifact_uses(target, toolchain ?
               vix::engine::native::native_source_platform_from_compiler_target(toolchain->compilerTarget) :
-              vix::engine::native::native_host_source_platform());
+              platform ? *platform : vix::engine::native::native_host_source_platform());
           if (!selected.valid()) { error = selected.issues.front(); return std::nullopt; }
           target = std::move(*selected.target);
         }
@@ -36,8 +37,20 @@ namespace vix::cli::project::native
           components.push_back(requirement.component);
       if (components.empty()) return std::nullopt;
       return load_native_sdk_usage(prefix, components, error, false, toolchain ?
-          std::optional{vix::engine::native::native_source_platform_from_compiler_target(toolchain->compilerTarget)} : std::nullopt);
+          std::optional{vix::engine::native::native_source_platform_from_compiler_target(toolchain->compilerTarget)} :
+          platform ? std::optional{*platform} : std::nullopt);
     }
+  }
+  std::optional<NativeSdkUsage> resolve_native_graph_sdk_usage(
+      const PackageBuildGraphResult &graph, const std::filesystem::path &prefix,
+      std::string &diagnostic, const std::optional<std::string> &target,
+      const std::set<std::string> &defaultTargets,
+      const vix::engine::native::NativeSourcePlatform &platform)
+  {
+    if (!graph.valid()) { diagnostic = "verified native package graph is unavailable"; return std::nullopt; }
+    const auto bound = vix::engine::native::resolve_native_target_bindings(graph.resolvedTargets);
+    if (!bound.valid()) { diagnostic = bound.issues.front(); return std::nullopt; }
+    return resolve_usage(bound.targets, prefix, diagnostic, target, defaultTargets, nullptr, &platform);
   }
   NativeBuildPlan plan_native_project(const NativeProject &project,
       const std::filesystem::path &root, const std::filesystem::path &build,

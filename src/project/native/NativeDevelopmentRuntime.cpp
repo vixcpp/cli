@@ -1,5 +1,6 @@
 #include <vix/cli/project/native/NativeDevelopmentRuntime.hpp>
 #include "PackageVerificationMetrics.hpp"
+#include "NativePackageBuildStorage.hpp"
 #include <vix/env/Legacy.hpp>
 #include <vix/env/GetOr.hpp>
 #include <vix/env/Has.hpp>
@@ -23,6 +24,7 @@
 #include <vix/cli/project/native/GitPackageContentSource.hpp>
 #include <vix/cli/project/native/Lockfile.hpp>
 #include <vix/cli/project/native/NativePackageInstall.hpp>
+#include <vix/cli/project/native/PackageMaterialization.hpp>
 #include <vix/cli/project/native/PackageBuildGraph.hpp>
 #include <vix/cli/project/native/PackageCommandRuntime.hpp>
 #include <vix/cli/project/native/RegistryContentTransport.hpp>
@@ -31,6 +33,7 @@
 #include <vix/engine/Process.hpp>
 #include <vix/engine/CompileCommands.hpp>
 #include <vix/engine/Engine.hpp>
+#include <vix/engine/NativeDependencyBuild.hpp>
 #include <vix/engine/NativeToolchain.hpp>
 #include <vix/engine/NativeWorkspace.hpp>
 #include <vix/engine/NativeFeatures.hpp>
@@ -607,6 +610,13 @@ namespace vix::cli::project::native
             errorCode = NativeDevelopmentErrorCode::package_preparation_failure;
             return std::nullopt;
           }
+          const auto sharedStorage = detail::native_package_build_storage(lock);
+          if (!sharedStorage.valid())
+          {
+            diagnostic = sharedStorage.diagnostic;
+            errorCode = NativeDevelopmentErrorCode::package_preparation_failure;
+            return std::nullopt;
+          }
           for (std::size_t index = 0; index < plan.required.size(); ++index)
           {
             const auto &required = plan.required[index];
@@ -617,8 +627,15 @@ namespace vix::cli::project::native
               errorCode = NativeDevelopmentErrorCode::package_preparation_failure;
               return std::nullopt;
             }
+            const auto shared = materialize_package_content(required.id, verification, sharedStorage.sourceMaterializations);
+            if (!shared.valid())
+            {
+              diagnostic = shared.issues.empty() ? "cannot materialize verified shared package sources" : shared.issues.front().message;
+              errorCode = NativeDevelopmentErrorCode::package_preparation_failure;
+              return std::nullopt;
+            }
             for (const auto &node : required.nodeIds)
-              materialized.push_back({node, required.id, *materialization.path});
+              materialized.push_back({node, required.id, *shared.path, sharedStorage.states.at(node)});
           }
         }
         catch (const std::exception &error)
@@ -1198,7 +1215,7 @@ namespace vix::cli::project::native
         const fs::path &inputRoot, const std::optional<std::string> &target,
         int jobs, std::string_view presetName,
         vix::engine::SanitizerMode diagnosticMode, bool clean,
-        const NativeBackendDecision &backend, const NativeDevelopmentHooks *hooks,
+        const NativeBackendDecision &inputBackend, const NativeDevelopmentHooks *hooks,
         const std::set<std::string> &selectedRoots = {},
         const TestRegistration *compileTest = nullptr,
         const vix::engine::native::NativeBuildControls *controls = nullptr,
@@ -1222,6 +1239,60 @@ namespace vix::cli::project::native
                          " is not supported by the native Engine planner because its effects "
                          "cannot be validated", 2,
                          NativeDevelopmentErrorCode::build_failure);
+      std::optional<NativeBackendDecision> sharedBackend;
+      std::optional<vix::engine::NativeDependencyPreparation> sharedPreparation;
+      if (!compileTest && (!controls || vix::engine::native::native_emission_requires_final_artifact(*controls)))
+      {
+        std::map<std::string, fs::path> owners;
+        for (const auto &package : inputBackend.verified->packages)
+          if (!package.buildStateRoot.empty() && std::any_of(inputBackend.verified->graph.resolvedTargets.begin(),
+              inputBackend.verified->graph.resolvedTargets.end(), [&](const auto &entry) { return entry.packageNodeId == package.nodeId; }))
+            owners.emplace(package.nodeId, package.buildStateRoot);
+        if (!owners.empty())
+        {
+          vix::engine::NativeBuildRequest request;
+          request.projectRoot = root; request.target = target; request.jobs = jobs;
+          request.profile = preset->buildType == "Release" ? "release" : "debug";
+          request.diagnosticMode = diagnosticMode; request.sysroot = sysroot;
+          if (controls) request.controls = *controls;
+          request.forwardInterrupts = true; request.stopRequested = hooks ? hooks->stopRequested : nullptr;
+          if (!targetTriple.empty()) request.targetTriple = std::string{targetTriple};
+          request.resolvedTargets = inputBackend.verified->graph.resolvedTargets;
+          const auto manifest = std::find_if(inputBackend.verified->configurationInputs.begin(),
+              inputBackend.verified->configurationInputs.end(), [&](const auto &input) { return input.path == root / "vix.toml"; });
+          if (manifest == inputBackend.verified->configurationInputs.end())
+            return failure("verified native dependencies have no root manifest observation", 2);
+          request.resolvedManifestIdentity = manifest->sha256;
+          auto roots = selectedRoots;
+          if (roots.empty()) for (const auto &candidate : inputBackend.verified->project.targets)
+            if (candidate.defaultBuild && !candidate.hostTool && !vix::engine::native::native_target_is_imported(candidate) &&
+                candidate.kind != TargetKind::interface_library) roots.insert(candidate.name);
+          const auto platform = request.targetTriple ? vix::engine::native::native_source_platform_from_compiler_target(*request.targetTriple) :
+              vix::engine::native::native_host_source_platform();
+          const auto sdk = vix::engine::native::native_environment_value(nullptr, "VIX_SELECTED_SDK_PREFIX");
+          request.usage = resolve_native_graph_sdk_usage(inputBackend.verified->graph,
+              sdk && !sdk->empty() ? fs::path{std::u8string{sdk->begin(), sdk->end()}} : fs::path{}, diagnostic, target, roots, platform);
+          if (!diagnostic.empty()) return failure("native SDK usage metadata is unavailable: " + diagnostic, 2);
+          // Do not acquire the consumer's build/signal ownership while Engine
+          // builds independently locked shared dependency contexts.
+          sharedPreparation = vix::engine::prepare_native_dependency_libraries(vix::engine::Engine{}, request, owners, roots);
+          if (!sharedPreparation->success())
+          {
+            const bool cancelled = sharedPreparation->status == vix::engine::ExecutionStatus::Cancelled;
+            auto failed = failure(sharedPreparation->diagnostic, cancelled ? 130 : 1,
+                cancelled ? NativeDevelopmentErrorCode::process_execution_failure : NativeDevelopmentErrorCode::build_failure);
+            failed.cancelled = cancelled;
+            for (const auto &library : sharedPreparation->libraries)
+              for (const auto *execution : {&library.result.preparation.execution, &library.result.execution})
+                for (const auto &task : execution->taskResults)
+                { failed.output += task.stdoutEvidence; failed.stderrOutput += task.stderrEvidence; }
+            return failed;
+          }
+          sharedBackend = inputBackend;
+          sharedBackend->verified->graph.resolvedTargets = sharedPreparation->targets;
+        }
+      }
+      const auto &backend = sharedBackend ? *sharedBackend : inputBackend;
       vix::engine::InterruptionScope signals(true);
       if (!signals.valid()) return failure("process interruption ownership is unavailable", 2);
       vix::engine::process::ObservationOptions observation;
@@ -1310,8 +1381,7 @@ namespace vix::cli::project::native
           sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::macos) &&
           vix::engine::native::native_disables_default_libraries(controls ? *controls : defaultControls,
               vix::engine::split_compile_command(vix::engine::native::native_environment_value(nullptr, "LDFLAGS").value_or("")));
-      const auto probeMode = foreignIntermediate && (!targetRuntimeLink || runtimeFreeTarget) ? vix::engine::native::NativeToolchainProbeMode::compiler_only :
-          vix::engine::native::NativeToolchainProbeMode::standard_library;
+      const auto probeMode = vix::engine::native::native_toolchain_probe_mode(sourcePlatform, languages.linkRequired, runtimeFreeTarget);
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
       vix::engine::InputFingerprintSession compilerInputs;
       const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage, nullptr, {}, &compilerInputs, probeMode, sysroot);
@@ -1480,7 +1550,10 @@ namespace vix::cli::project::native
         const auto description = configuration.str();
         hooks->buildConfiguration(description);
       }
-      if (hooks && hooks->planReady) hooks->planReady(plan.tasks.size() + preparation.plan.tasks.size());
+      std::size_t sharedTasks = 0;
+      if (sharedPreparation) for (const auto &library : sharedPreparation->libraries)
+        sharedTasks += library.result.plan.tasks.size() + library.result.preparation.plan.tasks.size();
+      if (hooks && hooks->planReady) hooks->planReady(plan.tasks.size() + preparation.plan.tasks.size() + sharedTasks);
 
       vix::engine::Options options;
       options.projectDir = root;
@@ -1538,9 +1611,34 @@ namespace vix::cli::project::native
         }
       }
       if (options.onEvent)
+      {
+        if (sharedPreparation) for (const auto &library : sharedPreparation->libraries)
+          for (const auto *execution : {&library.result.preparation.execution, &library.result.execution})
+            for (auto event : execution->events)
+            {
+              const bool compile = event.taskId.starts_with("compile:");
+              if (compile || event.taskId.starts_with("link:"))
+              {
+                const std::size_t begin = compile ? 8 : 5; const auto end = event.taskId.find(':', begin);
+                const auto local = event.taskId.substr(begin, end - begin);
+                const auto entry = std::find_if(backend.verified->graph.resolvedTargets.begin(), backend.verified->graph.resolvedTargets.end(),
+                    [&](const auto &node) { return node.packageNodeId == library.owner && node.localName == local; });
+                if (entry != backend.verified->graph.resolvedTargets.end()) event.taskId.replace(begin, end - begin, entry->buildName);
+              }
+              options.onEvent(event);
+            }
         for (const auto &event : preparation.execution.events) options.onEvent(event);
+      }
       auto completed = vix::engine::Engine{}.execute_native_plan(plan, options, signals);
       auto executed = std::move(completed.execution);
+      if (sharedPreparation) for (const auto &library : sharedPreparation->libraries)
+        for (const auto *execution : {&library.result.preparation.execution, &library.result.execution})
+        {
+          executed.taskResults.insert(executed.taskResults.end(), execution->taskResults.begin(), execution->taskResults.end());
+          executed.diagnostics.insert(executed.diagnostics.end(), execution->diagnostics.begin(), execution->diagnostics.end());
+          executed.tasksRun += execution->tasksRun; executed.tasksSkipped += execution->tasksSkipped;
+          executed.diagnosticsComplete = executed.diagnosticsComplete && execution->diagnosticsComplete;
+        }
       if (needsPreparation)
       {
         executed.taskResults.insert(executed.taskResults.begin(), preparation.execution.taskResults.begin(), preparation.execution.taskResults.end());

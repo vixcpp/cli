@@ -1176,7 +1176,7 @@ target = "native-package-content-acquisition-tests"
 name = "native-development-runtime-tests"
 kind = "executable"
 default-build = false
-sources = ["tests/NativeDevelopmentRuntimeTests.cpp", "src/diagnostics/IssueAdapters.cpp", "src/diagnostics/Presentation.cpp", "src/project/ProjectDiscovery.cpp", "src/project/TargetSelection.cpp", "src/project/TestSelection.cpp", "src/project/cmake/CMakeFileApi.cpp", "src/project/cmake/CMakeProjectAdapter.cpp", "src/project/cmake/CTestDiscovery.cpp", "src/project/cmake/CTestExecution.cpp", "src/project/native/NativeDevelopmentRuntime.cpp", "src/project/native/NativeBuildPlanner.cpp", "src/build/ElfDynamicInfo.cpp", "src/build/StandaloneArtifactPublication.cpp", "src/util/Hash.cpp", "src/util/Fs.cpp", "src/project/native/SdkUsage.cpp", "src/project/native/NativeBuildState.cpp", "src/util/ProjectMutation.cpp", "src/project/native/NativePackageInstallCommand.cpp", "src/project/native/NativePackageInstall.cpp", "src/project/native/PackageCommandRuntime.cpp", "src/project/native/NativeDependencyMutation.cpp", "src/project/native/MetadataAcquisition.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp", "src/project/native/RegistryMetadataSource.cpp", "src/project/native/RegistrySnapshotState.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/MetadataStorage.cpp", "src/project/native/FilesystemMetadataStorage.cpp", "src/project/native/GitPackageMetadataSource.cpp", "src/project/native/GitPackageContentSource.cpp", "src/project/native/PackageContentAcquisition.cpp", "src/project/native/RegistryContentTransport.cpp", "src/project/native/PackageMaterialization.cpp", "src/project/native/FilesystemPackageContentStore.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/ProjectLockState.cpp", "src/project/native/PackageBuildGraph.cpp"]
+sources = ["tests/NativeDevelopmentRuntimeTests.cpp", "tests/NativeSharedPackageBuildTests.cpp", "src/diagnostics/IssueAdapters.cpp", "src/diagnostics/Presentation.cpp", "src/project/ProjectDiscovery.cpp", "src/project/TargetSelection.cpp", "src/project/TestSelection.cpp", "src/project/cmake/CMakeFileApi.cpp", "src/project/cmake/CMakeProjectAdapter.cpp", "src/project/cmake/CTestDiscovery.cpp", "src/project/cmake/CTestExecution.cpp", "src/project/native/NativeDevelopmentRuntime.cpp", "src/project/native/NativeBuildPlanner.cpp", "src/build/ElfDynamicInfo.cpp", "src/build/StandaloneArtifactPublication.cpp", "src/util/Hash.cpp", "src/util/Fs.cpp", "src/project/native/SdkUsage.cpp", "src/project/native/NativeBuildState.cpp", "src/util/ProjectMutation.cpp", "src/project/native/NativePackageInstallCommand.cpp", "src/project/native/NativePackageInstall.cpp", "src/project/native/PackageCommandRuntime.cpp", "src/project/native/NativeDependencyMutation.cpp", "src/project/native/MetadataAcquisition.cpp", "src/project/native/ResolutionCatalog.cpp", "src/project/native/Resolver.cpp", "src/project/native/Lockfile.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp", "src/project/native/RegistryMetadataSource.cpp", "src/project/native/RegistrySnapshotState.cpp", "src/project/native/RegistryAuthority.cpp", "src/project/native/RegistryDirectory.cpp", "src/project/native/MetadataStorage.cpp", "src/project/native/FilesystemMetadataStorage.cpp", "src/project/native/GitPackageMetadataSource.cpp", "src/project/native/GitPackageContentSource.cpp", "src/project/native/PackageContentAcquisition.cpp", "src/project/native/RegistryContentTransport.cpp", "src/project/native/PackageMaterialization.cpp", "src/project/native/FilesystemPackageContentStore.cpp", "src/project/native/PackageContentDigest.cpp", "src/project/native/PackageContentStore.cpp", "src/project/native/ProjectLockState.cpp", "src/project/native/PackageBuildGraph.cpp"]
 includes = { private = ["include"] }
 compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
 system = { private = ["threads"] }
@@ -1211,10 +1211,28 @@ member = "requests"
 target = "requests"
 visibility = "private"
 
+[[targets.path-definitions]]
+name = "VIX_ENGINE_TEST_COMPILER"
+tool = "c++"
+visibility = "private"
+
+[[targets.path-definitions]]
+name = "VIX_ENGINE_TEST_C_COMPILER"
+tool = "c"
+visibility = "private"
+
 [[tests]]
 name = "native-development-runtime-tests"
 target = "native-development-runtime-tests"
 environment = { VIX_NATIVE_ENGINE_PLANNER = "0" }
+
+[[tests]]
+name = "native-shared-package-build-tests"
+target = "native-development-runtime-tests"
+arguments = ["--shared-package-cache"]
+when = { os = ["linux", "windows", "macos"] }
+timeout-ms = 180000
+run-serial = true
 
 [[targets]]
 name = "advanced-argument-groups-tests"

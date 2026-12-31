@@ -993,8 +993,12 @@ namespace
   }
 }
 
+int run_native_shared_package_build_tests();
+
 int main(int argc, char **argv)
 {
+  if (argc == 2 && std::string_view(argv[1]) == "--shared-package-cache")
+    return run_native_shared_package_build_tests();
   if (argc > 1 && std::string_view(argv[1]) == "--observed-child")
   {
     std::cout << "native-observed-stdout\n";

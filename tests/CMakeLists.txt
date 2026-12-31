@@ -1486,10 +1486,21 @@ add_executable(vix_cli_distribution_archive_tests
 target_include_directories(vix_cli_distribution_archive_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 target_link_libraries(vix_cli_distribution_archive_tests PRIVATE vix::engine ZLIB::ZLIB)
+if(MINGW)
+  target_link_options(vix_cli_distribution_archive_tests PRIVATE -municode)
+endif()
 if(TARGET vix_warnings)
   target_link_libraries(vix_cli_distribution_archive_tests PRIVATE vix_warnings)
 endif()
 add_test(NAME vix_cli_distribution_archive_tests COMMAND vix_cli_distribution_archive_tests)
+add_executable(vix_cli_distribution_activation_tests DistributionActivationTests.cpp)
+target_include_directories(vix_cli_distribution_activation_tests PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(vix_cli_distribution_activation_tests PRIVATE vix::engine)
+if(TARGET vix_warnings)
+  target_link_libraries(vix_cli_distribution_activation_tests PRIVATE vix_warnings)
+endif()
+add_test(NAME vix_cli_distribution_activation_tests COMMAND vix_cli_distribution_activation_tests)
 if(Python3_Interpreter_FOUND AND
     EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/build_complete_host.py")
   add_test(NAME vix_cli_distribution_archive_writer_tests

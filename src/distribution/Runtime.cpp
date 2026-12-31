@@ -1,6 +1,8 @@
 #include <vix/cli/distribution/Runtime.hpp>
 #include "ArchiveInput.hpp"
+#include "WindowsJunction.hpp"
 #include <vix/cli/util/NativePathText.hpp>
+#include <vix/cli/util/Utf8.hpp>
 #include <vix/env/GetNative.hpp>
 
 #include <vix/engine/detail/tomlplusplus/toml.hpp>
@@ -42,6 +44,18 @@ namespace vix::cli::distribution
     Error fail(ErrorCode code, std::string message)
     {
       return {code, std::move(message)};
+    }
+
+    bool ordinary_directory(const fs::path &path)
+    {
+      std::error_code error;
+      const auto status = fs::symlink_status(path, error);
+      if (error || !fs::is_directory(status) || fs::is_symlink(status)) return false;
+#ifdef _WIN32
+      const DWORD attributes = GetFileAttributesW(path.c_str());
+      if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) return false;
+#endif
+      return true;
     }
 
     class InstallationLock
@@ -559,9 +573,32 @@ namespace vix::cli::distribution
   catch (const std::exception &error)
   { return {{}, fail(ErrorCode::invalid_value, error.what())}; }
 
-#ifndef _WIN32
-  Result<Unit> PosixExecutableExposure::expose(const fs::path &installationRoot, const fs::path &activeExecutable)
+  Result<Unit> ManagedExecutableExposure::expose(const fs::path &installationRoot, const fs::path &activeExecutable)
   {
+#ifdef _WIN32
+    const auto expected = (installationRoot / "current" / "bin" / "vix.exe").lexically_normal();
+    if (path_.empty() || !path_.is_absolute() || path_.filename() != L"vix.exe" ||
+        !installationRoot.is_absolute() || activeExecutable.lexically_normal() != expected ||
+        path_.lexically_normal() != (installationRoot / "bin" / "vix.exe").lexically_normal())
+      return {{}, fail(ErrorCode::executable_exposure_failed, "managed Windows executable exposure has inconsistent paths")};
+    const auto pointer = path_.parent_path();
+    const auto target = expected.parent_path();
+    if (pointer == target || pointer == installationRoot)
+      return {{}, fail(ErrorCode::executable_exposure_failed, "managed Windows executable exposure collides with its installation")};
+    const auto old = detail::read_junction(pointer);
+    if (!old.valid()) return {{}, fail(ErrorCode::executable_exposure_failed, old.error->message)};
+    if (old.value->has_value())
+    {
+      if (**old.value == target) return {Unit{}, {}};
+      return {{}, fail(ErrorCode::executable_exposure_failed, "refusing to replace an unrelated Windows executable directory")};
+    }
+    std::error_code error;
+    fs::create_directories(pointer.parent_path(), error);
+    if (error) return {{}, fail(ErrorCode::executable_exposure_failed, "Windows executable exposure parent could not be created")};
+    const auto exposed = detail::replace_junction(pointer, target, {});
+    if (!exposed.valid()) return {{}, fail(ErrorCode::executable_exposure_failed, exposed.error->message)};
+    return {Unit{}, {}};
+#else
     if (path_.empty() || installationRoot.empty() || activeExecutable.empty())
       return {{}, fail(ErrorCode::executable_exposure_failed, "stable executable path is invalid")};
     const auto expectedTarget = (installationRoot / "current" / "bin" / "vix").lexically_normal();
@@ -591,35 +628,42 @@ namespace vix::cli::distribution
     if (ec)
       return {{}, fail(ErrorCode::executable_exposure_failed, "stable PATH symlink could not be created")};
     return {Unit{}, {}};
-  }
 #endif
+  }
 
   Result<BootstrapOutcome> ManagedInstallerRuntime::install(const fs::path &installationRoot,
                                                             const ReleaseTrustStore &trustStore,
                                                             const fs::path &exposedExecutable,
                                                             const HostPlatform &host,
                                                             const std::string &channel)
+  try
   {
-#ifdef _WIN32
-    (void)installationRoot;
-    (void)trustStore;
-    (void)exposedExecutable;
-    (void)host;
-    (void)channel;
-    return {{}, fail(ErrorCode::unsupported_activation_platform, "managed bootstrap is not supported on Windows yet")};
-#else
     const auto canonicalHost = parse_host_platform(host.canonical());
+    const auto rootText = util::native_path_text(installationRoot);
+    const auto exposedText = util::native_path_text(exposedExecutable);
     if (installationRoot.empty() || !installationRoot.is_absolute() ||
         installationRoot != installationRoot.lexically_normal() || exposedExecutable.empty() ||
         !exposedExecutable.is_absolute() || trustStore.keys.empty() ||
+        !util::valid_utf8(rootText) || !util::valid_utf8(exposedText) ||
+        rootText.find('\0') != rootText.npos || exposedText.find('\0') != exposedText.npos ||
         !canonicalHost.valid() || *canonicalHost.value != host || channel.empty())
       return {{}, fail(ErrorCode::invalid_value, "managed installation inputs are invalid")};
+#ifdef _WIN32
+    auto nativeRoot = installationRoot; nativeRoot.make_preferred();
+    if (!detail::local_junction_target(nativeRoot.u16string()))
+      return {{}, fail(ErrorCode::unsupported_activation_platform, "managed Windows installation requires an absolute local drive path")};
+#endif
     std::error_code ec;
     const auto rootStatus = fs::symlink_status(installationRoot, ec);
     if (!ec && fs::exists(rootStatus) && (fs::is_symlink(rootStatus) || !fs::is_directory(rootStatus)))
       return {{}, fail(ErrorCode::staging_failed, "managed installation root must be a real directory")};
     if (ec != std::errc::no_such_file_or_directory && ec)
       return {{}, fail(ErrorCode::staging_failed, "managed installation root could not be inspected")};
+#ifdef _WIN32
+    const auto attributes = GetFileAttributesW(installationRoot.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+      return {{}, fail(ErrorCode::staging_failed, "managed installation root must not be a Windows reparse point")};
+#endif
     ec.clear();
     fs::create_directories(installationRoot, ec);
     if (ec) return {{}, fail(ErrorCode::staging_failed, "managed installation root could not be created")};
@@ -644,7 +688,8 @@ namespace vix::cli::distribution
         return {{}, fail(ErrorCode::externally_managed, "this installation belongs to an external manager; use that manager")};
       if (installed.value->kind == RuntimeOutcomeKind::unmanaged_install || !installed.value->version)
         return {{}, fail(ErrorCode::unmanaged_install, "the existing receipt does not authorize managed replacement")};
-      const auto exposed = exposure_.expose(installationRoot, installationRoot / "current" / "bin" / "vix");
+      const auto exposed = exposure_.expose(installationRoot, installationRoot / "current" / "bin" /
+          (host.operatingSystem == "windows" ? "vix.exe" : "vix"));
       if (!exposed.valid()) return {{}, exposed.error};
       return {BootstrapOutcome{*installed.value->version, installationRoot, exposedExecutable}, {}};
     }
@@ -686,6 +731,10 @@ namespace vix::cli::distribution
       return {{}, fail(ErrorCode::staging_failed, "staging parent must not be a symlink")};
     if (ec != std::errc::no_such_file_or_directory && ec)
       return {{}, fail(ErrorCode::staging_failed, "staging parent could not be inspected")};
+#ifdef _WIN32
+    if (fs::exists(stagingParent) && !ordinary_directory(installationRoot / "staging"))
+      return {{}, fail(ErrorCode::staging_failed, "managed staging parent must not be a Windows reparse point")};
+#endif
     ec.clear();
     if (fs::exists(staging, ec) || ec)
       return {{}, fail(ErrorCode::staging_failed, "version staging path already exists")};
@@ -722,7 +771,7 @@ namespace vix::cli::distribution
       fs::remove_all(staging, ec);
       return {{}, extracted.error};
     }
-    const auto executablePath = *extracted.value / "bin" / "vix";
+    const auto executablePath = *extracted.value / "bin" / (host.operatingSystem == "windows" ? "vix.exe" : "vix");
     const auto executableStatus = fs::symlink_status(executablePath, ec);
     if (ec || !fs::is_regular_file(executableStatus) ||
         !fs::is_directory(*extracted.value / "share" / "vix", ec) || ec)
@@ -743,7 +792,7 @@ namespace vix::cli::distribution
       fs::remove_all(staging, ec);
       return {{}, fail(ErrorCode::staging_failed, "version directory could not be created")};
     }
-    if (fs::is_symlink(fs::symlink_status(layout.value->versions, ec)) || ec)
+    if (!ordinary_directory(layout.value->versions))
     {
       fs::remove_all(staging, ec);
       return {{}, fail(ErrorCode::staging_failed, "versions directory is invalid or symlinked")};
@@ -754,8 +803,8 @@ namespace vix::cli::distribution
       fs::remove_all(staging, ec);
       return {{}, fail(ErrorCode::staging_failed, "validated version could not be promoted")};
     }
-    const InstallReceipt receipt{1, "current", manifest.version, host, channel, InstallKind::managed, {}, util::native_path_text(installationRoot)};
     RemoveTreeOnExit versionCleanup{layout.value->versionRoot};
+    const InstallReceipt receipt{1, "current", manifest.version, host, channel, InstallKind::managed, {}, rootText};
     const auto activated = activator_.activate(version);
     if (!activated.valid())
     {
@@ -782,7 +831,8 @@ namespace vix::cli::distribution
       }
       return {{}, published.error};
     }
-    const auto exposed = exposure_.expose(installationRoot, layout.value->current / "bin" / "vix");
+    const auto exposed = exposure_.expose(installationRoot, layout.value->current / "bin" /
+        (host.operatingSystem == "windows" ? "vix.exe" : "vix"));
     if (!exposed.valid())
     {
       const auto restored = activator_.rollback(std::nullopt);
@@ -798,8 +848,9 @@ namespace vix::cli::distribution
     versionCleanup.release();
     fs::remove_all(staging, ec);
     return {BootstrapOutcome{version, installationRoot, exposedExecutable}, {}};
-#endif
   }
+  catch (const fs::filesystem_error &)
+  { return {{}, fail(ErrorCode::invalid_value, "installation contains a filesystem path that cannot be represented safely")}; }
 
   Result<SignedReleaseManifest> HttpsReleaseManifestSource::fetch(const std::string &channel)
   {
@@ -921,10 +972,20 @@ namespace vix::cli::distribution
     return path_error(ErrorCode::artifact_fetch_failed, "artifact download failed, exceeded its bound, or left HTTPS");
   }
 
-  Result<std::optional<std::string>> PosixInstallationActivator::current_version()
+  Result<std::optional<std::string>> ManagedInstallationActivator::current_version()
+  try
   {
 #if defined(_WIN32)
-    return {{}, fail(ErrorCode::activation_failed, "Windows version activation is not implemented")};
+    const auto pointer = detail::read_junction(root_ / "current");
+    if (!pointer.valid()) return {{}, pointer.error};
+    if (!pointer.value->has_value()) return {std::optional<std::string>{}, {}};
+    const auto &target = **pointer.value;
+    const auto version = util::native_path_text(target.filename());
+    if (target.parent_path() != root_ / "versions" || !parse_path_version(version))
+      return {{}, fail(ErrorCode::activation_failed, "managed Windows pointer does not reference its version directory")};
+    if (!ordinary_directory(root_ / "versions") || !ordinary_directory(target))
+      return {{}, fail(ErrorCode::activation_failed, "managed Windows pointer target is missing or not an immutable version directory")};
+    return {std::optional<std::string>{version}, {}};
 #else
     std::error_code ec;
     const auto pointer = root_ / "current";
@@ -942,12 +1003,22 @@ namespace vix::cli::distribution
     return {std::optional<std::string>{target.filename().string()}, {}};
 #endif
   }
+  catch (const fs::filesystem_error &)
+  { return {{}, fail(ErrorCode::activation_failed, "managed activation path cannot be represented safely")}; }
 
-  Result<Unit> PosixInstallationActivator::activate(const std::string &version)
+  Result<Unit> ManagedInstallationActivator::activate(const std::string &version)
   {
 #if defined(_WIN32)
-    static_cast<void>(version);
-    return {{}, fail(ErrorCode::activation_failed, "Windows version activation is not implemented")};
+    if (!root_.is_absolute() || !parse_path_version(version))
+      return {{}, fail(ErrorCode::activation_failed, "managed Windows activation root or version is invalid")};
+    const auto target = root_ / "versions" / version;
+    if (!ordinary_directory(root_ / "versions") || !ordinary_directory(target))
+      return {{}, fail(ErrorCode::activation_failed, "Windows activation target version is unavailable or unsafe")};
+    const auto current = current_version();
+    if (!current.valid()) return {{}, current.error};
+    std::optional<fs::path> previous;
+    if (current.value->has_value()) previous = root_ / "versions" / **current.value;
+    return detail::replace_junction(root_ / "current", target, previous);
 #else
     if (!parse_path_version(version))
       return {{}, fail(ErrorCode::activation_failed, "activation version is invalid")};
@@ -974,11 +1045,19 @@ namespace vix::cli::distribution
 #endif
   }
 
-  Result<Unit> PosixInstallationActivator::rollback(const std::optional<std::string> &previousVersion)
+  Result<Unit> ManagedInstallationActivator::rollback(const std::optional<std::string> &previousVersion)
   {
 #if defined(_WIN32)
-    static_cast<void>(previousVersion);
-    return {{}, fail(ErrorCode::rollback_failed, "Windows version rollback is not implemented")};
+    if (previousVersion)
+    {
+      const auto restored = activate(*previousVersion);
+      if (!restored.valid()) return {{}, fail(ErrorCode::rollback_failed, restored.error->message)};
+      return restored;
+    }
+    const auto current = current_version();
+    if (!current.valid()) return {{}, fail(ErrorCode::rollback_failed, current.error->message)};
+    if (!current.value->has_value()) return {Unit{}, {}};
+    return detail::remove_junction(root_ / "current", root_ / "versions" / **current.value);
 #else
     if (!previousVersion)
     {
@@ -1139,7 +1218,7 @@ namespace vix::cli::distribution
     std::error_code ec;
     const auto staging = root / "staging" / newVersion;
     fs::create_directories(staging.parent_path(), ec);
-    if (ec || fs::is_symlink(fs::symlink_status(staging.parent_path(), ec)) || ec)
+    if (ec || !ordinary_directory(staging.parent_path()))
       return {{}, fail(ErrorCode::staging_failed, "distribution staging parent is invalid or symlinked")};
     const auto stageStatus = fs::symlink_status(staging, ec);
     if (!ec && fs::is_symlink(stageStatus))
@@ -1172,7 +1251,7 @@ namespace vix::cli::distribution
     const auto extracted = extractor_.extract_verified_bytes(plan.value->artifact->archive, bytes, extractedDir);
     if (!extracted.valid())
       return {{}, extracted.error};
-    const auto executablePath = *extracted.value / "bin" / "vix";
+    const auto executablePath = *extracted.value / "bin" / (host.operatingSystem == "windows" ? "vix.exe" : "vix");
     const auto executableStatus = fs::symlink_status(executablePath, ec);
     if (ec || !fs::is_regular_file(executableStatus) ||
         !fs::is_directory(*extracted.value / "share" / "vix", ec) || ec)
@@ -1182,7 +1261,7 @@ namespace vix::cli::distribution
       return {{}, fail(ErrorCode::invalid_distribution, "release bin/vix is not executable")};
 #endif
     fs::create_directories(layout.value->versions, ec);
-    if (ec)
+    if (ec || !ordinary_directory(layout.value->versions))
       return {{}, fail(ErrorCode::staging_failed, "version directory could not be created")};
     const bool versionExists = fs::exists(layout.value->versionRoot, ec);
     if (ec || versionExists)

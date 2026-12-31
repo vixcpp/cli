@@ -1,5 +1,6 @@
 #include <vix/cli/distribution/Runtime.hpp>
 #include <vix/cli/util/Utf8.hpp>
+#include <vix/cli/util/NativePathText.hpp>
 #include <vix/engine/detail/PortableOutputComponent.hpp>
 #include "../src/distribution/ArchiveInput.hpp"
 #include "DistributionTestDirectory.hpp"
@@ -131,7 +132,7 @@ namespace
   }
 }
 
-int main(int argc, char **argv)
+static int archive_main(int argc, char **argv)
 try
 {
   if (argc == 5 && std::string_view{argv[1]} == "--extract")
@@ -140,7 +141,7 @@ try
     require(format == "zip" || format == "tar.gz", "invalid fixture archive format");
     d::SafeDistributionArchiveExtractor extractor;
     const auto result = extractor.extract(format == "zip" ? d::ArchiveFormat::zip : d::ArchiveFormat::tar_gz,
-        argv[3], argv[4]);
+        vix::cli::util::native_path_from_text(argv[3]), vix::cli::util::native_path_from_text(argv[4]));
     if (!result.valid()) throw std::runtime_error(result.error->message);
     return 0;
   }
@@ -335,3 +336,22 @@ catch (const std::exception &error)
   std::cerr << error.what() << '\n';
   return 1;
 }
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t **argv)
+{
+  std::vector<std::string> storage;
+  std::vector<char *> arguments;
+  storage.reserve(static_cast<std::size_t>(argc));
+  for (int index = 0; index < argc; ++index)
+  {
+    const auto bytes = fs::path{argv[index]}.u8string();
+    storage.emplace_back(bytes.begin(), bytes.end());
+  }
+  for (auto &value : storage) arguments.push_back(value.data());
+  arguments.push_back(nullptr);
+  return archive_main(argc, arguments.data());
+}
+#else
+int main(int argc, char **argv) { return archive_main(argc, argv); }
+#endif

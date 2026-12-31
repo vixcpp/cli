@@ -1,4 +1,5 @@
 #include <vix/cli/distribution/Runtime.hpp>
+#include <vix/cli/util/NativePathText.hpp>
 #include <vix_installer_provisioned.hpp>
 
 #include <iostream>
@@ -42,10 +43,6 @@ int main(int argc, char **argv)
     vix::cli::style::error(std::string("Usage: vix-installer [--validate-provisioning]"), vix::cli::diagnostics::Category::arguments);
     return 2;
   }
-#ifdef _WIN32
-  vix::cli::style::error(std::string("vix-installer: managed installation is not supported on this platform yet."), vix::cli::diagnostics::Category::toolchain);
-  return 1;
-#else
   try
   {
     const auto sourceBytes = decode_hex(vix_installer::provisioned::distribution_source_hex);
@@ -82,8 +79,8 @@ int main(int argc, char **argv)
     HttpsReleaseManifestSource source{*sourceConfig.value};
     HttpsDistributionArtifactFetcher fetcher;
     SafeDistributionArchiveExtractor extractor;
-    PosixInstallationActivator activator{*home.value};
-    PosixExecutableExposure pathExposure{*exposed.value};
+    ManagedInstallationActivator activator{*home.value};
+    ManagedExecutableExposure pathExposure{*exposed.value};
     ManagedInstallerRuntime runtime{source, fetcher, extractor, activator, pathExposure};
     const auto result = runtime.install(*home.value, *trustStore.value, *exposed.value, *host.value, "stable");
     if (!result.valid())
@@ -91,8 +88,9 @@ int main(int argc, char **argv)
       { auto finding = vix::cli::diagnostics::from_distribution_error(*result.error); finding.notes.push_back("vix-installer: "); vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr); }
       return 1;
     }
-    std::cout << "Installed Vix " << result.value->version << " at " << result.value->installationRoot
-              << "\nExecutable: " << result.value->exposedExecutable << '\n';
+    std::cout << "Installed Vix " << result.value->version << " at "
+              << vix::cli::util::native_path_text(result.value->installationRoot)
+              << "\nExecutable: " << vix::cli::util::native_path_text(result.value->exposedExecutable) << '\n';
     return 0;
   }
   catch (const std::exception &error)
@@ -100,5 +98,4 @@ int main(int argc, char **argv)
     vix::cli::style::error(std::string("vix-installer: installation failed: ") + error.what(), vix::cli::diagnostics::Category::toolchain);
     return 1;
   }
-#endif
 }

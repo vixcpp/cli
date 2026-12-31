@@ -442,6 +442,13 @@ namespace
       const auto channel = installer.install(root, trust, path, *host.value, "beta");
       require(!channel.valid() && channel.error->code == ErrorCode::channel_mismatch && source.calls == count,
           "installer silently changed the selected release channel");
+      const auto invalid = installer.install(fs::path{"relative-install"}, trust, path, *host.value);
+      require(!invalid.valid() && invalid.error->code == ErrorCode::invalid_value && source.calls == count,
+          "relative installation root was interpreted using the process working directory");
+      auto nul = root.native(); nul.push_back(0); nul += fs::path{"hidden"}.native();
+      const auto nulRoot = installer.install(fs::path{nul}, trust, path, *host.value);
+      require(!nulRoot.valid() && nulRoot.error->code == ErrorCode::invalid_value && source.calls == count,
+          "embedded NUL in an installation locator reached filesystem operations");
     }
     {
       const auto root = make_root("installer-external-owner");
@@ -1200,10 +1207,28 @@ int main(int argc, char **argv)
   }
 #else
   {
-    PosixInstallationActivator activator{"C:/vix"};
-    const auto unsupportedWindowsActivation = activator.current_version();
-    assert(!unsupportedWindowsActivation.valid() &&
-           unsupportedWindowsActivation.error->code == ErrorCode::activation_failed);
+    const auto root = make_root("windows-managed-activation");
+    fs::create_directories(root / "versions/2.3.0");
+    fs::create_directories(root / "versions/2.4.0");
+    fs::create_directories(root / "versions/2.3.0/bin");
+    fs::create_directories(root / "versions/2.4.0/bin");
+    std::ofstream(root / "versions/2.3.0/bin/vix.exe", std::ios::binary) << "old";
+    std::ofstream(root / "versions/2.4.0/bin/vix.exe", std::ios::binary) << "new";
+    ManagedInstallationActivator activator{root};
+    const auto initial = activator.current_version();
+    assert(initial.valid() && !initial.value->has_value());
+    assert(activator.activate("2.3.0").valid());
+    assert(activator.activate("2.4.0").valid());
+    const auto changed = activator.current_version();
+    assert(changed.valid() && changed.value->value() == "2.4.0");
+    ManagedExecutableExposure exposure{root / "bin/vix.exe"};
+    assert(exposure.expose(root, root / "current/bin/vix.exe").valid());
+    assert(exposure.expose(root, root / "current/bin/vix.exe").valid());
+    assert(fs::is_regular_file(root / "bin/vix.exe"));
+    assert(activator.rollback(std::optional<std::string>{"2.3.0"}).valid());
+    assert(activator.rollback({}).valid());
+    const auto removed = activator.current_version();
+    assert(removed.valid() && !removed.value->has_value());
   }
 #endif
 }

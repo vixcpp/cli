@@ -45,10 +45,10 @@ namespace vix::cli::distribution
     std::uint64_t maximumBytes_;
   };
 
-  class PosixInstallationActivator final : public InstallationActivator
+  class ManagedInstallationActivator final : public InstallationActivator
   {
   public:
-    explicit PosixInstallationActivator(std::filesystem::path root) : root_(std::move(root)) {}
+    explicit ManagedInstallationActivator(std::filesystem::path root) : root_(std::move(root)) {}
     Result<std::optional<std::string>> current_version() override;
     Result<Unit> activate(const std::string &version) override;
     Result<Unit> rollback(const std::optional<std::string> &previousVersion) override;
@@ -56,6 +56,7 @@ namespace vix::cli::distribution
   private:
     std::filesystem::path root_;
   };
+  using PosixInstallationActivator = ManagedInstallationActivator;
 
   class ExecutableExposure
   {
@@ -96,18 +97,17 @@ namespace vix::cli::distribution
   Result<std::filesystem::path> default_managed_vix_home();
   Result<std::filesystem::path> default_vix_executable_path();
 
-#ifndef _WIN32
-  class PosixExecutableExposure final : public ExecutableExposure
+  class ManagedExecutableExposure final : public ExecutableExposure
   {
   public:
-    explicit PosixExecutableExposure(std::filesystem::path path) : path_(std::move(path)) {}
+    explicit ManagedExecutableExposure(std::filesystem::path path) : path_(std::move(path)) {}
     Result<Unit> expose(const std::filesystem::path &installationRoot,
                         const std::filesystem::path &activeExecutable) override;
 
   private:
     std::filesystem::path path_;
   };
-#endif
+  using PosixExecutableExposure = ManagedExecutableExposure;
 
   enum class RuntimeOutcomeKind { already_current, upgraded, externally_managed, unmanaged_install };
   struct RuntimeOutcome

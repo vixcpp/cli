@@ -2859,3 +2859,20 @@ target = "distribution-runtime-tests"
 runner = ["python3", "-B", "tests/DistributionInstallationPathsTest.py", "--runtime"]
 environment = { PYTHONOPTIMIZE = "0" }
 timeout-ms = 90000
+
+[[targets]]
+name = "distribution-activation-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/DistributionActivationTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "distribution-activation-tests"
+target = "distribution-activation-tests"

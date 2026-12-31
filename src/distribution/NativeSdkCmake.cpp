@@ -334,7 +334,10 @@ endif()
     // An unversioned candidate lookup remains possible, but must not satisfy
     // a request for an already released stable SDK version.
     if (version.prerelease)
-      versionFile.append("set(PACKAGE_VERSION_COMPATIBLE FALSE)\nset(PACKAGE_VERSION_EXACT FALSE)\nset(PACKAGE_VERSION_UNSUITABLE TRUE)\n");
+      versionFile.append("set(PACKAGE_VERSION_COMPATIBLE FALSE)\nset(PACKAGE_VERSION_EXACT FALSE)\n"
+          "set(PACKAGE_VERSION_UNSUITABLE FALSE)\n"
+          "if(DEFINED PACKAGE_FIND_VERSION AND NOT PACKAGE_FIND_VERSION STREQUAL \"\")\n"
+          "  set(PACKAGE_VERSION_UNSUITABLE TRUE)\nendif()\n");
     return {std::map<std::string, std::string>{{"lib/cmake/Vix/VixConfig.cmake", std::move(config.value)},
         {"lib/cmake/Vix/VixTargets.cmake", std::move(targets.value)},
         {"lib/cmake/Vix/VixConfigVersion.cmake", std::move(versionFile.value)}}, {}};

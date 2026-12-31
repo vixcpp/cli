@@ -522,6 +522,15 @@ endif()
     const std::string versionFile = "lib/cmake/Vix/VixConfigVersion.cmake";
     write(compatibilityPrefix / u::native_path_from_text(versionFile), prerelease.value->at(versionFile));
     invoke(configure, "Could not find a configuration file");
+    auto unversionedCandidate = cmakeProject;
+    unversionedCandidate.erase(versionRequest, std::string{"0.1.0 EXACT "}.size());
+    write(cmakeSource / "CMakeLists.txt", unversionedCandidate);
+    invoke(configure);
+    auto zeroVersion = cmakeProject;
+    zeroVersion.replace(versionRequest, std::string{"0.1.0 EXACT"}.size(), "0");
+    write(cmakeSource / "CMakeLists.txt", zeroVersion);
+    invoke(configure, "Could not find a configuration file");
+    write(cmakeSource / "CMakeLists.txt", cmakeProject);
     write(compatibilityPrefix / u::native_path_from_text(versionFile), compatibility.value->at(versionFile));
     std::ifstream originalHeader(compatibilityPrefix / "include/vix/fixture.hpp", std::ios::binary);
     const std::string headerBytes{std::istreambuf_iterator<char>{originalHeader}, std::istreambuf_iterator<char>{}};

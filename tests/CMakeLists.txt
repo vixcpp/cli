@@ -830,6 +830,18 @@ set_tests_properties(vix_cli_native_package_source_projection_tests PROPERTIES T
 add_dependencies(vix_cli_native_development_runtime_tests vix_package_source_tool)
 set_source_files_properties(NativePackageSourceProjectionTests.cpp PROPERTIES
   COMPILE_DEFINITIONS "VIX_PACKAGE_SOURCE_TOOL=\"$<TARGET_FILE:vix_package_source_tool>\"")
+get_filename_component(_vix_integration_source "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+if(EXISTS "${_vix_integration_source}/tests/native_package_preparation.py")
+  find_package(Python3 3.11 COMPONENTS Interpreter REQUIRED)
+  add_test(NAME vix_cli_native_package_source_preparation_test
+    COMMAND "${Python3_EXECUTABLE}" -B "${_vix_integration_source}/tests/native_package_preparation.py"
+      --tool "$<TARGET_FILE:vix_package_source_tool>")
+  add_test(NAME vix_cli_source_snapshot_preparation_test
+    COMMAND "${Python3_EXECUTABLE}" -B "${_vix_integration_source}/tests/bootstrap_source_preparation.py")
+  set_tests_properties(vix_cli_native_package_source_preparation_test vix_cli_source_snapshot_preparation_test
+    PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+endif()
+
 
 add_test(NAME vix_cli_native_development_runtime_tests
   COMMAND vix_cli_native_development_runtime_tests)

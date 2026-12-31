@@ -61,6 +61,7 @@ path="foundation"
 name="app"
 kind="executable"
 sources=["main.cpp"]
+includes={private=["."]}
 [[targets.local-uses]]
 member="library"
 target="core"
@@ -131,6 +132,9 @@ int foundation(void);
   require(projected.valid(), projected.issues.empty() ? "projection failed" : projected.issues.front());
   require(projected.project.targets.size() == 3 && projected.project.members.empty() && projected.project.tests.empty(),
           "source export lost its closure or retained workspace/test composition");
+  require(projected.owners.at(root).generic_u8string() == u8"sources" &&
+      target(projected, "app").includes.front().paths.front() == "sources",
+      "workspace-root export paths retained an empty trailing component");
   const auto roundtrip = p::parse_native_manifest_text(projected.manifest);
   require(roundtrip.valid(), "source export does not use the common native manifest contract");
   const auto &core = target(projected, workspace.targetIdentities.at("library::core"));

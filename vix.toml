@@ -2785,3 +2785,13 @@ compile = { private = { warnings = "strict", warnings-as-errors = true } }
 member = "engine"
 target = "engine"
 visibility = "private"
+
+
+[[tests]]
+name = "native-package-source-preparation-test"
+target = "package-source-tool"
+runner = ["python3", "-B", "../../tests/native_package_preparation.py", "--tool"]
+when = { os = ["linux", "windows", "macos"] }
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 90000
+run-serial = true

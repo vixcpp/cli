@@ -4,6 +4,7 @@
 #include <vix/cli/project/native/ProjectLockState.hpp>
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/engine/NativeTargetResolution.hpp>
+#include <vix/engine/DependencyFile.hpp>
 
 namespace vix::cli::project::native::detail
 {
@@ -165,14 +166,14 @@ namespace vix::cli::project::native::detail
         fail("source package owner is outside the resolved workspace: " + id);
         return result;
       }
-      const auto prefix = (fs::path{"sources"} / relative).lexically_normal();
+      const auto prefix = vix::engine::normalize_dependency_path(fs::path{"sources"} / relative);
       result.owners.emplace(entry.sourceRoot, prefix);
       const auto relocate = [&](std::string &path)
       {
         const auto value = fs::path{std::u8string{path.begin(), path.end()}};
         if (!contained(value))
           return false;
-        path = text((prefix / value).lexically_normal());
+        path = text(vix::engine::normalize_dependency_path(prefix / value));
         return true;
       };
       for (auto &source : target.sources)

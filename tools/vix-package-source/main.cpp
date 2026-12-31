@@ -20,6 +20,14 @@ namespace
     return {bytes.begin(), bytes.end()};
   }
   fs::path path(std::string_view bytes) { return fs::path{std::u8string{bytes.begin(), bytes.end()}}; }
+  std::string version_text(const p::Version &version)
+  {
+    auto result =
+        std::to_string(version.major) + "." + std::to_string(version.minor) + "." + std::to_string(version.patch);
+    if (version.prerelease)
+      result += "-" + *version.prerelease;
+    return result;
+  }
   std::pair<std::string, std::string> binding(std::string_view value, char separator)
   {
     const auto split = value.find(separator);
@@ -153,7 +161,22 @@ try
                                  [](const auto &value) { return value.member == "."; });
   if (root == workspace.projects.end())
     throw std::runtime_error("source workspace root unavailable");
+  nlohmann::json dependencies = nlohmann::json::object();
+  for (const auto &requirement : contract.packages)
+    if (const auto *registry = std::get_if<p::RegistryRequirement>(&requirement.source))
+    {
+      dependencies[requirement.alias] =
+          std::visit([](const auto &value) { return nlohmann::json{{"version", version_text(value.version)}}; },
+                     registry->version);
+      dependencies[requirement.alias]["exact"] = std::holds_alternative<p::ExactVersion>(registry->version);
+    }
   std::cout << nlohmann::json{{"format", 1},
+                              {"package",
+                               {{"registry", identity->identity.registry},
+                                {"publisher", identity->identity.publisher},
+                                {"name", identity->identity.name},
+                                {"version", version_text(identity->version)}}},
+                              {"dependencies", std::move(dependencies)},
                               {"manifest", projection.manifest},
                               {"contract", *serialized.text},
                               {"owners", std::move(owners)},

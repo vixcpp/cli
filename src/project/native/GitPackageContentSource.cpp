@@ -1,4 +1,5 @@
 #include <vix/cli/project/native/GitPackageContentSource.hpp>
+#include <vix/cli/util/Utf8.hpp>
 
 #include <algorithm>
 #include <vix/engine/Process.hpp>
@@ -40,28 +41,7 @@ namespace vix::cli::project::native
         { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
     }
 
-    bool valid_utf8(std::string_view value)
-    {
-      std::size_t i = 0;
-      while (i < value.size())
-      {
-        const auto c = static_cast<unsigned char>(value[i]);
-        if (c < 0x80) { ++i; continue; }
-        std::size_t n = c >= 0xc2 && c <= 0xdf ? 2 : c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 0;
-        if (!n || i + n > value.size()) return false;
-        std::uint32_t cp = c & (n == 2 ? 0x1fu : n == 3 ? 0x0fu : 0x07u);
-        for (std::size_t j = 1; j < n; ++j)
-        {
-          const auto d = static_cast<unsigned char>(value[i + j]);
-          if ((d & 0xc0u) != 0x80u) return false;
-          cp = (cp << 6u) | (d & 0x3fu);
-        }
-        if ((n == 3 && cp < 0x800) || (n == 4 && cp < 0x10000) ||
-            (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) return false;
-        i += n;
-      }
-      return true;
-    }
+    using vix::cli::util::valid_utf8;
 
     bool valid_canonical_path(std::string_view path)
     {

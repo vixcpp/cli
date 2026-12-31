@@ -1,4 +1,5 @@
 #include <vix/cli/project/native/RegistryContentTransport.hpp>
+#include <vix/cli/util/Utf8.hpp>
 
 #include <vix/cli/project/native/RegistryContentLayout.hpp>
 
@@ -50,59 +51,7 @@ namespace vix::cli::project::native
 #endif
     }
 
-    [[nodiscard]] bool valid_utf8(std::string_view value) noexcept
-    {
-      std::size_t index = 0;
-      while (index < value.size())
-      {
-        const auto first = static_cast<unsigned char>(value[index]);
-        if (first <= 0x7fU)
-        {
-          ++index;
-          continue;
-        }
-
-        std::size_t count = 0;
-        std::uint32_t codepoint = 0;
-        if ((first & 0xe0U) == 0xc0U)
-        {
-          count = 2;
-          codepoint = first & 0x1fU;
-        }
-        else if ((first & 0xf0U) == 0xe0U)
-        {
-          count = 3;
-          codepoint = first & 0x0fU;
-        }
-        else if ((first & 0xf8U) == 0xf0U)
-        {
-          count = 4;
-          codepoint = first & 0x07U;
-        }
-        else
-        {
-          return false;
-        }
-
-        if (value.size() - index < count)
-          return false;
-        for (std::size_t offset = 1; offset < count; ++offset)
-        {
-          const auto next = static_cast<unsigned char>(value[index + offset]);
-          if ((next & 0xc0U) != 0x80U)
-            return false;
-          codepoint = (codepoint << 6U) | (next & 0x3fU);
-        }
-        if ((count == 2 && codepoint < 0x80U) ||
-            (count == 3 && codepoint < 0x800U) ||
-            (count == 4 && codepoint < 0x10000U) ||
-            codepoint > 0x10ffffU ||
-            (codepoint >= 0xd800U && codepoint <= 0xdfffU))
-          return false;
-        index += count;
-      }
-      return true;
-    }
+    using vix::cli::util::valid_utf8;
 
     [[nodiscard]] bool valid_object_path(std::string_view path) noexcept
     {

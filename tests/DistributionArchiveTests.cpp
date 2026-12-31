@@ -1,4 +1,6 @@
 #include <vix/cli/distribution/Runtime.hpp>
+#include <vix/cli/util/Utf8.hpp>
+#include <vix/engine/detail/PortableOutputComponent.hpp>
 #include "../src/distribution/ArchiveInput.hpp"
 #include "DistributionTestDirectory.hpp"
 
@@ -68,6 +70,16 @@ namespace
 int main()
 try
 {
+  for (const auto *name : {"CONIN$", "conout$", "COM\xc2\xb9.hpp", "Lpt\xc2\xb2.cpp", "trailing.", "drive:name"})
+    require(vix::engine::native::detail::portable_output_component_issue(name).has_value(),
+        "reserved or nonportable output component was accepted");
+  for (const auto *name : {"library.hpp", "directory with spaces", "\xc3\xa9.hpp"})
+    require(!vix::engine::native::detail::portable_output_component_issue(name),
+        "ordinary Unicode or spaced output component was rejected");
+  for (const auto *text : {"", "ASCII", "\xc3\xa9", "\xf0\x9f\x8c\x8d"})
+    require(vix::cli::util::valid_utf8(text), "valid UTF-8 was rejected");
+  for (const auto *text : {"\xc0\x80", "\x80", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xe2\x82"})
+    require(!vix::cli::util::valid_utf8(text), "malformed UTF-8 was accepted");
   Fixture fixture;
   const auto record = tar_file("bin/vix", "complete binary");
   d::SafeTarGzExtractor extractor;

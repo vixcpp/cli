@@ -220,6 +220,25 @@ target_link_libraries(vix_installer PRIVATE vix::diagnostics)
 target_link_libraries(vix_installer PRIVATE vix::engine)
 target_link_libraries(vix_release_tool PRIVATE vix::engine)
 
+# Maintainer-only metadata preparation. This target is not installed with Vix.
+add_executable(vix_package_source_tool EXCLUDE_FROM_ALL
+  tools/vix-package-source/main.cpp
+  tools/vix-package-source/NativePackageSourceProjection.cpp
+  src/project/native/TomlParser.cpp
+  src/project/native/Validation.cpp
+  src/project/native/CanonicalHash.cpp
+  src/project/native/ProjectLockState.cpp
+  src/project/native/Lockfile.cpp
+)
+set_target_properties(vix_package_source_tool PROPERTIES OUTPUT_NAME vix-package-source)
+target_include_directories(vix_package_source_tool PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(vix_package_source_tool PRIVATE vix::engine)
+vix_enable_cli_warnings(vix_package_source_tool)
+if(MINGW)
+  target_link_options(vix_package_source_tool PRIVATE -municode)
+endif()
+
+
 # ----------------------------------------------------
 # Link dependencies
 # Priority:

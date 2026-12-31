@@ -734,6 +734,8 @@ add_test(NAME vix_cli_native_package_content_acquisition_tests
 add_executable(vix_cli_native_development_runtime_tests
   NativeDevelopmentRuntimeTests.cpp
   NativeSharedPackageBuildTests.cpp
+  NativePackageSourceProjectionTests.cpp
+  ../tools/vix-package-source/NativePackageSourceProjection.cpp
   ../src/diagnostics/IssueAdapters.cpp
   ../src/diagnostics/Presentation.cpp
   ../src/project/ProjectDiscovery.cpp
@@ -822,6 +824,12 @@ target_compile_definitions(vix_cli_native_development_runtime_tests PRIVATE
 add_test(NAME vix_cli_native_shared_package_build_tests
   COMMAND vix_cli_native_development_runtime_tests --shared-package-cache)
 set_tests_properties(vix_cli_native_shared_package_build_tests PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+add_test(NAME vix_cli_native_package_source_projection_tests
+  COMMAND vix_cli_native_development_runtime_tests --package-source-projection)
+set_tests_properties(vix_cli_native_package_source_projection_tests PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
+add_dependencies(vix_cli_native_development_runtime_tests vix_package_source_tool)
+set_source_files_properties(NativePackageSourceProjectionTests.cpp PROPERTIES
+  COMPILE_DEFINITIONS "VIX_PACKAGE_SOURCE_TOOL=\"$<TARGET_FILE:vix_package_source_tool>\"")
 
 add_test(NAME vix_cli_native_development_runtime_tests
   COMMAND vix_cli_native_development_runtime_tests)

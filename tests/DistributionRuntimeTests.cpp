@@ -574,6 +574,30 @@ namespace
       require(!detail::parse_installation_intent("format = 9\n").valid(), "unknown intent version was admitted");
     }
     {
+      const auto root = make_root("installer-interrupted-receipt-retirement");
+      const auto trust = trusted_release_store(root);
+      FakeSource source; source.value = signed_fixture(payload);
+      FakeFetcher fetcher; FakeExtractor extractor; FakeActivator activator; FakeExposure exposure;
+      activator.active.reset(); exposure.fail = true;
+      ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
+      require(!installer.install(root, trust, root / "bin/vix", *host.value).valid(),
+          "cannot prepare interrupted first-install candidate");
+      // Persist the state left when receipt retirement cannot complete. It is
+      // not an installed success: current is absent and the candidate intent
+      // still requires fresh archive authentication on a new transaction.
+      const InstallReceipt receipt{1, "current", {2, 4, 0, {}}, *host.value, "stable",
+          InstallKind::managed, {}, vix::cli::util::native_path_text(root)};
+      const auto encoded = serialize_install_receipt(receipt);
+      require(encoded.valid(), "cannot prepare interrupted receipt fixture");
+      std::ofstream(root / "install.toml", std::ios::binary) << *encoded.value;
+      source.value = signed_fixture(payload, "current", {}, {2, 5, 0, {}});
+      exposure.fail = false;
+      const auto recovered = installer.install(root, trust, root / "bin/vix", *host.value);
+      require(recovered.valid() && recovered.value->version == "2.4.0" && source.calls == 1 &&
+          activator.active == "2.4.0" && !fs::exists(root / "install.pending.toml"),
+          "an interrupted receipt forced upgrade, lost the pinned candidate or prevented recovery");
+    }
+    {
       const auto root = make_root("installer-concurrent");
       const auto trust = trusted_release_store(root);
       FakeSource source; source.value = signed_fixture(payload);

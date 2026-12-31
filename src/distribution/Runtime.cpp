@@ -705,31 +705,6 @@ namespace vix::cli::distribution
     if (ec && ec != std::errc::no_such_file_or_directory)
       return {{}, fail(ErrorCode::invalid_receipt, "existing installation receipt could not be inspected")};
     ec.clear();
-    if (fs::exists(receiptStatus))
-    {
-      // The official installer shares the existing verified transaction. It
-      // never launches or extends the experimental public upgrade command.
-      installationLock.reset();
-      UpgradeRuntime transaction{source_, fetcher_, extractor_, activator_};
-      const auto installed = transaction.run_with_trust(installationRoot / "install.toml", {},
-                                                        &trustStore, host, channel);
-      if (!installed.valid()) return {{}, installed.error};
-      if (installed.value->kind == RuntimeOutcomeKind::externally_managed)
-        return {{}, fail(ErrorCode::externally_managed, "this installation belongs to an external manager; use that manager")};
-      if (installed.value->kind == RuntimeOutcomeKind::unmanaged_install || !installed.value->version)
-        return {{}, fail(ErrorCode::unmanaged_install, "the existing receipt does not authorize managed replacement")};
-      const auto exposed = exposure_.expose(installationRoot, installationRoot / "current" / "bin" /
-          (host.operatingSystem == "windows" ? "vix.exe" : "vix"));
-      if (!exposed.valid()) return {{}, exposed.error};
-      // The receipt is authoritative after activation. Retire a first-install
-      // intent left by interruption only while holding the shared root lock.
-      installationLock.emplace(installationRoot);
-      if (!installationLock->valid())
-        return {{}, fail(ErrorCode::activation_failed, "installation lock is unavailable or unsafe")};
-      const auto retired = retire_installation_metadata(installationRoot / "install.pending.toml");
-      if (!retired.valid()) return {{}, retired.error};
-      return {BootstrapOutcome{*installed.value->version, installationRoot, exposedExecutable}, {}};
-    }
     const auto intentPath = installationRoot / "install.pending.toml";
     std::optional<detail::InstallationIntent> pending;
     const auto intentStatus = fs::symlink_status(intentPath, ec);
@@ -746,6 +721,38 @@ namespace vix::cli::distribution
           intent.value->host != host.canonical() || intent.value->channel != channel)
         return {{}, fail(ErrorCode::invalid_receipt, "pending installation belongs to a different root, executable, host or channel")};
       pending = *intent.value;
+    }
+    std::optional<InstallReceipt> interruptedReceipt;
+    if (fs::exists(receiptStatus) && pending)
+    {
+      const auto bytes = read_install_receipt_bytes(installationRoot / "install.toml");
+      if (!bytes.valid()) return {{}, bytes.error};
+      const auto receipt = parse_install_receipt(*bytes.value);
+      if (!receipt.valid()) return {{}, receipt.error};
+      if (receipt.value->installKind == InstallKind::external)
+        return {{}, fail(ErrorCode::externally_managed, "this installation belongs to an external manager; use that manager")};
+      if (receipt.value->installKind != InstallKind::managed || receipt.value->generation != "current" ||
+          receipt.value->installationRoot != rootText || receipt.value->host != host || receipt.value->channel != channel)
+        return {{}, fail(ErrorCode::invalid_receipt, "interrupted installation receipt has inconsistent ownership or context")};
+      interruptedReceipt = *receipt.value;
+    }
+    if (fs::exists(receiptStatus) && !pending)
+    {
+      // The official installer shares the existing verified transaction. It
+      // never launches or extends the experimental public upgrade command.
+      installationLock.reset();
+      UpgradeRuntime transaction{source_, fetcher_, extractor_, activator_};
+      const auto installed = transaction.run_with_trust(installationRoot / "install.toml", {},
+                                                        &trustStore, host, channel);
+      if (!installed.valid()) return {{}, installed.error};
+      if (installed.value->kind == RuntimeOutcomeKind::externally_managed)
+        return {{}, fail(ErrorCode::externally_managed, "this installation belongs to an external manager; use that manager")};
+      if (installed.value->kind == RuntimeOutcomeKind::unmanaged_install || !installed.value->version)
+        return {{}, fail(ErrorCode::unmanaged_install, "the existing receipt does not authorize managed replacement")};
+      const auto exposed = exposure_.expose(installationRoot, installationRoot / "current" / "bin" /
+          (host.operatingSystem == "windows" ? "vix.exe" : "vix"));
+      if (!exposed.valid()) return {{}, exposed.error};
+      return {BootstrapOutcome{*installed.value->version, installationRoot, exposedExecutable}, {}};
     }
     auto current = activator_.current_version();
     if (!current.valid()) return {{}, current.error};
@@ -775,6 +782,8 @@ namespace vix::cli::distribution
     if (artifactIt == manifest.artifacts.end())
       return {{}, fail(ErrorCode::unsupported_host_artifact, "release has no exact artifact for this host")};
     const auto version = version_string(manifest.version);
+    if (interruptedReceipt && interruptedReceipt->version != manifest.version)
+      return {{}, fail(ErrorCode::invalid_receipt, "interrupted receipt differs from its signed candidate")};
     if (current.value->has_value() && **current.value != version)
       return {{}, fail(ErrorCode::invalid_receipt, "active version differs from the interrupted installation candidate")};
     const auto layout = installation_layout(installationRoot, version);
@@ -885,7 +894,7 @@ namespace vix::cli::distribution
     const auto activated = activator_.activate(version);
     if (!activated.valid())
     {
-      const auto restored = activator_.rollback(std::nullopt);
+      const auto restored = activator_.rollback(*current.value);
       (void)detail::retire_owned_installation_tree(staging);
       if (!restored.valid())
       {
@@ -899,7 +908,7 @@ namespace vix::cli::distribution
     const auto published = publish_install_receipt(layout.value->receipt, receipt);
     if (!published.valid())
     {
-      const auto restored = activator_.rollback(std::nullopt);
+      const auto restored = activator_.rollback(*current.value);
       (void)detail::retire_owned_installation_tree(staging);
       if (!restored.valid())
       {
@@ -912,14 +921,19 @@ namespace vix::cli::distribution
         (host.operatingSystem == "windows" ? "vix.exe" : "vix"));
     if (!exposed.valid())
     {
-      const auto restored = activator_.rollback(std::nullopt);
+      const auto restored = activator_.rollback(*current.value);
       (void)detail::retire_owned_installation_tree(staging);
       if (!restored.valid())
       {
         versionCleanup.release();
         return {{}, fail(ErrorCode::rollback_failed, "PATH exposure failed and the active installation could not be restored")};
       }
-      fs::remove(layout.value->receipt, ec);
+      if (!interruptedReceipt)
+      {
+        fs::remove(layout.value->receipt, ec);
+        if (ec) return {{}, fail(ErrorCode::rollback_failed,
+            "PATH exposure failed and the incomplete receipt could not be retired; the signed recovery candidate is retained")};
+      }
       return {{}, exposed.error};
     }
     versionCleanup.release();

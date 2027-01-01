@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -627,6 +628,8 @@ namespace
 
   int run_interrupted_install_worker(const fs::path &root, std::string_view checkpoint)
   {
+    const bool migration = checkpoint.starts_with("migration:");
+    if (migration) checkpoint.remove_prefix(10);
     const auto stop = [&](std::string_view point)
     {
       if (checkpoint != point) return;
@@ -654,8 +657,9 @@ namespace
     {
       ManagedExecutableExposure actual;
       std::function<void(std::string_view)> stop;
-      Exposure(const fs::path &path, std::function<void(std::string_view)> callback)
-          : actual(path), stop(std::move(callback)) {}
+      Exposure(const fs::path &path, std::function<void(std::string_view)> callback,
+          std::optional<UnmanagedExecutableObservation> approval)
+          : actual(path, std::move(approval)), stop(std::move(callback)) {}
       Result<Unit> expose(const fs::path &path, const fs::path &executable) override
       {
         stop("receipt");
@@ -665,6 +669,27 @@ namespace
       }
     };
     const auto home = root / "installation";
+    std::optional<UnmanagedExecutableObservation> approval;
+    if (migration)
+    {
+      const auto legacy = root / "legacy/bin/vix";
+      fs::create_directories(legacy.parent_path()); fs::create_directories(root / "bin");
+      fs::permissions(root / "bin", fs::perms::owner_all);
+      if (!fs::exists(legacy))
+      {
+        std::ofstream previous(legacy, std::ios::binary); previous << "legacy fixture contents"; previous.close();
+        if (!previous.good()) throw std::runtime_error("cannot prepare isolated unmanaged source");
+        fs::permissions(legacy, fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec);
+      }
+      const auto entry = root / "bin/vix";
+      if (!fs::exists(entry)) fs::create_symlink(fs::relative(legacy, entry.parent_path()), entry);
+      if (fs::read_symlink(entry) != home / "current/bin/vix")
+      {
+        const auto observed = inspect_unmanaged_executable(entry);
+        if (!observed.valid()) throw std::runtime_error(observed.error->message);
+        approval = *observed.value; // Explicit fixture approval, never a frontend policy bypass.
+      }
+    }
     struct Extractor final : ArchiveExtractor
     {
       SafeDistributionArchiveExtractor actual;
@@ -686,7 +711,7 @@ namespace
     FakeSource source; source.value = signed_fixture(bytes);
     FakeFetcher fetcher; fetcher.bytes = bytes;
     Extractor extractor{stop};
-    Activator activator{home, stop}; Exposure exposure{root / "bin/vix", stop};
+    Activator activator{home, stop}; Exposure exposure{root / "bin/vix", stop, std::move(approval)};
     ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
     const auto result = installer.install(home, trusted_release_store(root), root / "bin/vix",
         *parse_host_platform("x86_64-linux-gnu").value);
@@ -779,6 +804,11 @@ int run_unmanaged_exposure_tests()
   const auto recoveredLink = inspect_unmanaged_executable(backup);
   require(recoveredLink.valid() && recoveredLink.value->sha256 == observed.value->sha256 &&
       approved.expose(managed, managed / "current/bin/vix").valid(), "unchanged replacement was not idempotent");
+  // Simulate the recoverable state after saving the old entry but before the
+  // final atomic replacement. This is a state-replay test, not a signal test.
+  fs::remove(entry); fs::create_symlink(relative, entry);
+  require(approved.expose(managed, managed / "current/bin/vix").valid() && fs::read_symlink(backup) == relative,
+      "complete preexisting recovery copy prevented a safe retry");
   fs::remove(entry); fs::remove(backup);
   write(entry, "regular executable41");
   const auto regular = inspect_unmanaged_executable(entry);
@@ -788,6 +818,23 @@ int run_unmanaged_exposure_tests()
   const auto saved = inspect_unmanaged_executable(backup);
   require(saved.valid() && saved.value->sha256 == regular.value->sha256 && fs::is_symlink(entry),
       "regular executable recovery bytes were not preserved");
+  fs::remove(entry); fs::remove(backup); fs::create_symlink(relative, entry);
+  const auto concurrent = inspect_unmanaged_executable(entry);
+  require(concurrent.valid(), "concurrent migration observation failed");
+  const auto other = root / "other managed"; fs::create_directories(other / "current/bin");
+  write(other / "current/bin/vix", "another managed candidate");
+  std::barrier ready{2};
+  const auto publish = [&](const fs::path &destination) {
+    ready.arrive_and_wait();
+    return ManagedExecutableExposure{entry, *concurrent.value}.expose(destination, destination / "current/bin/vix").valid();
+  };
+  auto first = std::async(std::launch::async, publish, managed);
+  auto second = std::async(std::launch::async, publish, other);
+  const bool firstWon = first.get(), secondWon = second.get();
+  const auto recovered = inspect_unmanaged_executable(backup);
+  require(firstWon != secondWon && recovered.valid() && recovered.value->sha256 == concurrent.value->sha256 &&
+      fs::read_symlink(entry) == (firstWon ? managed : other) / "current/bin/vix",
+      "concurrent different installations replaced a changed approval or damaged recovery content");
   fs::remove(entry); fs::create_symlink(relative, entry);
   const auto host = parse_host_platform("x86_64-linux-gnu");
   const auto receipt = serialize_install_receipt(InstallReceipt{1, "current", {3, 0, 2, {}}, *host.value,
@@ -796,7 +843,7 @@ int run_unmanaged_exposure_tests()
   write(oldRoot / "install.toml", *receipt.value);
   require(!inspect_unmanaged_executable(entry).valid(), "externally managed executable was offered for unmanaged replacement");
   require(!inspect_unmanaged_executable(fs::path{"relative/vix"}).valid(), "ambiguous relative replacement was accepted");
-  std::cout << "Approved user-owned executable exposure: refusal, changed content, backup collision, relative symlink, regular file, idempotence and external ownership PASS\n";
+  std::cout << "Approved user-owned executable exposure: refusal, changed content, backup collision, relative symlink, regular file, state replay, concurrency, idempotence and external ownership PASS\n";
   return 0;
 }
 #endif

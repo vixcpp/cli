@@ -192,5 +192,40 @@ class Configuration(unittest.TestCase):
         self.assertIn("64 KiB", self.invoke(*arguments, expected=1).stderr)
 
 
+    def test_target_inventory_uses_configured_features_without_execution(self):
+        member = self.root / "member/vix.toml"
+        with member.open("a") as stream:
+            stream.write('[[targets]]\nname="sample"\nkind="executable"\ndefault-build=false\nsources=["sample.cpp"]\n'
+                         '[[tests]]\nname="sample-check"\ntarget="sample"\n')
+        (member.parent / "sample.cpp").write_text("int main() {return 0;}\n")
+        self.originals = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        value = json.loads(self.invoke("--target-inventory=member::", "--platform=x86_64-linux-gnu").stdout)
+        self.assertEqual(value, dict(format=1, targets=[dict(name="member::sample", kind="executable",
+                                                           test=True, sources=["sample.cpp"])]))
+        self.invoke("--target-inventory=member::", "--test-inventory=member::", "--platform=x86_64-linux-gnu", expected=1)
+
+    def test_host_prefix_is_literal_and_keeps_commands_and_compile_checks(self):
+        member = self.root / "member/vix.toml"
+        with member.open("a") as stream:
+            stream.write('[[targets]]\nname="sample"\nkind="executable"\ndefault-build=false\nsources=["sample.cpp"]\n'
+                         '[[tests]]\nname="run"\ntarget="sample"\n'
+                         '[[tests]]\nname="compile"\ntarget="sample"\nkind="compile-pass"\n')
+        self.originals = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        prefix = ["/tools with spaces/valgrind", "--error-exitcode=99", "literal $HOME"]
+        value = json.loads(self.invoke("--documents", "--test-prefix=" + json.dumps(prefix)).stdout)
+        model = tomllib.loads(next(item["manifest"] for item in value["documents"] if item["path"] == "member/vix.toml"))
+        tests = {test["name"]: test for test in model["tests"]}
+        self.assertEqual(tests["run"]["runner"], prefix)
+        self.assertNotIn("runner", tests["host-check"])
+        self.assertNotIn("runner", tests["compile"])
+        for invalid in ('[]', '[4]', '["x", ""]', '{}', '["x\\u0000y"]'):
+            self.invoke("--documents", "--test-prefix=" + invalid, expected=1)
+        self.invoke("member=", "--test-prefix=" + json.dumps(prefix), expected=1)
+        with member.open("a") as stream:
+            stream.write('[[tests]]\nname="foreign"\ntarget="sample"\nrunner=["declared-runner"]\n')
+        self.originals = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        self.assertIn("declared target runner", self.invoke("--documents", "--test-prefix=" + json.dumps(prefix), expected=1).stderr)
+
+
 if __name__ == "__main__":
     unittest.main(argv=[__file__, *remaining])

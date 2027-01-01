@@ -70,6 +70,8 @@ namespace
                    "--tests=all|compiled|commands partitions execution without changing registrations.\n"
                    "--ipo=on|off explicitly selects IPO for that qualification copy.\n"
                    "--test-inventory=FILTER --platform=TRIPLE projects Engine's eligible test identities.\n"
+                   "--target-inventory=FILTER --platform=TRIPLE projects configured native target identities.\n"
+                   "--test-prefix=JSON supplies a literal host runner for compiled run tests only.\n"
                    "--release-version=VERSION selects the candidate's native configured version header.\n"
                    "--installer-trust=FILE --installer-source=FILE embed explicit public provisioning inputs.\n";
       return 0;
@@ -80,6 +82,8 @@ namespace
     std::string testPolicy{"all"};
     std::optional<bool> ipo;
     std::optional<std::string> testInventory;
+    std::optional<std::string> targetInventory;
+    std::optional<std::string> testPrefix;
     std::optional<std::string> inventoryPlatform;
     std::optional<std::string> releaseVersion, installerTrust, installerSource;
     bool testPolicySeen = false;
@@ -93,6 +97,8 @@ namespace
         destination = argument.substr(prefix.size());
       };
       if (argument.starts_with("--release-version=")) explicitValue("--release-version=", releaseVersion);
+      else if (argument.starts_with("--target-inventory=")) explicitValue("--target-inventory=", targetInventory);
+      else if (argument.starts_with("--test-prefix=")) explicitValue("--test-prefix=", testPrefix);
       else if (argument.starts_with("--installer-trust=")) explicitValue("--installer-trust=", installerTrust);
       else if (argument.starts_with("--installer-source=")) explicitValue("--installer-source=", installerSource);
       else if (argument.starts_with("--test-inventory="))
@@ -131,9 +137,9 @@ namespace
     if (rootText.empty() || rootText.size() > 65536)
       throw std::runtime_error("invalid qualification workspace path");
     const auto root = fs::path{std::u8string{rootText.begin(), rootText.end()}};
-    if (testInventory)
+    if (testInventory || targetInventory)
     {
-      if (!inventoryPlatform || allDocuments || ipo || testPolicySeen || !selections.empty() || releaseVersion || installerTrust || installerSource)
+      if ((testInventory && targetInventory) || !inventoryPlatform || allDocuments || ipo || testPolicySeen || !selections.empty() || releaseVersion || installerTrust || installerSource || testPrefix)
         throw std::runtime_error("test inventory requires only an explicit --platform and literal filter");
       const auto platform = native::native_source_platform_from_compiler_target(*inventoryPlatform);
       if (!platform.operatingSystem || !platform.architecture)
@@ -144,6 +150,22 @@ namespace
       nlohmann::json tests = nlohmann::json::array();
       for (const auto &project : workspace.value->projects)
       {
+        if (targetInventory)
+        {
+          for (const auto &target : project.project.targets)
+          {
+            const auto name = native::workspace_qualified_name(project.member, target.name);
+            if (name.find(*targetInventory) == name.npos) continue;
+            const auto kind = native::native_target_is_imported(target) ? "imported" :
+                target.kind == native::TargetKind::interface_library ? "interface" :
+                target.kind == native::TargetKind::static_library ? "static" :
+                target.kind == native::TargetKind::shared_library ? "shared" : "executable";
+            const bool test = std::any_of(project.project.tests.begin(), project.project.tests.end(),
+                [&](const auto &entry) { return entry.target == target.name; });
+            tests.push_back({{"name", name}, {"kind", kind}, {"test", test}, {"sources", target.sources}});
+          }
+          continue;
+        }
         std::vector<const native::TestRegistration *> registrations;
         for (const auto &test : project.project.tests) registrations.push_back(&test);
         const auto eligible = native::select_native_tests(registrations, platform);
@@ -158,13 +180,29 @@ namespace
               "compile-fail" : test.kind == native::NativeTestKind::compile_pass ? "compile-pass" : "run"}});
         }
       }
-      const auto output = nlohmann::json{{"format", 1}, {"tests", std::move(tests)}}.dump();
+      const auto output = nlohmann::json{{"format", 1}, {targetInventory ? "targets" : "tests", std::move(tests)}}.dump();
       if (output.size() > 128u * 1024u * 1024u) throw std::runtime_error("test inventory exceeds its metadata budget");
       std::cout << output << '\n';
       if (!std::cout) throw std::runtime_error("unable to write native test inventory");
       return 0;
     }
-    if (inventoryPlatform) throw std::runtime_error("inventory platform requires --test-inventory");
+    if (inventoryPlatform) throw std::runtime_error("inventory platform requires an explicit inventory");
+    std::vector<std::string> prefix;
+    if (testPrefix)
+    {
+      if (!allDocuments) throw std::runtime_error("test prefix requires --documents");
+      const auto parsed = nlohmann::json::parse(*testPrefix);
+      if (!parsed.is_array() || parsed.empty() || parsed.size() > 64)
+        throw std::runtime_error("test prefix requires a nonempty bounded JSON argv array");
+      for (const auto &entry : parsed)
+      {
+        if (!entry.is_string()) throw std::runtime_error("test prefix arguments must be strings");
+        auto value = entry.get<std::string>();
+        if (value.empty() || value.find('\0') != value.npos)
+          throw std::runtime_error("test prefix arguments must be nonempty and NUL-free");
+        prefix.push_back(std::move(value));
+      }
+    }
     if ((releaseVersion || installerTrust || installerSource) && !allDocuments)
       throw std::runtime_error("release projection requires --documents");
     if (installerTrust.has_value() != installerSource.has_value())
@@ -255,6 +293,12 @@ namespace
             const bool command = !test.command.empty() || !test.runner.empty();
             return testPolicy == "commands" ? !command : command;
           });
+        if (testPrefix) for (auto &test : value.tests)
+        {
+          if (test.kind != native::NativeTestKind::run || test.target.empty()) continue;
+          if (!test.runner.empty()) throw std::runtime_error("test prefix cannot replace a declared target runner");
+          test.runner = prefix;
+        }
         if (ipo) for (auto &target : value.targets)
         {
           if (target.kind == native::TargetKind::interface_library || native::native_target_is_imported(target)) continue;

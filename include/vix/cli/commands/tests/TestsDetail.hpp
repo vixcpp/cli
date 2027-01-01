@@ -46,6 +46,10 @@ namespace vix::commands::TestsCommand::detail
     fs::path projectDir;
     std::vector<std::string> ctestArgs;
     std::optional<vix::cli::project::ProjectSystem> projectSystem;
+    // Explicit target selection is distinct from absent selection, including
+    // the spelling "native". Relative SDK paths belong to the invocation cwd.
+    std::optional<std::string> targetTriple;
+    fs::path sysroot;
   };
 
   Options parse(const std::vector<std::string> &args);

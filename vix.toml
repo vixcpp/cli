@@ -2805,6 +2805,24 @@ run-serial = true
 environment = { PYTHONOPTIMIZE = "0" }
 
 [[tests]]
+name = "native-cross-test-admission"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeCrossTestsCliTest.py", "Admission", "--cli"]
+environment = { PYTHONOPTIMIZE = "0" }
+run-serial = true
+timeout-ms = 30000
+
+[[tests]]
+name = "native-cross-test-archive"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeCrossTestsCliTest.py", "ForeignArchives", "--cli"]
+when = { os = ["linux"] }
+environment = { PYTHONOPTIMIZE = "0" }
+run-serial = true
+skip-exit-code = 77
+timeout-ms = 120000
+
+[[tests]]
 name = "native-foreign-emission-workflow"
 target = "cli"
 runner = ["python3", "-B", "tests/NativeForeignEmissionCliTest.py"]

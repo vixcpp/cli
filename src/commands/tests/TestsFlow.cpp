@@ -4,6 +4,7 @@
  */
 #include <vix/cli/commands/tests/TestsDetail.hpp>
 #include <vix/cli/project/ProjectDiscovery.hpp>
+#include <vix/cli/util/NativePathText.hpp>
 
 #include <filesystem>
 #include <system_error>
@@ -72,6 +73,31 @@ namespace vix::commands::TestsCommand::detail
         else value = arg.substr(10);
         if (!vix::cli::project::select_project_system(value, opt.projectSystem, opt.parseError))
         { opt.parseFailed = true; return opt; }
+      }
+      else if (arg == "-p" || arg.starts_with("-p=") || arg == "--platform" || arg.starts_with("--platform=") ||
+               arg == "--sysroot" || arg.starts_with("--sysroot="))
+      {
+        const bool sdk = arg == "--sysroot" || arg.starts_with("--sysroot=");
+        const auto equal = arg.find('=');
+        std::string value;
+        if (equal != std::string::npos) value = arg.substr(equal + 1);
+        else if (i + 1 < args.size() && !args[i + 1].empty() && args[i + 1].front() != '-') value = args[++i];
+        if (value.empty() || value.find('\0') != std::string::npos)
+        { opt.parseFailed = true; opt.parseError = sdk ? "Missing value for --sysroot." : "Missing value for --platform."; return opt; }
+        if (sdk)
+        {
+          auto path = normalize_project_dir(vix::cli::util::native_path_from_text(value));
+          if (!opt.sysroot.empty() && opt.sysroot != path)
+          { opt.parseFailed = true; opt.parseError = "Conflicting test sysroot selections."; return opt; }
+          opt.sysroot = std::move(path);
+        }
+        else
+        {
+          if (value == "native") value.clear();
+          if (opt.targetTriple && *opt.targetTriple != value)
+          { opt.parseFailed = true; opt.parseError = "Conflicting test platform selections."; return opt; }
+          opt.targetTriple = std::move(value);
+        }
       }
       else if (arg == "--watch" || arg == "-w") opt.watch = true;
       else if (arg == "-r" || arg == "--release")
@@ -170,6 +196,13 @@ namespace vix::commands::TestsCommand::detail
     {
       opt.parseFailed = true;
       opt.parseError = "--ctest cannot be combined with a filter, --list, --watch, or --fail-fast.";
+      return opt;
+    }
+    if (opt.ctestMode &&
+        (opt.targetTriple || !opt.sysroot.empty()))
+    {
+      opt.parseFailed = true;
+      opt.parseError = "Native toolchain options cannot be combined with terminal --ctest mode.";
       return opt;
     }
     if (opt.ctestMode &&

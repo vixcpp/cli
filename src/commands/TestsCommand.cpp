@@ -421,11 +421,21 @@ namespace
                ? vix::cli::commands::DiagnosticProjectKind::NativeVix
                : vix::cli::commands::DiagnosticProjectKind::ExternalCMake)
         : vix::cli::commands::DiagnosticProjectKind::Unknown;
+    if ((opt.targetTriple || !opt.sysroot.empty()) &&
+        projectKind != vix::cli::commands::DiagnosticProjectKind::NativeVix)
+    {
+      error("Native test platform and sysroot selection require vix.toml; external CMake retains its toolchain and runner authority.",
+          vix::cli::diagnostics::Category::toolchain);
+      return 2;
+    }
     opt.diagnosticMode = vix::cli::commands::resolve_diagnostic_mode(
         vix::cli::commands::DiagnosticCommand::Test,
         opt.preset == "release",
         projectKind,
         opt.diagnosticRequest);
+    if (opt.targetTriple && !opt.targetTriple->empty() &&
+        opt.diagnosticRequest.kind == vix::cli::commands::DiagnosticRequestKind::Unspecified)
+      opt.diagnosticMode = vix::engine::SanitizerMode::None; // No implicit instrumentation of a target runner.
     if (discovered.success() &&
         discovered.location->system == vix::cli::project::ProjectSystem::cmake &&
         opt.diagnosticRequest.kind == vix::cli::commands::DiagnosticRequestKind::Explicit)
@@ -443,7 +453,8 @@ namespace
     const auto nativeTests = vix::cli::project::dispatch_native_tests(
       discovered, opt.exactTestName, opt.list, opt.ctestArgs, opt.testPattern,
       opt.preset,
-      [diagnosticMode = opt.diagnosticMode, quiet = opt.quiet, failFast = opt.failFast, verbose = opt.verbose](const vix::cli::project::ProjectLocation &location,
+      [diagnosticMode = opt.diagnosticMode, quiet = opt.quiet, failFast = opt.failFast, verbose = opt.verbose,
+       targetTriple = opt.targetTriple.value_or(""), sysroot = opt.sysroot](const vix::cli::project::ProjectLocation &location,
          const std::optional<std::string> &testName, bool listOnly,
          const std::vector<std::string> &ctestArguments, std::string_view testPattern,
          std::string_view preset)
@@ -486,7 +497,7 @@ namespace
         return vix::cli::project::native::test_native_project(
             location.root, testName, listOnly, ctestArguments, literalFilter, preset,
             vix::cli::project::native::AcquisitionMode::online, &hooks, diagnosticMode,
-            failFast, default_test_jobs());
+            failFast, default_test_jobs(), targetTriple, sysroot);
       });
     if (nativeTests)
     {
@@ -502,8 +513,15 @@ namespace
       if (!result.success() &&
           result.code == vix::cli::project::native::NativeDevelopmentErrorCode::build_failure)
       {
-        vix::cli::ErrorHandler::printBuildErrors(result.output + result.stderrOutput, {},
-                                                 "Native test build failed", opt.verbose);
+        if (result.output.empty() && result.stderrOutput.empty())
+        {
+          const auto finding = vix::cli::diagnostics::from_native_failure(result, "Native test build failed");
+          vix::cli::diagnostics::present_diagnostic(finding,
+              vix::cli::diagnostics::Category::build, std::cerr);
+        }
+        else
+          vix::cli::ErrorHandler::printBuildErrors(result.output + result.stderrOutput, {},
+                                                   "Native test build failed", opt.verbose);
         return 2;
       }
       if (!opt.quiet)
@@ -717,6 +735,8 @@ namespace vix::commands::TestsCommand
     out << "      --backend <native|cmake> Select the project build authority explicitly\n";
     out << "  -r, --release             Use the Release configuration\n";
     out << "  --preset <name>           Select a Vix profile or project CMake configure preset\n";
+    out << "  -p, --platform <triple>   Native test target platform; run tests require a host runner\n";
+    out << "      --sysroot <path>      Native target SDK root, relative to the invocation directory\n";
     out << "  --list                    List tests without running them\n";
     out << "  -w, --watch               Run tests again when project files change\n";
     out << "  --fail-fast               Stop after the first failure\n";

@@ -191,7 +191,9 @@ namespace vix::cli::project::native
     const NativeDevelopmentHooks *hooks = nullptr,
     vix::engine::SanitizerMode diagnosticMode = vix::engine::SanitizerMode::None,
     bool failFast = false,
-    int parallelJobs = 0);
+    int parallelJobs = 0,
+    std::string_view targetTriple = {},
+    const std::filesystem::path &sysroot = {});
 } // namespace vix::cli::project::native
 
 #endif

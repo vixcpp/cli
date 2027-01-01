@@ -2021,12 +2021,18 @@ namespace vix::cli::project::native
                                               std::string_view preset, AcquisitionMode mode,
                                               const NativeDevelopmentHooks *hooks,
                                               vix::engine::SanitizerMode diagnosticMode,
-                                              bool failFast, int parallelJobs)
+                                              bool failFast, int parallelJobs,
+                                              std::string_view targetTriple, const fs::path &sysroot)
   {
     // Native test registration belongs to vix.toml for either build backend.
     // Only external CMake projects delegate test execution to CTest.
+    const auto targetPlatform = targetTriple.empty() ? vix::engine::native::native_host_source_platform() :
+        vix::engine::native::native_source_platform_from_compiler_target(targetTriple);
+    if (!targetTriple.empty())
+      if (const auto issue = vix::engine::native::gnu_native_target_capability_issue(targetPlatform, {}, diagnosticMode); !issue.empty())
+        return failure(issue, 2, NativeDevelopmentErrorCode::invalid_test_registration);
     NativeDevelopmentResult sourceError;
-    auto sources = load_native_sources(root, hooks, sourceError);
+    auto sources = load_native_sources(root, hooks, sourceError, &targetPlatform);
     if (!sources)
     {
       if (!sourceError.cancelled) sourceError.code = NativeDevelopmentErrorCode::invalid_test_registration;
@@ -2124,6 +2130,14 @@ namespace vix::cli::project::native
     const bool requiresBuild = std::any_of(selected.begin(), selected.end(), [](const auto *test) {
       return !test->target.empty() || !test->artifactArguments.empty();
     });
+    if (!requiresBuild && (!targetTriple.empty() || !sysroot.empty()))
+      return failure("native test toolchain selection requires target artifacts; host-only commands have no target build", 2,
+          NativeDevelopmentErrorCode::invalid_test_registration);
+    if (!targetTriple.empty() && std::any_of(selected.begin(), selected.end(), [](const auto *test) {
+          return test->kind == NativeTestKind::run && test->runner.empty() && test->command.empty();
+        }))
+      return failure("an explicit native test platform requires a declared host runner; use --platform native for direct host tests", 2,
+          NativeDevelopmentErrorCode::invalid_test_registration);
     if (requiresBuild)
       if (const auto error = native_link_environment_error()) return *error;
 
@@ -2150,6 +2164,10 @@ namespace vix::cli::project::native
     }
     if (requiresBuild && !backend.engine && std::any_of(selected.begin(), selected.end(), [](const auto *test) { return !test->command.empty(); }))
       return failure("test commands require the native Engine backend", 2, NativeDevelopmentErrorCode::invalid_test_registration);
+    if (requiresBuild && !backend.engine && (!targetTriple.empty() || !sysroot.empty()))
+      return failure("native test platform and sysroot selection require the Engine backend", 2,
+          NativeDevelopmentErrorCode::invalid_test_registration);
+    const int buildJobs = failFast ? 1 : parallelJobs;
     std::vector<NativeTestObservation> compileObservations;
     bool compileFailed = false;
     if (std::any_of(selected.begin(), selected.end(), [](const auto *test) {
@@ -2165,8 +2183,8 @@ namespace vix::cli::project::native
       for (const auto *test : selected)
       {
         if (test->kind == NativeTestKind::run) continue;
-        auto checked = build_native_with_engine(root, test->target, 0, preset, diagnosticMode,
-            false, backend, hooks, {}, test);
+        auto checked = build_native_with_engine(root, test->target, buildJobs, preset, diagnosticMode,
+            false, backend, hooks, {}, test, nullptr, targetTriple, sysroot);
         if (checked.cancelled || checked.testObservations.empty()) return checked;
         compileFailed = compileFailed || !checked.success();
         for (auto &item : checked.testObservations) compileObservations.push_back(std::move(item));
@@ -2202,8 +2220,8 @@ namespace vix::cli::project::native
       }
       if (!roots.empty())
       {
-        auto built = build_native_with_engine(root, std::nullopt, 0, preset, diagnosticMode,
-            false, backend, hooks, roots);
+        auto built = build_native_with_engine(root, std::nullopt, buildJobs, preset, diagnosticMode,
+            false, backend, hooks, roots, nullptr, nullptr, targetTriple, sysroot);
         if (built.cancelled) { built.exitCode = 130; return built; }
         if (!built.success()) { built.exitCode = 2; return built; }
         testEnvironment = std::move(built.environment);
@@ -2277,6 +2295,9 @@ namespace vix::cli::project::native
             NativeDevelopmentErrorCode::process_execution_failure);
       if (const auto runtime = runtimeDirectories.find(selected[index]->target); runtime != runtimeDirectories.end())
       {
+        if (!targetTriple.empty() && !runtime->second.empty())
+          return failure("cross test runtime libraries require an explicit target deployment contract; host loader paths cannot carry target libraries", 2,
+              NativeDevelopmentErrorCode::process_execution_failure);
         std::string runtimeIssue;
         if (!vix::engine::native::prepare_native_runtime_environment(command,
             vix::engine::native::native_host_source_platform().operatingSystem, runtime->second, runtimeIssue))

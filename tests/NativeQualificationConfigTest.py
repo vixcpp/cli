@@ -1,6 +1,7 @@
 """Qualification copies reuse the existing native parser and serializer."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -94,6 +95,51 @@ class Configuration(unittest.TestCase):
         path.write_text('format=1\ntargets=[]\n[project]\nname="legacy"\n')
         self.originals[path] = path.read_bytes()
         self.assertIn("require native manifest format 2", self.invoke("member=", expected=1).stderr)
+
+    def test_document_projection_partitions_only_execution_and_retains_test_contracts(self):
+        path = self.root / "member/vix.toml"
+        with path.open("a") as stream:
+            stream.write('[[targets]]\nname="program"\nkind="executable"\nsources=["program.cpp"]\n'
+                         '[[tests]]\nname="compiled"\ntarget="program"\narguments=["literal $HOME"]\n'
+                         'timeout-ms=4321\nexpected-exit-code=7\n'
+                         '[[tests]]\nname="wrapped"\ntarget="program"\nrunner=["existing-runner"]\n')
+        self.originals[path] = path.read_bytes()
+        complete = json.loads(self.invoke("--documents", "member=extra").stdout)
+        self.assertEqual(complete["format"], 1)
+        self.assertEqual({entry["path"] for entry in complete["documents"]},
+                         {"vix.toml", "member/vix.toml", "other/vix.toml"})
+        parsed = {entry["path"]: tomllib.loads(entry["manifest"]) for entry in complete["documents"]}
+        self.assertEqual(parsed["vix.toml"]["workspace"]["members"][0]["features"], ["extra"])
+        for policy, expected in [("compiled", ["compiled"]), ("commands", ["host-check", "wrapped"])]:
+            projected = json.loads(self.invoke("--documents", "--tests=" + policy).stdout)
+            value = next(tomllib.loads(item["manifest"]) for item in projected["documents"]
+                         if item["path"] == "member/vix.toml")
+            self.assertEqual([test["name"] for test in value["tests"]], expected)
+            self.assertEqual(value["targets"], parsed["member/vix.toml"]["targets"])
+            if policy == "compiled":
+                self.assertEqual(value["tests"][0]["timeout-ms"], 4321)
+                self.assertEqual(value["tests"][0]["expected-exit-code"], 7)
+                self.assertEqual(value["tests"][0]["arguments"], ["literal $HOME"])
+
+    def test_projection_policies_are_explicit_and_do_not_execute_tools(self):
+        path = self.root / "member/vix.toml"
+        with path.open("a") as stream:
+            stream.write('[[targets]]\nname="compiled"\nkind="static"\nsources=["absent.cpp"]\n')
+        self.originals[path] = path.read_bytes()
+        data = json.loads(self.invoke("--documents", "--ipo=on").stdout)
+        member = next(tomllib.loads(item["manifest"]) for item in data["documents"] if item["path"] == "member/vix.toml")
+        self.assertTrue(member["targets"][1]["interprocedural-optimization"])
+        self.assertNotIn("interprocedural-optimization", member["targets"][0])
+        for arguments, reason in [
+            (("--documents", "--documents"), "duplicate"),
+            (("--documents", "--tests=other"), "test policy"),
+            (("--documents", "--tests=all", "--tests=commands"), "duplicate"),
+            (("--documents", "--ipo=off", "--ipo=on"), "duplicate"),
+            (("--documents", "--ipo=maybe"), "IPO selection"),
+            (("member=extra", "--tests=compiled"), "require --documents"),
+        ]:
+            with self.subTest(arguments=arguments):
+                self.assertIn(reason, self.invoke(*arguments, expected=1).stderr)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/engine/NativeFeatures.hpp>
 #include <vix/engine/NativeWorkspace.hpp>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -42,11 +43,48 @@ namespace
       std::cout << "Usage: vix-qualification-config WORKSPACE MEMBER=FEATURE[,FEATURE...]...\n"
                    "Print a validated native manifest for an isolated qualification copy.\n"
                    "Selections replace that member's features; MEMBER= disables them.\n"
-                   "Use .=FEATURE for root features. No input files are modified.\n";
+                   "Use .=FEATURE for root features. No input files are modified.\n"
+                   "--documents emits all validated manifests as JSON for an isolated copy.\n"
+                   "--tests=all|compiled|commands partitions execution without changing registrations.\n"
+                   "--ipo=on|off explicitly selects IPO for that qualification copy.\n";
       return 0;
     }
-    if (argc < 3 || argc > 258)
-      throw std::runtime_error("provide a workspace and between 1 and 256 explicit feature selections");
+    if (argc < 3 || argc > 261)
+      throw std::runtime_error("provide a workspace and at most 256 explicit feature selections");
+    bool allDocuments = false;
+    std::string testPolicy{"all"};
+    std::optional<bool> ipo;
+    bool testPolicySeen = false;
+    std::vector<std::string_view> selections;
+    for (int index = 2; index < argc; ++index)
+    {
+      const std::string_view argument{argv[index]};
+      if (argument == "--documents")
+      {
+        if (allDocuments) throw std::runtime_error("duplicate --documents selection");
+        allDocuments = true;
+      }
+      else if (argument.starts_with("--tests="))
+      {
+        if (testPolicySeen) throw std::runtime_error("duplicate test policy");
+        testPolicySeen = true;
+        testPolicy = argument.substr(8);
+        if (testPolicy != "all" && testPolicy != "compiled" && testPolicy != "commands")
+          throw std::runtime_error("test policy must be all, compiled or commands");
+      }
+      else if (argument.starts_with("--ipo="))
+      {
+        if (ipo) throw std::runtime_error("duplicate IPO selection");
+        const auto value = argument.substr(6);
+        if (value != "on" && value != "off") throw std::runtime_error("IPO selection must be on or off");
+        ipo = value == "on";
+      }
+      else selections.push_back(argument);
+    }
+    if (selections.size() > 256 || (!allDocuments && selections.empty()))
+      throw std::runtime_error("provide between 1 and 256 explicit feature selections or --documents");
+    if (!allDocuments && (testPolicySeen || ipo))
+      throw std::runtime_error("test and IPO policies require --documents");
     const std::string_view rootText{argv[1]};
     if (rootText.empty() || rootText.size() > 65536)
       throw std::runtime_error("invalid qualification workspace path");
@@ -57,9 +95,8 @@ namespace
           documents.issues.front().fieldPath + ": " + documents.issues.front().message);
     frontend::NativeProject project{documents.value->front().project};
     std::set<std::string> selected;
-    for (int index = 2; index < argc; ++index)
+    for (const auto binding : selections)
     {
-      const std::string_view binding{argv[index]};
       const auto equals = binding.find('=');
       if (binding.size() > 65536 || equals == 0 || equals == binding.npos || binding.find('=', equals + 1) != binding.npos)
         throw std::runtime_error("feature selection must be MEMBER=FEATURE[,FEATURE...]");
@@ -88,11 +125,48 @@ namespace
         declaration->features = std::move(candidate.enabledFeatures);
       }
     }
-    const auto serialized = frontend::serialize_native_manifest(project);
-    if (!serialized.valid())
-      throw std::runtime_error(serialized.issues.empty() ? "native manifest serialization failed" :
-          serialized.issues.front().message);
-    std::cout << *serialized.text;
+    const auto serialize = [](const frontend::NativeProject &value) {
+      const auto serialized = frontend::serialize_native_manifest(value);
+      if (!serialized.valid())
+        throw std::runtime_error(serialized.issues.empty() ? "native manifest serialization failed" :
+            serialized.issues.front().message);
+      return *serialized.text;
+    };
+    if (allDocuments)
+    {
+      nlohmann::json output{{"format", 1}, {"documents", nlohmann::json::array()}};
+      std::size_t bytes = 0;
+      for (const auto &document : *documents.value)
+      {
+        frontend::NativeProject value{document.member == "." ? project : document.project};
+        if (testPolicy != "all")
+          std::erase_if(value.tests, [&](const auto &test) {
+            const bool command = !test.command.empty() || !test.runner.empty();
+            return testPolicy == "commands" ? !command : command;
+          });
+        if (ipo) for (auto &target : value.targets)
+        {
+          if (target.kind == native::TargetKind::interface_library || native::native_target_is_imported(target)) continue;
+          target.interproceduralOptimization = ipo;
+          target.interproceduralOptimizationProfiles = {};
+        }
+        auto text = serialize(value);
+        constexpr std::size_t limit = 64u * 1024u * 1024u;
+        if (text.size() > limit - bytes) throw std::runtime_error("qualification documents exceed their 64 MiB budget");
+        bytes += text.size();
+        const auto relative = document.member == "." ? std::filesystem::path{"vix.toml"} :
+            document.declaredRoot.lexically_relative(documents.value->front().declaredRoot) / "vix.toml";
+        if (relative.empty() || relative.is_absolute() || std::any_of(relative.begin(), relative.end(),
+              [](const auto &part) { return part == ".."; }))
+          throw std::runtime_error("qualification document escapes its workspace");
+        const auto path = relative.generic_u8string();
+        output["documents"].push_back({{"path", std::string{path.begin(), path.end()}}, {"manifest", std::move(text)}});
+      }
+      const auto text = output.dump();
+      if (text.size() > 128u * 1024u * 1024u) throw std::runtime_error("encoded qualification documents exceed their byte budget");
+      std::cout << text << '\n';
+    }
+    else std::cout << serialize(project);
     if (!std::cout) throw std::runtime_error("unable to write qualification manifest");
     return 0;
   }

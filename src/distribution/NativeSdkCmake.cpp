@@ -95,6 +95,19 @@ namespace vix::cli::distribution
     if (msvc)
       config.append("if(NOT MSVC)\n  message(FATAL_ERROR \"Vix SDK requires a compatible MSVC compiler dialect\")\nendif()\n");
     config.append("include(CMakeFindDependencyMacro)\n");
+    config.append("set(_VIX_NATIVE_SDK_SELECTED)\n");
+    for (const auto &[component, target] : sdk.components)
+    {
+      const auto *contract = p::find_sdk_component(component);
+      const bool optional = component == "TLS" || component == "HTTP" || component == "HTTPS";
+      const auto closure = n::resolve_target_closure(sdk.project.targets, {target}, false);
+      if (!closure.valid()) reject(closure.issues.front());
+      if (optional) config.append("if(" + literal(contract->cmakeComponent) + " IN_LIST Vix_FIND_COMPONENTS)\n");
+      for (const auto &dependency : closure.selected)
+        config.append("list(APPEND _VIX_NATIVE_SDK_SELECTED " + literal(dependency) + ")\n");
+      if (optional) config.append("endif()\n");
+    }
+    config.append("list(REMOVE_DUPLICATES _VIX_NATIVE_SDK_SELECTED)\n");
     targets.append(R"(# Generated compatibility targets; vix.toml owns the native graph.
 function(_vix_native_sdk_property target property value prefix list)
   if(prefix)
@@ -110,17 +123,22 @@ function(_vix_native_sdk_property target property value prefix list)
     set_property(TARGET "${target}" PROPERTY "${property}" "${value}")
   endif()
 endfunction()
+set(_vix_native_new_targets)
 )");
-    bool threads = false;
     std::optional<std::string> crt;
     for (const auto &target : sdk.project.targets)
     {
       if (target.kind != n::TargetKind::interface_library && !n::native_target_is_imported(target))
         reject("compatibility targets must be imported or interface libraries");
       const auto &name = names.at(target.name);
-      targets.append("if(TARGET " + name + ")\n  message(FATAL_ERROR \"Vix SDK target already belongs to another provider\")\nendif()\n");
+      targets.append("if(" + literal(target.name) + " IN_LIST _VIX_NATIVE_SDK_SELECTED)\n"
+          "if(TARGET " + name + ")\nget_target_property(_vix_native_owner " + name + " _VIX_NATIVE_SDK_OWNER)\n"
+          "if(NOT _vix_native_owner STREQUAL _VIX_NATIVE_SDK_IDENTITY)\n"
+          "message(FATAL_ERROR \"Vix SDK target already belongs to another provider\")\nendif()\nelse()\n");
       targets.append("add_library(" + name + (target.kind == n::TargetKind::interface_library ? " INTERFACE" :
           target.kind == n::TargetKind::static_library ? " STATIC" : " SHARED") + " IMPORTED GLOBAL)\n");
+      targets.append("set_property(TARGET " + name + " PROPERTY _VIX_NATIVE_SDK_OWNER \"${_VIX_NATIVE_SDK_IDENTITY}\")\n"
+          "list(APPEND _vix_native_new_targets " + literal(target.name) + ")\n");
       // Imported targets are implicitly system targets in CMake. The native
       // graph's explicit system roots, rather than that default, own this choice.
       property(targets, name, "IMPORTED_NO_SYSTEM", "TRUE", false, false);
@@ -138,10 +156,14 @@ endfunction()
         if (target.language) property(targets, name, "IMPORTED_LINK_INTERFACE_LANGUAGES",
             *target.language == n::NativeLanguage::c ? "C" : "CXX");
       }
+      targets.append("endif()\nendif()\n");
     }
     for (const auto &[alias, original] : aliases)
-      targets.append("if(TARGET " + alias + ")\n  message(FATAL_ERROR \"Vix SDK alias already belongs to another provider\")\nendif()\n"
-          "add_library(" + alias + " ALIAS " + original + ")\n");
+      targets.append("if(TARGET " + original + ")\nif(TARGET " + alias + ")\n"
+          "get_target_property(_vix_native_alias " + alias + " ALIASED_TARGET)\n"
+          "if(NOT _vix_native_alias STREQUAL " + literal(original) + ")\n"
+          "message(FATAL_ERROR \"Vix SDK alias already belongs to another provider\")\nendif()\nelse()\n"
+          "add_library(" + alias + " ALIAS " + original + ")\nendif()\nendif()\n");
     std::map<std::string, std::vector<std::string>> runtimeClosures;
     const auto runtimeLibraries = [&](const std::string &root) -> const std::vector<std::string> & {
       const auto [entry, inserted] = runtimeClosures.try_emplace(root);
@@ -158,6 +180,9 @@ endfunction()
     for (const auto &target : sdk.project.targets)
     {
       const auto &name = names.at(target.name);
+      bool threads = false;
+      targets.append("if(" + literal(target.name) + " IN_LIST _vix_native_new_targets)\n");
+      config.append("if(" + literal(target.name) + " IN_LIST _VIX_NATIVE_SDK_SELECTED)\n");
       for (const auto &include : target.includes)
         if (include.visibility != n::UsageVisibility::private_)
           for (const auto &path : include.paths)
@@ -232,8 +257,10 @@ endfunction()
           link(std::string{n::to_string(requirement.kind)}, requirement.visibility); break;
         }
       }
+      if (threads) config.append("find_dependency(Threads REQUIRED)\n");
+      config.append("endif()\n");
+      targets.append("endif()\n");
     }
-    if (threads) config.append("find_dependency(Threads REQUIRED)\n");
     if (crt)
     {
       config.append("set(Vix_MSVC_RUNTIME_LIBRARY " + literal(*crt) + ")\n"
@@ -272,9 +299,10 @@ endfunction()
         "if(_vix_previous_prefix)\n"
         "  if(NOT _vix_previous_prefix STREQUAL _VIX_NATIVE_SDK_PREFIX OR NOT _vix_previous_identity STREQUAL " + literal(digest) + ")\n"
         "    message(FATAL_ERROR \"Conflicting Vix SDK providers in one CMake build\")\n  endif()\nelse()\n"
-        "  include(\"${CMAKE_CURRENT_LIST_DIR}/VixTargets.cmake\")\n"
         "  set_property(GLOBAL PROPERTY _VIX_NATIVE_SDK_PREFIX \"${_VIX_NATIVE_SDK_PREFIX}\")\n"
-        "  set_property(GLOBAL PROPERTY _VIX_NATIVE_SDK_IDENTITY " + literal(digest) + ")\nendif()\n");
+        "  set_property(GLOBAL PROPERTY _VIX_NATIVE_SDK_IDENTITY " + literal(digest) + ")\nendif()\n"
+        "set(_VIX_NATIVE_SDK_IDENTITY " + literal(digest) + ")\n"
+        "include(\"${CMAKE_CURRENT_LIST_DIR}/VixTargets.cmake\")\n");
     for (const auto &contract : p::sdkComponentContracts)
       config.append("set(Vix_" + std::string{contract.cmakeComponent} + "_FOUND " +
           (sdk.components.contains(std::string{contract.name}) ? "TRUE" : "FALSE") + ")\n");
@@ -306,9 +334,19 @@ endif()
           "set(PACKAGE_VERSION_UNSUITABLE FALSE)\n"
           "if(DEFINED PACKAGE_FIND_VERSION AND NOT PACKAGE_FIND_VERSION STREQUAL \"\")\n"
           "  set(PACKAGE_VERSION_UNSUITABLE TRUE)\nendif()\n");
-    return {std::map<std::string, std::string>{{"lib/cmake/Vix/VixConfig.cmake", std::move(config.value)},
+    std::map<std::string, std::string> files{{"lib/cmake/Vix/VixConfig.cmake", std::move(config.value)},
         {"lib/cmake/Vix/VixTargets.cmake", std::move(targets.value)},
-        {"lib/cmake/Vix/VixConfigVersion.cmake", std::move(versionFile.value)}}, {}};
+        {"lib/cmake/Vix/VixConfigVersion.cmake", std::move(versionFile.value)}};
+    for (const auto &[component, filename] : std::map<std::string, std::string>{{"TLS", "VixTlsTargets.cmake"},
+        {"HTTP", "VixHttpTargets.cmake"}, {"HTTPS", "VixHttpTlsTargets.cmake"}})
+      if (sdk.components.contains(component))
+        files.emplace("lib/cmake/Vix/" + filename,
+            "# Native-generated optional component compatibility entrypoint.\n"
+            "set(_vix_saved_components \"${Vix_FIND_COMPONENTS}\")\n"
+            "list(APPEND Vix_FIND_COMPONENTS " + std::string{p::find_sdk_component(component)->cmakeComponent} + ")\n"
+            "include(\"${CMAKE_CURRENT_LIST_DIR}/VixConfig.cmake\")\n"
+            "set(Vix_FIND_COMPONENTS \"${_vix_saved_components}\")\n");
+    return {std::move(files), {}};
   }
   catch (const std::exception &error)
   { return {{}, Error{ErrorCode::invalid_distribution, error.what()}}; }

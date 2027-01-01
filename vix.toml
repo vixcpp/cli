@@ -3069,6 +3069,15 @@ visibility = "private"
 
 
 [[tests]]
+name = "native-sdk-optional-components"
+target = "release-tool"
+runner = ["python3", "-B", "../../tests/native_sdk_components.py", "--tool"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 240000
+run-serial = true
+skip-exit-code = 77
+
+[[tests]]
 name = "native-package-source-cmake-consumer"
 target = "package-source-tool"
 runner = ["python3", "-B", "../../tests/native_package_cmake_consumer.py", "--tool"]

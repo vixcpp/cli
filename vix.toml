@@ -3041,6 +3041,12 @@ target = "distribution-runtime-tests"
 arguments = ["--verified-byte-input"]
 
 [[tests]]
+name = "distribution-ownership-tests"
+target = "distribution-runtime-tests"
+arguments = ["--ownership"]
+timeout-ms = 30000
+
+[[tests]]
 name = "distribution-installer-transaction-tests"
 target = "distribution-runtime-tests"
 arguments = ["--installer-transactions"]

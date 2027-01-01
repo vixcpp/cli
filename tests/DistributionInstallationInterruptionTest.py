@@ -49,6 +49,12 @@ def main():
                 receipt = tomllib.loads((root / "installation/install.toml").read_text())
                 if receipt["version"] != "2.4.0" or intent.exists():
                     raise RuntimeError(f"{checkpoint}: recovery published incorrect metadata")
+                ownership = tomllib.loads((root / "installation/ownership/2.4.0.toml").read_text())
+                if (ownership["format"] != 1 or ownership["version"] != "2.4.0" or
+                        ownership["installation-root"] != str(root / "installation") or
+                        ownership["host"] != receipt["host"] or
+                        "bin/vix" not in dict(ownership["entries"])):
+                    raise RuntimeError(f"{checkpoint}: recovery did not preserve authenticated ownership")
                 executable = root / "bin/vix"
                 if executable.read_bytes() != b"fixture executable contents":
                     raise RuntimeError(f"{checkpoint}: exposure does not refer to the authenticated release")

@@ -5,6 +5,7 @@
 #include <vix/cli/util/NativePathText.hpp>
 #include <vix/engine/ObjectCache.hpp>
 #include "../src/distribution/InstallationIntent.hpp"
+#include "../src/distribution/InstallationOwnership.hpp"
 
 #include <algorithm>
 #include <array>
@@ -33,6 +34,57 @@ namespace fs = std::filesystem;
 
 namespace
 {
+  int run_installation_ownership_tests()
+  {
+    namespace d = vix::cli::distribution::detail;
+    const auto require = [](bool condition, const char *message)
+    { if (!condition) throw std::runtime_error(message); };
+    const auto root = vix::cli::tests::DistributionTestDirectory{"ownership-model"};
+    fs::create_directories(root.root / "payload/include");
+    std::ofstream(root.root / "payload/include/value.hpp") << "value=41";
+    const auto observation = d::observe_distribution_tree(root.root / "payload");
+    require(observation.valid(), "ownership fixture could not be observed");
+#ifdef _WIN32
+    const std::string host = "x86_64-windows-msvc";
+#else
+    const std::string host = "x86_64-linux-gnu";
+#endif
+    const auto digest = digest_distribution_artifact("fixture archive");
+    require(digest.valid(), "ownership fixture digest failed");
+    d::InstallationOwnership owned{vix::cli::util::native_path_text(root.root), "2.4.0", host,
+        *digest.value, observation.value->entries};
+    const auto bytes = d::serialize_installation_ownership(owned);
+    require(bytes.valid(), "observed content does not satisfy ownership model");
+    const auto parsed = d::parse_installation_ownership(*bytes.value);
+    require(parsed.valid() && *parsed.value == owned, "ownership model lost content or context on roundtrip");
+    require(!d::parse_installation_ownership(*bytes.value + "\nunknown = true\n").valid(), "unknown ownership field accepted");
+    require(!d::parse_installation_ownership("format = 2\n").valid(), "unknown ownership version accepted");
+    require(!d::parse_installation_ownership("format = 1\nentries = [[\"x\", 1]]\n").valid(), "invalid ownership field type accepted");
+    auto invalid = owned; invalid.entries.emplace("../escape", "directory");
+    require(!d::serialize_installation_ownership(invalid).valid(), "escaping ownership path accepted");
+    invalid = owned; invalid.entries.emplace("INCLUDE/value.hpp", invalid.entries.at("include/value.hpp"));
+    require(!d::serialize_installation_ownership(invalid).valid(), "case-colliding or parentless ownership path accepted");
+    invalid = owned; invalid.entries["include"] = "link:outside";
+    require(!d::serialize_installation_ownership(invalid).valid(), "ownership traverses symbolic parent");
+    invalid = owned; invalid.entries["include/value.hpp"] = "file:8:not-a-hash";
+    require(!d::serialize_installation_ownership(invalid).valid(), "invalid content identity accepted");
+    invalid = owned; invalid.archive.value = "not-a-digest";
+    require(!d::serialize_installation_ownership(invalid).valid(), "invalid archive provenance accepted");
+    invalid = owned; invalid.version = "../../user";
+    require(!d::serialize_installation_ownership(invalid).valid(), "escaping ownership version accepted");
+    invalid = owned; invalid.host = "unknown";
+    require(!d::serialize_installation_ownership(invalid).valid(), "unknown ownership platform accepted");
+    const std::string hash(64, 'a');
+    require(d::valid_ownership_identity("file:0:" + hash, true) &&
+        !d::valid_ownership_identity("file:00:" + hash, true) &&
+        !d::valid_ownership_identity("file:268435457:" + hash, true) &&
+        !d::valid_ownership_identity("file:0:" + hash + ":exec:2", false) &&
+        !d::valid_ownership_identity("file:0:" + hash + ":exec:0", true),
+        "ownership identity bounds or platform mode contract is incorrect");
+    std::cout << "Installation ownership strict model, observed content, platform conventions and malformed metadata PASS\n";
+    return 0;
+  }
+
   std::vector<std::uint8_t> hex_bytes(const std::string &text)
   {
     std::vector<std::uint8_t> output(text.size() / 2);
@@ -428,6 +480,14 @@ namespace
       const auto path = root / "bin/vix";
       const auto first = installer.install(root, trust, path, *host.value);
       require(first.valid() && first.value->version == "2.4.0", "first managed installation failed");
+      const auto loadOwnership = [&](std::string_view version) {
+        std::ifstream input(root / "ownership" / (std::string{version} + ".toml"), std::ios::binary);
+        return detail::parse_installation_ownership(std::string{std::istreambuf_iterator<char>{input}, {}});
+      };
+      const auto firstOwnership = loadOwnership("2.4.0");
+      require(firstOwnership.valid() && firstOwnership.value->root == vix::cli::util::native_path_text(root) &&
+          firstOwnership.value->version == "2.4.0" && firstOwnership.value->entries.contains("bin/vix"),
+          "first installation did not publish authenticated deletion ownership");
       const auto again = installer.install(root, trust, path, *host.value);
       require(again.valid() && again.value->version == "2.4.0" && fetcher.calls == 1 && extractor.calls == 1 &&
           activator.activations == 1, "reinstalling the signed current version repeated work");
@@ -441,6 +501,9 @@ namespace
       require(replaced.valid() && replaced.value->version == "2.5.0" && activator.active == "2.5.0" &&
           fs::is_regular_file(root / "versions/2.4.0/bin/vix") && fs::is_regular_file(root / "versions/2.5.0/bin/vix"),
           "official installer did not safely replace the existing managed version");
+      const auto replacedOwnership = loadOwnership("2.5.0");
+      require(replacedOwnership.valid() && replacedOwnership.value->version == "2.5.0" && loadOwnership("2.4.0").valid(),
+          "replacement lost old ownership or did not publish new authenticated ownership");
       source.value = signed_fixture(payload, "current", {}, {2, 6, 0, {}});
       fetcher.bytes = "changed untrusted download";
       const auto corrupt = installer.install(root, trust, path, *host.value);
@@ -850,6 +913,8 @@ int run_unmanaged_exposure_tests()
 
 int main(int argc, char **argv)
 {
+  if (argc == 2 && std::string_view{argv[1]} == "--ownership")
+    return run_installation_ownership_tests();
   if (argc == 2 && std::string_view{argv[1]} == "--installation-paths")
   {
     const auto unicode = vix::cli::util::native_path_from_text("source \xc3\xa9/file with spaces");

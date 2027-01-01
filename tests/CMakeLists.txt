@@ -1564,6 +1564,9 @@ add_test(NAME vix_cli_distribution_runtime_tests
   COMMAND vix_cli_distribution_runtime_tests)
 add_test(NAME vix_cli_distribution_verified_archive_input_tests
   COMMAND vix_cli_distribution_runtime_tests --verified-byte-input)
+add_test(NAME vix_cli_distribution_ownership_tests
+  COMMAND vix_cli_distribution_runtime_tests --ownership)
+set_tests_properties(vix_cli_distribution_ownership_tests PROPERTIES TIMEOUT 30)
 if(Python3_Interpreter_FOUND)
   add_test(NAME vix_cli_distribution_installation_path_tests
     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/DistributionInstallationPathsTest.py"

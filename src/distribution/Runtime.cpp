@@ -4,6 +4,7 @@
 #include "WindowsUserPath.hpp"
 #include "DistributionTreePublication.hpp"
 #include "InstallationIntent.hpp"
+#include "InstallationOwnership.hpp"
 #include "OwnedInstallationTree.hpp"
 #include <vix/cli/util/NativePathText.hpp>
 #include <vix/cli/util/Utf8.hpp>
@@ -451,6 +452,52 @@ namespace vix::cli::distribution
                                "\"\nchannel = \"stable\"\nsequence = 0\n\n[[artifact]]\nid = \"x\"\nhost = \"x86_64-linux-gnu\"\nlocation = \"https://invalid\"\narchive = \"tar.gz\"\ndigest = \"sha256:0000000000000000000000000000000000000000000000000000000000000000\"\n";
       const auto manifest = parse_release_manifest(text);
       return manifest.valid() ? std::optional{manifest.value->version} : std::nullopt;
+    }
+
+    // Call only after signature/archive verification and successful promotion
+    // (including byte-for-byte authenticated reuse), under InstallationLock.
+    Result<Unit> publish_version_ownership(const fs::path &root, const std::string &version,
+        const HostPlatform &host, const DistributionArtifactDigest &archive)
+    {
+      const auto observed = detail::observe_distribution_tree(root / "versions" / version);
+      if (!observed.valid()) return {{}, observed.error};
+      const detail::InstallationOwnership owned{util::native_path_text(root), version, host.canonical(),
+          archive, observed.value->entries};
+      const auto serialized = detail::serialize_installation_ownership(owned);
+      if (!serialized.valid()) return {{}, serialized.error};
+      const auto directory = root / "ownership";
+      std::error_code error;
+      const auto status = fs::symlink_status(directory, error);
+      if (error && error != std::errc::no_such_file_or_directory)
+        return {{}, fail(ErrorCode::invalid_receipt, "installation ownership directory could not be inspected")};
+      if (!fs::exists(status))
+      {
+        error.clear();
+        fs::create_directory(directory, error);
+        if (error) return {{}, fail(ErrorCode::staging_failed, "installation ownership directory could not be created")};
+      }
+      if (!ordinary_directory(directory))
+        return {{}, fail(ErrorCode::invalid_receipt, "installation ownership directory is aliased or invalid")};
+      const auto path = directory / (version + ".toml");
+      const auto previousStatus = fs::symlink_status(path, error);
+      if (error && error != std::errc::no_such_file_or_directory)
+        return {{}, fail(ErrorCode::invalid_receipt, "installation ownership metadata could not be inspected")};
+      if (fs::exists(previousStatus))
+      {
+        const auto bytes = read_install_receipt_bytes(path, detail::maximum_installation_ownership_bytes);
+        if (!bytes.valid()) return {{}, bytes.error};
+        const auto previous = detail::parse_installation_ownership(*bytes.value);
+        if (!previous.valid() || *previous.value != owned)
+          return {{}, fail(ErrorCode::invalid_receipt, "existing installation ownership differs from the authenticated version")};
+        return {Unit{}, {}};
+      }
+      const auto temporary = retire_installation_metadata(directory / (version + ".toml.next"));
+      if (!temporary.valid()) return temporary;
+      // Observations cannot certify content replaced while metadata was prepared.
+      vix::engine::InputFingerprintSession fresh;
+      if (!detail::distribution_tree_observations_match(*observed.value, fresh))
+        return {{}, fail(ErrorCode::invalid_distribution, "installation content changed before ownership publication")};
+      return publish_installation_metadata(path, *serialized.value);
     }
   }
 
@@ -1029,6 +1076,8 @@ namespace vix::cli::distribution
       return {{}, promoted.error};
     }
     RemoveTreeOnExit versionCleanup{layout.value->versionRoot, *promoted.value};
+    const auto ownership = publish_version_ownership(installationRoot, version, host, artifactIt->digest);
+    if (!ownership.valid()) return {{}, ownership.error};
     const InstallReceipt receipt{1, "current", manifest.version, host, channel, InstallKind::managed, {}, rootText};
     const auto activated = activator_.activate(version);
     if (!activated.valid())
@@ -1498,6 +1547,8 @@ namespace vix::cli::distribution
     const auto promoted = promote_release_tree(*extracted.value, layout.value->versionRoot);
     if (!promoted.valid()) return {{}, promoted.error};
     RemoveTreeOnExit versionCleanup{layout.value->versionRoot, *promoted.value};
+    const auto ownership = publish_version_ownership(root, newVersion, host, plan.value->artifact->digest);
+    if (!ownership.valid()) return {{}, ownership.error};
     auto activated = activator_.activate(newVersion);
     if (!activated.valid())
     {

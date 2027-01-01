@@ -799,7 +799,10 @@ namespace
         ++nativeBuildCalls;
         CHECK(location.root == nativeProject.location->root);
         CHECK(target == buildTarget && jobs == 3 && preset == "dev");
-        return NativeDevelopmentResult{1, "synthetic structured build failure"};
+        NativeDevelopmentResult result;
+        result.exitCode = 1;
+        result.diagnostic = "synthetic structured build failure";
+        return result;
       });
     if (!buildRoute) ++historicalCalls;
     CHECK(buildRoute && buildRoute->code == NativeDevelopmentErrorCode::project_error);
@@ -815,7 +818,10 @@ namespace
         CHECK(preset == "dev");
         requestedTarget = target;
         receivedArguments = arguments;
-        return NativeDevelopmentResult{1, "synthetic structured run failure"};
+        NativeDevelopmentResult result;
+        result.exitCode = 1;
+        result.diagnostic = "synthetic structured run failure";
+        return result;
       });
     if (!runRoute) ++historicalCalls;
     CHECK(runRoute && runRoute->code == NativeDevelopmentErrorCode::project_error);
@@ -835,7 +841,10 @@ namespace
         CHECK(location.root == nativeProject.location->root);
         CHECK(receivedTest == testName && !listOnly);
         CHECK(receivedCtestArguments == ctestArguments && pattern == "smoke.*" && preset == "dev");
-        return NativeDevelopmentResult{1, "synthetic structured test failure"};
+        NativeDevelopmentResult result;
+        result.exitCode = 1;
+        result.diagnostic = "synthetic structured test failure";
+        return result;
       });
     if (!testRoute) ++historicalCalls;
     CHECK(testRoute && testRoute->code == NativeDevelopmentErrorCode::project_error);

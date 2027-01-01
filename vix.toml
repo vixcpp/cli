@@ -2912,7 +2912,7 @@ environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 [[tests]]
 name = "argument-diagnostics-workflow"
 target = "cli"
-runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/ArgumentDiagnosticsTest.cmake", "--executable-variable", "VIX_BIN"]
+runner = ["python3", "-B", "tests/ArgumentDiagnosticsTest.py"]
 arguments = []
 run-serial = true
 environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
@@ -2941,17 +2941,13 @@ timeout-ms = 180000
 
 [[tests]]
 name = "diagnostic-presentation-boundary-workflow"
-target = "cli"
-runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/DiagnosticPresentationBoundary.cmake", "--executable-variable", "VIX_BIN"]
-arguments = ["--input", "CLI_SOURCE_DIR=.", "--input", "ENGINE_SOURCE_DIR=../engine"]
+command = ["python3", "-B", "tests/DiagnosticArchitectureTest.py", "--section", "boundary"]
 run-serial = true
 environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 
 [[tests]]
 name = "diagnostic-catalog-coverage-workflow"
-target = "cli"
-runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/DiagnosticCatalogCoverage.cmake", "--executable-variable", "VIX_BIN"]
-arguments = ["--input", "CLI_SOURCE_DIR=.", "--input", "ENGINE_SOURCE_DIR=../engine"]
+command = ["python3", "-B", "tests/DiagnosticArchitectureTest.py", "--section", "catalog"]
 run-serial = true
 environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 

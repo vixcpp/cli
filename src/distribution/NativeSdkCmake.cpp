@@ -8,6 +8,7 @@
 #include <vix/engine/NativeTargetResolution.hpp>
 #include <vix/engine/NativeValidation.hpp>
 #include <vix/engine/detail/PortableOutputPath.hpp>
+#include "NativeCmakeText.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -19,31 +20,8 @@ namespace vix::cli::distribution
   {
     [[noreturn]] void reject(std::string message)
     { throw std::runtime_error("native SDK CMake projection: " + std::move(message)); }
-    struct Text
-    {
-      std::string value;
-      void append(std::string_view text)
-      {
-        constexpr std::size_t limit = 32u * 1024u * 1024u;
-        if (text.size() > limit - value.size()) reject("metadata exceeds its 32 MiB budget");
-        value += text;
-      }
-    };
-    // Bracket arguments prevent configure-time variable/command interpretation.
-    // Values later placed in list properties also need literal generator and
-    // list escaping; generated control expressions never pass through this path.
-    std::string literal(std::string_view value)
-    {
-      if (value.size() > 65536 || value.find('\0') != value.npos ||
-          value.find_first_of("\r\n") != value.npos) reject("metadata scalar is excessive or contains a control line");
-      for (unsigned width = 0; width != 16; ++width)
-      {
-        const std::string equals(width, '=');
-        if (value.find("]" + equals + "]") == value.npos)
-          return "[" + equals + "[" + std::string{value} + "]" + equals + "]";
-      }
-      reject("metadata scalar exceeds its bracket-escaping budget");
-    }
+    using cmake_detail::Text;
+    using cmake_detail::literal;
     void relative_path(std::string_view value)
     {
       if (value.size() > 4096 || n::detail::portable_output_path_issue(value))
@@ -55,17 +33,7 @@ namespace vix::cli::distribution
       text.append("_vix_native_sdk_property(" + target + " " + std::string{name} + " " + literal(value) +
           (prefix ? " TRUE" : " FALSE") + (list ? " TRUE)\n" : " FALSE)\n"));
     }
-    std::string runtime_name(n::NativeMsvcRuntime value)
-    {
-      switch (value)
-      {
-      case n::NativeMsvcRuntime::dynamic: return "MultiThreadedDLL";
-      case n::NativeMsvcRuntime::dynamic_debug: return "MultiThreadedDebugDLL";
-      case n::NativeMsvcRuntime::static_: return "MultiThreaded";
-      case n::NativeMsvcRuntime::static_debug: return "MultiThreadedDebug";
-      }
-      reject("unknown MSVC runtime requirement");
-    }
+    using cmake_detail::runtime_name;
   }
 
   Result<std::map<std::string, std::string>> project_native_sdk_cmake(

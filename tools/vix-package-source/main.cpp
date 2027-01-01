@@ -1,4 +1,5 @@
 #include "NativePackageSourceProjection.hpp"
+#include "NativePackageCmake.hpp"
 #include <algorithm>
 #include <iostream>
 #include <set>
@@ -43,12 +44,13 @@ try
   if (argc == 2 && std::string_view{argv[1]} == "--help")
   {
     std::cout << "Usage: vix-package-source WORKSPACE CONTRACT --export SOURCE=TARGET "
-                 "[--external SOURCE=ALIAS/EXPORT ...]\n"
+                 "[--external SOURCE=ALIAS/EXPORT ...] "
+                 "[--cmake-export TARGET=ALIAS ...] [--cmake-import ALIAS/EXPORT=TARGET ...]\n"
                  "Prepare source-package metadata with the existing Engine graph and manifest contracts.\n"
                  "JSON output is preparation metadata; absolute source locators must not enter published content.\n";
     return 0;
   }
-  if (argc < 5 || argc > 1030 || (argc - 3) % 2 != 0)
+  if (argc < 5 || argc > 2054 || (argc - 3) % 2 != 0)
     throw std::runtime_error("expected workspace, package contract and explicit source target bindings; use --help");
   const auto parsed = p::parse_package_contract_file(path(argv[2]));
   if (!parsed.valid())
@@ -61,6 +63,7 @@ try
   if (!contractValidation.valid())
     throw std::runtime_error(contractValidation.issues.front().message);
   p::detail::NativePackageSourceRequest request;
+  std::map<std::string, std::string> cmakeExports, cmakeImports;
   request.name = identity->identity.publisher + "-" + identity->identity.name;
   for (int index = 3; index < argc; index += 2)
   {
@@ -80,6 +83,16 @@ try
       if (!request.externalTargets.emplace(source, p::detail::NativePackageExternalSource{*requirement, exported})
                .second)
         throw std::runtime_error("duplicate external source binding");
+    }
+    else if (std::string_view{argv[index]} == "--cmake-export")
+    {
+      if (!cmakeExports.emplace(source, destination).second)
+        throw std::runtime_error("duplicate CMake export binding");
+    }
+    else if (std::string_view{argv[index]} == "--cmake-import")
+    {
+      if (!cmakeImports.emplace(source, destination).second)
+        throw std::runtime_error("duplicate CMake import binding");
     }
     else
       throw std::runtime_error("unknown source package preparation argument");
@@ -170,7 +183,7 @@ try
                      registry->version);
       dependencies[requirement.alias]["exact"] = std::holds_alternative<p::ExactVersion>(registry->version);
     }
-  std::cout << nlohmann::json{{"format", 1},
+  nlohmann::json metadata{{"format", 1},
                               {"package",
                                {{"registry", identity->identity.registry},
                                 {"publisher", identity->identity.publisher},
@@ -182,9 +195,19 @@ try
                               {"owners", std::move(owners)},
                               {"sources", std::move(sources)},
                               {"include_directories", std::move(includeDirectories)},
-                              {"workspace_manifest_sha256", root->manifestIdentity}}
-                   .dump(2)
-            << '\n';
+                              {"workspace_manifest_sha256", root->manifestIdentity}};
+  if (!cmakeExports.empty())
+  {
+    std::set<std::string> exported;
+    for (const auto &[name, alias] : cmakeExports) { (void)alias; exported.insert(name); }
+    if (exported != selected)
+      throw std::runtime_error("CMake export bindings must match the declared public native exports");
+    const auto compatibility = p::detail::project_native_package_cmake(projection.project, cmakeExports, cmakeImports);
+    metadata["cmake"] = {{"targets", compatibility.targets}, {"requirements", compatibility.requirements},
+                          {"installed_aliases", compatibility.installedAliases}, {"languages", compatibility.languages}};
+  }
+  else if (!cmakeImports.empty()) throw std::runtime_error("CMake imports require explicit source export bindings");
+  std::cout << metadata.dump(2) << '\n';
   return 0;
 }
 catch (const std::exception &error)

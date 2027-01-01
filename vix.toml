@@ -3020,10 +3020,9 @@ name = "qualification-config"
 kind = "executable"
 default-build = false
 output-name = "vix-qualification-config"
-sources = ["tools/vix-qualification-config/main.cpp", "src/project/native/TomlParser.cpp"]
+sources = ["tools/vix-qualification-config/main.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp", "src/project/native/CanonicalHash.cpp"]
 includes = { private = ["include"] }
 compile = { private = { warnings = "strict", warnings-as-errors = true } }
-uses = { private = ["distribution-model"] }
 
 [[targets.local-uses]]
 member = "engine"
@@ -3039,11 +3038,27 @@ timeout-ms = 30000
 
 # Maintainer-only source-package metadata preparation; not a distribution tool.
 [[targets]]
+name = "native-package-cmake-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/NativePackageCmakeTests.cpp", "tools/vix-package-source/NativePackageCmake.cpp"]
+compile = { private = { assertions = true, warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-package-cmake-tests"
+target = "native-package-cmake-tests"
+
+[[targets]]
 name = "package-source-tool"
 kind = "executable"
 default-build = false
 output-name = "vix-package-source"
-sources = ["tools/vix-package-source/main.cpp", "tools/vix-package-source/NativePackageSourceProjection.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/ProjectLockState.cpp", "src/project/native/Lockfile.cpp"]
+sources = ["tools/vix-package-source/main.cpp", "tools/vix-package-source/NativePackageSourceProjection.cpp", "tools/vix-package-source/NativePackageCmake.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/ProjectLockState.cpp", "src/project/native/Lockfile.cpp"]
 includes = { private = ["include"] }
 compile = { private = { warnings = "strict", warnings-as-errors = true } }
 
@@ -3052,6 +3067,16 @@ member = "engine"
 target = "engine"
 visibility = "private"
 
+
+[[tests]]
+name = "native-package-source-cmake-consumer"
+target = "package-source-tool"
+runner = ["python3", "-B", "../../tests/native_package_cmake_consumer.py", "--tool"]
+when = { os = ["linux", "windows", "macos"] }
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 240000
+run-serial = true
+skip-exit-code = 77
 
 [[tests]]
 name = "native-package-source-preparation-test"

@@ -236,6 +236,7 @@ target_link_libraries(vix_release_tool PRIVATE vix::engine vix::env)
 # Maintainer-only metadata preparation. This target is not installed with Vix.
 add_executable(vix_package_source_tool EXCLUDE_FROM_ALL
   tools/vix-package-source/main.cpp
+  tools/vix-package-source/NativePackageCmake.cpp
   tools/vix-package-source/NativePackageSourceProjection.cpp
   src/project/native/TomlParser.cpp
   src/project/native/Validation.cpp

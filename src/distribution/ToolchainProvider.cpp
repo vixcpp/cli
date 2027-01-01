@@ -2,6 +2,9 @@
 #include <vix/cli/util/NativePathText.hpp>
 #include <algorithm>
 #include <set>
+#if defined(__linux__)
+#include <unistd.h>
+#endif
 
 namespace vix::cli::distribution
 {
@@ -119,5 +122,56 @@ namespace vix::cli::distribution
   catch (const std::exception &)
   {
     return {{}, Error{ErrorCode::invalid_value, "toolchain provider inputs could not be inspected"}};
+  }
+
+  Result<vix::engine::process::Observation> execute_toolchain_provider(const ToolchainProviderPlan &plan,
+      ToolchainProviderPermission permission, vix::engine::process::ObservationOptions options)
+  try
+  {
+    using Observation = vix::engine::process::Observation;
+    const auto reject = [](std::string message) -> Result<Observation>
+    { return {{}, Error{ErrorCode::invalid_value, std::move(message)}}; };
+    if (permission != ToolchainProviderPermission::approved && permission != ToolchainProviderPermission::approved_with_elevation)
+      return reject("toolchain provider execution requires explicit approval");
+    const auto host = detect_host_platform();
+    if (!host.valid() || *host.value != plan.host) return reject("toolchain provider can execute only for the observed native host");
+    ToolchainProviderRequest request;
+    request.host = plan.host; request.missing = plan.components; request.workingDirectory = plan.command.workingDirectory;
+    if (!plan.command.inheritEnvironment)
+      request.environment = vix::engine::native::NativeToolchainEnvironment{plan.command.environment};
+    else if (!plan.command.environment.empty()) return reject("toolchain provider plan has unexpected environment overrides");
+    if (plan.provider == "linux.apt") request.linuxFamily = LinuxPackageFamily::debian;
+    else if (plan.provider == "linux.dnf") request.linuxFamily = LinuxPackageFamily::fedora;
+    else if (plan.provider == "linux.pacman") request.linuxFamily = LinuxPackageFamily::arch;
+    else if (plan.provider == "linux.zypper") request.linuxFamily = LinuxPackageFamily::suse;
+    const auto current = plan_toolchain_provider(request);
+    if (!current.valid() || current.value->catalog != plan.catalog || current.value->provider != plan.provider ||
+        current.value->command.argv != plan.command.argv || current.value->components != plan.components ||
+        current.value->requiresPrivileges != plan.requiresPrivileges || current.value->vendorInteraction != plan.vendorInteraction)
+      return reject("toolchain provider plan changed or no longer matches its approved catalogue policy");
+    if (options.stopRequested && options.stopRequested->load())
+    {
+      Observation cancelled; cancelled.interrupted = true;
+      cancelled.errorMessage = "toolchain provisioning was cancelled before provider invocation";
+      return {std::move(cancelled), {}};
+    }
+    auto command = current.value->command;
+#if defined(__linux__)
+    if (plan.requiresPrivileges && ::geteuid() != 0)
+    {
+      if (permission != ToolchainProviderPermission::approved_with_elevation)
+        return reject("system toolchain provisioning requires separately approved administrator privileges");
+      const auto sudo = vix::engine::native::resolve_native_executable("sudo", request.workingDirectory,
+          request.environment ? &*request.environment : nullptr);
+      if (!sudo) return reject("approved noninteractive privilege elevation is unavailable");
+      command.argv.insert(command.argv.begin(), {util::native_path_text(*sudo), "-n", "--"});
+    }
+#endif
+    if (!options.inheritOutput && !options.standardInput) options.standardInput = std::string_view{};
+    return {vix::engine::process::observe(command, options), {}};
+  }
+  catch (const std::exception &)
+  {
+    return {{}, Error{ErrorCode::invalid_value, "approved toolchain provider could not be invoked"}};
   }
 }

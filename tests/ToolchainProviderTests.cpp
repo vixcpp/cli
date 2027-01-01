@@ -2,9 +2,11 @@
 #include <vix/cli/util/NativePathText.hpp>
 #include "DistributionTestDirectory.hpp"
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace d = vix::cli::distribution;
 namespace fs = std::filesystem;
@@ -17,11 +19,23 @@ namespace
 int main(int argc, char **argv)
 try
 {
+  if (vix::engine::native::native_environment_value(nullptr, "VIX_PROVIDER_TEST_CHILD") == "1")
+  {
+    const auto marker = vix::engine::native::native_environment_value(nullptr, "VIX_PROVIDER_TEST_MARKER");
+    require(marker.has_value(), "provider fixture child has no marker");
+    std::ofstream file{vix::cli::util::native_path_from_text(*marker)}; file << "fixture only"; file.close();
+    require(file.good(), "provider fixture marker could not be written");
+    std::cout << "controlled provider fixture\n";
+    if (vix::engine::native::native_environment_value(nullptr, "VIX_PROVIDER_TEST_WAIT") == "1")
+      std::this_thread::sleep_for(std::chrono::seconds{30});
+    if (vix::engine::native::native_environment_value(nullptr, "VIX_PROVIDER_TEST_SUCCESS") == "1") return 0;
+    return 23;
+  }
   require(argc == 1, "invalid provider test arguments");
   vix::cli::tests::DistributionTestDirectory fixture{"toolchain-provider"};
   const auto tools = fixture.root / "provider tools é"; fs::create_directory(tools);
   const auto self = fs::absolute(vix::cli::util::native_path_from_text(argv[0]));
-  for (const auto *name : {"apt-get", "dnf", "pacman", "zypper", "winget", "xcode-select"})
+  for (const auto *name : {"apt-get", "dnf", "pacman", "zypper", "winget", "xcode-select", "sudo"})
   {
     fs::path output = tools / name;
 #ifdef _WIN32
@@ -86,7 +100,60 @@ try
   require(!d::plan_toolchain_provider(request).valid(), "ambiguous provider working directory was accepted");
   require(std::distance(fs::directory_iterator(fixture.root), fs::directory_iterator{}) == 1,
       "data-only planning unexpectedly created execution state");
-  std::cout << "Approved provider plans, literal arguments, missing-component policy and no execution: PASS\n";
+  const auto native = d::detect_host_platform(); require(native.valid(), "cannot observe provider invocation host");
+  request.host = *native.value; request.workingDirectory = fixture.root;
+  request.linuxFamily = request.host.operatingSystem == "linux" ? std::optional{d::LinuxPackageFamily::debian} : std::nullopt;
+#ifdef _WIN32
+  constexpr const char *pathSeparator = ";";
+#else
+  constexpr const char *pathSeparator = ":";
+#endif
+  request.environment->variables.front().second = vix::cli::util::native_path_text(tools) + pathSeparator +
+      vix::cli::util::native_path_text(self.parent_path());
+  const auto marker = fixture.root / "provider-executed";
+  request.environment->variables.emplace_back("VIX_PROVIDER_TEST_CHILD", "1");
+  request.environment->variables.emplace_back("VIX_PROVIDER_TEST_MARKER", vix::cli::util::native_path_text(marker));
+  plan = d::plan_toolchain_provider(request); require(plan.valid(), "cannot prepare controlled native provider invocation");
+  auto execution = d::execute_toolchain_provider(*plan.value, d::ToolchainProviderPermission::denied);
+  require(!execution.valid() && !fs::exists(marker), "provider ran without approval");
+  auto changed = *plan.value; changed.command.argv.push_back("unapproved-change");
+  execution = d::execute_toolchain_provider(changed, d::ToolchainProviderPermission::approved_with_elevation);
+  require(!execution.valid() && !fs::exists(marker), "changed provider arguments were executed");
+  std::atomic<bool> cancelled{true}; vix::engine::process::ObservationOptions options;
+  options.stopRequested = &cancelled;
+  execution = d::execute_toolchain_provider(*plan.value, d::ToolchainProviderPermission::approved_with_elevation, options);
+  require(execution.valid() && execution.value->interrupted && !execution.value->started && !fs::exists(marker),
+      "pre-cancelled provisioning invoked a provider");
+  options.stopRequested = nullptr; options.timeout = std::chrono::seconds{10};
+  execution = d::execute_toolchain_provider(*plan.value, d::ToolchainProviderPermission::approved_with_elevation, options);
+  require(execution.valid() && execution.value->started && execution.value->exitCode == 23 && fs::exists(marker),
+      "controlled provider failure was lost or incorrectly certified as successful provisioning");
+  fs::remove(marker);
+  request.environment->variables.emplace_back("VIX_PROVIDER_TEST_WAIT", "1");
+  plan = d::plan_toolchain_provider(request); require(plan.valid(), "cannot prepare waiting provider fixture");
+  cancelled.store(false); options.stopRequested = &cancelled; options.timeout = std::chrono::seconds{5};
+  {
+    std::jthread interrupter{[&] {
+      for (unsigned attempt = 0; attempt < 200 && !fs::exists(marker); ++attempt)
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+      cancelled.store(true);
+    }};
+    execution = d::execute_toolchain_provider(*plan.value, d::ToolchainProviderPermission::approved_with_elevation, options);
+  }
+  require(execution.valid() && execution.value->started && execution.value->interrupted && fs::exists(marker),
+      "active provider cancellation did not preserve process evidence");
+  fs::remove(marker); options.stopRequested = nullptr; options.timeout = std::chrono::seconds{1};
+  execution = d::execute_toolchain_provider(*plan.value, d::ToolchainProviderPermission::approved_with_elevation, options);
+  require(execution.valid() && execution.value->started && execution.value->timedOut && fs::exists(marker),
+      "provider time limit was not observed");
+  fs::remove(marker); request.environment->variables.pop_back();
+  request.environment->variables.emplace_back("VIX_PROVIDER_TEST_SUCCESS", "1");
+  plan = d::plan_toolchain_provider(request); require(plan.valid(), "provider could not resume after interruption");
+  execution = d::execute_toolchain_provider(*plan.value, d::ToolchainProviderPermission::approved_with_elevation, options);
+  require(execution.valid() && execution.value->started && execution.value->exitCode == 0 && !execution.value->interrupted &&
+      !execution.value->timedOut && fs::exists(marker), "provider retry reused a stale failure or cancellation");
+  require(!vix::engine::native::native_environment_value(nullptr, "VIX_PROVIDER_TEST_CHILD"), "provider mutated its parent environment");
+  std::cout << "Approved provider plans, approval, cancellation, timeout, failure and retry: PASS\n";
 }
 catch (const std::exception &error)
 {

@@ -34,5 +34,15 @@ namespace vix::cli::distribution
   // tools or certifies readiness. Provider licences, permissions and transaction
   // behavior remain the vendor's responsibility. No foreign SDK is requested.
   [[nodiscard]] Result<ToolchainProviderPlan> plan_toolchain_provider(const ToolchainProviderRequest &request);
+
+  enum class ToolchainProviderPermission { denied, approved, approved_with_elevation };
+  // Revalidate the catalogue plan before invoking the native-host provider.
+  // Linux elevation, when approved, uses noninteractive sudo and never reads a
+  // password. Vendor UI and external package transactions remain vendor-owned;
+  // interruption cannot promise their rollback. A returned observation is
+  // process evidence only: even exit zero requires a fresh readiness probe.
+  [[nodiscard]] Result<vix::engine::process::Observation> execute_toolchain_provider(
+      const ToolchainProviderPlan &plan, ToolchainProviderPermission permission,
+      vix::engine::process::ObservationOptions options = {});
 }
 #endif

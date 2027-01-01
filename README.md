@@ -354,6 +354,11 @@ privileges or vendor interaction. Planning does not execute an installer,
 grant consent or prove development readiness. Microsoft plans request individual
 components from the [Build Tools catalog](https://learn.microsoft.com/en-us/visualstudio/install/workload-component-id-vs-build-tools?view=vs-2022)
 without selecting recommended CMake or full IDE workloads.
+Explicit provider execution revalidates the plan and requires approval;
+Linux elevation additionally requires approval and uses noninteractive sudo.
+The returned process observation preserves failure, cancellation and timeout.
+It never certifies readiness or promises rollback of a vendor transaction;
+the environment must be validated again afterwards.
 
 Native qualification registrations preserve the existing compiler, package,
 publication and frontend fixtures. Python runners require Python 3.11 or newer

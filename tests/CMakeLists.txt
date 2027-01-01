@@ -1742,6 +1742,15 @@ add_test(NAME vix_cli_diagnostic_catalog_coverage
     -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../../engine
     -P ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticCatalogCoverage.cmake)
 
+add_executable(vix_cli_development_readiness_tests DevelopmentReadinessTests.cpp ../src/distribution/DevelopmentReadiness.cpp)
+target_include_directories(vix_cli_development_readiness_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(vix_cli_development_readiness_tests PRIVATE vix::engine)
+target_compile_definitions(vix_cli_development_readiness_tests PRIVATE
+  VIX_CLI_TEST_COMPILER="${CMAKE_CXX_COMPILER}" VIX_CLI_TEST_C_COMPILER="${CMAKE_C_COMPILER}")
+add_test(NAME vix_cli_development_readiness_tests COMMAND vix_cli_development_readiness_tests)
+set_tests_properties(vix_cli_development_readiness_tests PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+  ENVIRONMENT "CXXFLAGS=;CFLAGS=;CPPFLAGS=;LDFLAGS=;CPATH=;C_INCLUDE_PATH=;CPLUS_INCLUDE_PATH=")
+
 add_executable(vix_cli_installer_provisioning_header_tests InstallerProvisioningHeaderTests.cpp)
 target_include_directories(vix_cli_installer_provisioning_header_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 target_link_libraries(vix_cli_installer_provisioning_header_tests PRIVATE vix::engine)

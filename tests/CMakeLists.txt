@@ -1748,7 +1748,8 @@ target_link_libraries(vix_cli_development_readiness_tests PRIVATE vix::engine)
 target_compile_definitions(vix_cli_development_readiness_tests PRIVATE
   VIX_CLI_TEST_COMPILER="${CMAKE_CXX_COMPILER}" VIX_CLI_TEST_C_COMPILER="${CMAKE_C_COMPILER}")
 add_test(NAME vix_cli_development_readiness_tests COMMAND vix_cli_development_readiness_tests)
-set_tests_properties(vix_cli_development_readiness_tests PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+add_test(NAME vix_cli_development_readiness_concurrency_tests COMMAND vix_cli_development_readiness_tests --concurrent)
+set_tests_properties(vix_cli_development_readiness_tests vix_cli_development_readiness_concurrency_tests PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
   ENVIRONMENT "CXXFLAGS=;CFLAGS=;CPPFLAGS=;LDFLAGS=;CPATH=;C_INCLUDE_PATH=;CPLUS_INCLUDE_PATH=")
 
 add_executable(vix_cli_installer_provisioning_header_tests InstallerProvisioningHeaderTests.cpp)

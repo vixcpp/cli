@@ -1772,6 +1772,14 @@ timeout-ms = 120000
 run-serial = true
 environment = { CXXFLAGS = "", CFLAGS = "", CPPFLAGS = "", LDFLAGS = "", CPATH = "", C_INCLUDE_PATH = "", CPLUS_INCLUDE_PATH = "" }
 
+[[tests]]
+name = "development-readiness-concurrency-tests"
+target = "development-readiness-tests"
+arguments = ["--concurrent"]
+timeout-ms = 120000
+run-serial = true
+environment = { CXXFLAGS = "", CFLAGS = "", CPPFLAGS = "", LDFLAGS = "", CPATH = "", C_INCLUDE_PATH = "", CPLUS_INCLUDE_PATH = "" }
+
 [[targets]]
 name = "installer-provisioning-header-tests"
 kind = "executable"

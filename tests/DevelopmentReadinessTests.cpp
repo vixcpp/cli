@@ -3,8 +3,10 @@
 #include "DistributionTestDirectory.hpp"
 #include <atomic>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 namespace fs = std::filesystem;
 namespace d = vix::cli::distribution;
@@ -14,7 +16,7 @@ namespace
   { if (!condition) throw std::runtime_error(message); }
 }
 
-int main()
+int main(int argc, char **argv)
 try
 {
   vix::cli::tests::DistributionTestDirectory fixture{"development-readiness"};
@@ -28,6 +30,19 @@ try
   request.scratchParent = fixture.root;
   request.compiler = VIX_CLI_TEST_COMPILER;
   request.cCompiler = VIX_CLI_TEST_C_COMPILER;
+  if (argc == 2 && std::string_view{argv[1]} == "--concurrent")
+  {
+    auto first = std::async(std::launch::async, [&] { return d::inspect_development_readiness(request); });
+    auto second = std::async(std::launch::async, [&] { return d::inspect_development_readiness(request); });
+    const auto a = first.get(), b = second.get();
+    if (!a.executed || !b.executed) std::cerr << a.issue << '\n' << b.issue << '\n';
+    require(a.executed && b.executed && !a.sdkVerified && !b.sdkVerified,
+        "independent concurrent readiness operations failed or invented SDK readiness");
+    intact();
+    std::cout << "Concurrent Engine readiness probes preserve independent ownership: PASS\n";
+    return 0;
+  }
+  require(argc == 1, "invalid development readiness test arguments");
   auto result = d::inspect_development_readiness(request);
   if (!result.executed) std::cerr << result.issue << '\n';
   require(result.compiledCAndCxx && result.archived && result.linked && result.executed,

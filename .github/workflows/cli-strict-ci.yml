@@ -1,1003 +1,250 @@
 name: CLI Strict CI
-
-on:
+'on':
   push:
     branches:
-      - main
-      - master
-      - dev
-      - release/**
-      - maintenance/**
-      - integration/**
+    - main
+    - master
+    - dev
+    - release/**
+    - maintenance/**
+    - integration/**
     paths:
-      - ".github/workflows/cli-strict-ci.yml"
-      - "CMakeLists.txt"
-      - "cmake/**"
-      - "include/**"
-      - "src/**"
-      - "tests/**"
-      - "main.cpp"
-      - "docs/**"
-      - "scripts/**"
-      - "README.md"
-      - "README_REPL.md"
-      - "CHANGELOG.md"
-      - "CONTRIBUTING.md"
-
+    - .github/workflows/cli-strict-ci.yml
+    - CMakeLists.txt
+    - cmake/**
+    - include/**
+    - src/**
+    - tests/**
+    - main.cpp
+    - docs/**
+    - scripts/**
+    - README.md
+    - README_REPL.md
+    - CHANGELOG.md
+    - CONTRIBUTING.md
+    - vix.toml
   pull_request:
     branches:
-      - main
-      - master
-      - dev
-      - release/**
-      - maintenance/**
-      - integration/**
+    - main
+    - master
+    - dev
+    - release/**
+    - maintenance/**
+    - integration/**
     paths:
-      - ".github/workflows/cli-strict-ci.yml"
-      - "CMakeLists.txt"
-      - "cmake/**"
-      - "include/**"
-      - "src/**"
-      - "tests/**"
-      - "main.cpp"
-      - "docs/**"
-      - "scripts/**"
-      - "README.md"
-      - "README_REPL.md"
-      - "CHANGELOG.md"
-      - "CONTRIBUTING.md"
-
-  workflow_dispatch:
-
+    - .github/workflows/cli-strict-ci.yml
+    - CMakeLists.txt
+    - cmake/**
+    - include/**
+    - src/**
+    - tests/**
+    - main.cpp
+    - docs/**
+    - scripts/**
+    - README.md
+    - README_REPL.md
+    - CHANGELOG.md
+    - CONTRIBUTING.md
+    - vix.toml
+  workflow_dispatch: null
 permissions:
   contents: read
-
 concurrency:
   group: cli-strict-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-
 env:
   BUILD_JOBS: 2
-  VIX_DEPENDENCY_ARTIFACT: cli-sibling-dependencies
-  VIX_DEPENDENCY_ARCHIVE: vix-cli-dependencies.tar.gz
-  DEPS: >
-    build-essential
-    cmake
-    ninja-build
-    clang
-    llvm
-    lld
-    g++
-    cppcheck
-    clang-tidy
-    valgrind
-    pkg-config
-    git
-    curl
-    ca-certificates
-    nlohmann-json3-dev
-    libspdlog-dev
-    libfmt-dev
-    libssl-dev
-    zlib1g-dev
-    sqlite3
-    libsqlite3-dev
-
 jobs:
   prepare-dependencies:
     name: Prepare sibling dependencies
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-
-    steps:
-      - name: Checkout CLI repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install preparation dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends git ca-certificates
-
-      - name: Fetch validated sibling graph
-        shell: bash
-        run: bash scripts/ci-prepare-siblings.sh fetch
-
-      - name: Verify mandatory CLI graph
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-           REQUIRED_MODULES=(
-            error
-            path
-            fs
-            io
-            log
-            env
-            os
-            process
-            utils
-            json
-            async
-            core
-            reply
-            template
-            net
-            requests
-            crypto
-            sync
-            cache
-            p2p
-            time
-            agent
-            engine
-            note
-          )
-
-          for module in "${REQUIRED_MODULES[@]}"; do
-            test -f "$GITHUB_WORKSPACE/../${module}/CMakeLists.txt"
-          done
-
-          test -f "$GITHUB_WORKSPACE/../async/third_party/asio/include/asio.hpp"
-          test -f "$GITHUB_WORKSPACE/../p2p/third_party/asio/include/asio.hpp"
-
-          test -d "$GITHUB_WORKSPACE/../engine/include"
-          test -d "$GITHUB_WORKSPACE/../time/include"
-          test -d "$GITHUB_WORKSPACE/../agent/include"
-          test -f "$GITHUB_WORKSPACE/../agent/include/vix/ai/agent/AgentRuntime.hpp"
-          test -d "$GITHUB_WORKSPACE/../process/include"
-          test -d "$GITHUB_WORKSPACE/../reply/include"
-          test -d "$GITHUB_WORKSPACE/../requests/include"
-          test -d "$GITHUB_WORKSPACE/../note/include"
-
-      - name: Create dependency archive
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          : > "$GITHUB_WORKSPACE/dependency-revisions.txt"
-          for module in error path fs io log env os process utils json async core reply template net requests crypto sync cache p2p time agent engine note; do
-            printf '%s %s\n' "$module" "$(git -C "$GITHUB_WORKSPACE/../$module" rev-parse HEAD)" \
-              | tee -a "$GITHUB_WORKSPACE/dependency-revisions.txt"
-          done
-
-          tar \
-            --exclude='*/.git' \
-            --exclude='*/build' \
-            --exclude='*/build-*' \
-            --exclude='*/build_*' \
-            -czf "$GITHUB_WORKSPACE/${VIX_DEPENDENCY_ARCHIVE}" \
-            -C "$GITHUB_WORKSPACE/.." \
-            error \
-            path \
-            fs \
-            io \
-            log \
-            env \
-            os \
-            process \
-            utils \
-            json \
-            async \
-            core \
-            reply \
-            template \
-            net \
-            requests \
-            crypto \
-            sync \
-            cache \
-            p2p \
-            time \
-            agent \
-            engine \
-            note
-
-          test -s "$GITHUB_WORKSPACE/${VIX_DEPENDENCY_ARCHIVE}"
-          tar -tzf "$GITHUB_WORKSPACE/${VIX_DEPENDENCY_ARCHIVE}" \
-            | grep -F 'engine/CMakeLists.txt'
-
-          tar -tzf "$GITHUB_WORKSPACE/${VIX_DEPENDENCY_ARCHIVE}" \
-            | grep -F 'agent/include/vix/ai/agent/AgentRuntime.hpp'
-
-          tar -tzf "$GITHUB_WORKSPACE/${VIX_DEPENDENCY_ARCHIVE}" \
-            | grep -F 'time/CMakeLists.txt'
-
-      - name: Upload dependency archive
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.VIX_DEPENDENCY_ARTIFACT }}
-          path: |
-            ${{ env.VIX_DEPENDENCY_ARCHIVE }}
-            dependency-revisions.txt
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-
+    uses: vixcpp/vix/.github/workflows/native-module-qualification.yml@next
+    with:
+      member: cli
+      identity: prepare-dependencies
+      mode: prepare
+      runner: ubuntu-24.04
+      matrix-json: '{}'
+      policies-json: '[{"targets":["cli::cli"],"tests":false,"examples":false}]'
+      timeout-minutes: 25
+      native-sdk: false
+      full-cli-contracts: false
   build:
     name: Build (${{ matrix.compiler }} / ${{ matrix.build_type }})
     needs: prepare-dependencies
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-
     strategy:
       fail-fast: false
       matrix:
         include:
-          - compiler: gcc
-            build_type: Debug
-            test_suite: "OFF"
-
-          - compiler: gcc
-            build_type: Release
-            test_suite: "OFF"
-
-          - compiler: clang
-            build_type: Debug
-            test_suite: "OFF"
-
-          - compiler: clang
-            build_type: Release
-            test_suite: "OFF"
-
-    steps:
-      - name: Checkout CLI repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install system dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends $DEPS
-
-
-      - name: Download sibling dependencies
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.VIX_DEPENDENCY_ARTIFACT }}
-          path: .ci-dependencies
-
-      - name: Restore sibling dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          tar -xzf \
-            ".ci-dependencies/${VIX_DEPENDENCY_ARCHIVE}" \
-            -C "$GITHUB_WORKSPACE/.."
-
-          test -f ../engine/CMakeLists.txt
-          test -f ../process/CMakeLists.txt
-          test -f ../reply/CMakeLists.txt
-          test -f ../requests/CMakeLists.txt
-          test -f ../note/CMakeLists.txt
-          grep -v "^#" scripts/ci-sibling-revisions.txt | sed "/^$/d" | sort > expected-revisions.txt
-          sort .ci-dependencies/dependency-revisions.txt > actual-revisions.txt
-          cmp expected-revisions.txt actual-revisions.txt
-
-      - name: Select compiler
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          if [ "${{ matrix.compiler }}" = "clang" ]; then
-            echo "CC=clang" >> "$GITHUB_ENV"
-            echo "CXX=clang++" >> "$GITHUB_ENV"
-          else
-            echo "CC=gcc" >> "$GITHUB_ENV"
-            echo "CXX=g++" >> "$GITHUB_ENV"
-          fi
-
-      - name: Configure CLI
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-            -DVIX_ENABLE_LTO=OFF \
-            -DVIX_CLI_BUILD_TESTS=${{ matrix.test_suite }} \
-            -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_CORE_WITH_OPENSSL=OFF \
-            -DVIX_CORE_WITH_TEMPLATE=AUTO \
-            -DVIX_CORE_WITH_UI=OFF \
-            -DVIX_CORE_ENABLE_INSTALL=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF
-
-      - name: Build CLI
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cmake --build build --target vix_cli -j"${BUILD_JOBS}" 2>&1 | tee build.log
-
-      - name: Reject CLI compiler warnings
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          CLI_ROOT="$(realpath "$GITHUB_WORKSPACE")"
-
-          WARNINGS="$(
-            grep -F "${CLI_ROOT}/" build.log \
-              | grep -E '/(include|src)/.*warning:|/main\.cpp:.*warning:' \
-              || true
-          )"
-
-          if [ -n "$WARNINGS" ]; then
-            echo "$WARNINGS"
-            echo "::error::CLI sources produced compiler warnings."
-            exit 1
-          fi
-
-          echo "No compiler warnings found in CLI sources."
-
-      - name: Verify CLI binary
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          test -x build/vix
-          ls -l build/vix
-          ./build/vix --version
-
-      - name: Upload build diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cli-build-${{ matrix.compiler }}-${{ matrix.build_type }}-logs
-          path: |
-            build.log
-            build/CMakeCache.txt
-            build/CMakeFiles/CMakeConfigureLog.yaml
-          if-no-files-found: warn
-          retention-days: 14
-
+        - compiler: gcc
+          build_type: Debug
+          test_suite: 'OFF'
+        - compiler: gcc
+          build_type: Release
+          test_suite: 'OFF'
+        - compiler: clang
+          build_type: Debug
+          test_suite: 'OFF'
+        - compiler: clang
+          build_type: Release
+          test_suite: 'OFF'
+    uses: vixcpp/vix/.github/workflows/native-module-qualification.yml@next
+    with:
+      member: cli
+      identity: build
+      mode: build
+      runner: ubuntu-24.04
+      matrix-json: ${{ toJSON(matrix) }}
+      policies-json: '[{"targets":["cli::cli"],"tests":false,"examples":false}]'
+      timeout-minutes: 50
+      native-sdk: false
+      full-cli-contracts: false
   full-root-regressions:
     name: Complete CLI contracts in Vix root
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    steps:
-      - name: Checkout current CLI
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Checkout Vix integration root and pinned modules
-        uses: actions/checkout@v4
-        with:
-          repository: vixcpp/vix
-          ref: next
-          submodules: recursive
-          path: vix-root
-          persist-credentials: false
-      - name: Use the CLI commit under test
-        shell: bash
-        run: |
-          set -euxo pipefail
-          git -C vix-root/modules/cli fetch --no-tags origin "$GITHUB_SHA"
-          git -C vix-root/modules/cli checkout --detach "$GITHUB_SHA"
-          test "$(git -C vix-root/modules/cli rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Install full Toolchain test dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          for source in /etc/apt/sources.list.d/*microsoft*; do
-            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
-          done
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $DEPS libbrotli-dev libcurl4-openssl-dev
-      - name: Stage the matching native SDK
-        shell: bash
-        run: |
-          set -euxo pipefail
-          cmake -S vix-root -B vix-root/sdk-build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DVIX_BUILD_TESTS=OFF \
-            -DVIX_BUILD_EXAMPLES=OFF \
-            -DVIX_ENABLE_INSTALL=ON
-          cmake --build vix-root/sdk-build --target vix_canonical_architecture -j"${BUILD_JOBS}"
-          cmake --install vix-root/sdk-build --prefix "$GITHUB_WORKSPACE/vix-root/.ci-sdk"
-          sdk_prefix="$GITHUB_WORKSPACE/vix-root/.ci-sdk"
-          test -f "$sdk_prefix/include/vix/Print.hpp"
-          # The CLI consumes a verified native SDK usage record. Stage the
-          # runner's OpenSSL development files inside this disposable SDK so
-          # the record names real files in the selected prefix.
-          openssl_libdir="$(pkg-config --variable=libdir openssl)"
-          openssl_includedir="$(pkg-config --variable=includedir openssl)"
-          test -f "$openssl_libdir/libssl.so.3"
-          test -f "$openssl_libdir/libcrypto.so.3"
-          mkdir -p "$sdk_prefix/lib"
-          cp -a "$openssl_includedir/openssl" "$sdk_prefix/include/"
-          cp -L "$openssl_libdir/libssl.so" "$openssl_libdir/libssl.so.3" \
-            "$openssl_libdir/libcrypto.so" "$openssl_libdir/libcrypto.so.3" "$sdk_prefix/lib/"
-          python3 vix-root/cmake/GenerateNativeSdkUsage.py \
-            --prefix "$sdk_prefix" --sdk-build vix-root/sdk-build \
-            --distribution "$(git -C vix-root rev-parse HEAD)" \
-            --output "$sdk_prefix/share/vix/native-sdk-usage.json"
-          python3 vix-root/cmake/GenerateNativeSdkUsage.py \
-            --prefix "$sdk_prefix" --sdk-build vix-root/sdk-build \
-            --distribution "$(git -C vix-root rev-parse HEAD)" \
-            --output "$sdk_prefix/share/vix/native-sdk-usage.json" --verify
-          echo "VIX_SELECTED_SDK_PREFIX=$GITHUB_WORKSPACE/vix-root/.ci-sdk" >> "$GITHUB_ENV"
-          echo "CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/vix-root/.ci-sdk" >> "$GITHUB_ENV"
-      - name: Build complete CLI regression suite
-        shell: bash
-        run: |
-          set -euxo pipefail
-          cmake -S vix-root/modules/cli -B vix-root/cli-build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DVIX_CLI_BUILD_TESTS=ON \
-            -DVIX_REQUESTS_BUILD_TESTS=OFF \
-            -DVIX_REQUESTS_BUILD_EXAMPLES=OFF \
-            -DVIX_CORE_WITH_UI=OFF \
-            -DVIX_CORE_FETCH_UI=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF
-          cmake --build vix-root/cli-build -j"${BUILD_JOBS}"
-      - name: Run every registered CLI regression
-        shell: bash
-        run: |
-          set -euxo pipefail
-          ctest --test-dir vix-root/cli-build --show-only | tee cli-tests.txt
-          grep -Fq 'vix_cli_all_contracts' cli-tests.txt
-          ctest --test-dir vix-root/cli-build --output-on-failure --parallel 1 --timeout 240
-      - name: Build and check instrumented diagnostics
-        shell: bash
-        env:
-          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: |
-          set -euxo pipefail
-          cmake -S vix-root/modules/cli -B vix-root/cli-sanitizer -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DVIX_CLI_BUILD_TESTS=ON \
-            -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_CORE_WITH_OPENSSL=OFF \
-            -DVIX_CORE_WITH_UI=OFF \
-            '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' \
-            '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined'
-          cmake --build vix-root/cli-sanitizer -j"${BUILD_JOBS}"
-          ctest --test-dir vix-root/cli-sanitizer --output-on-failure \
-            -R '^vix_cli_diagnostic_foundations_tests$'
-
+    uses: vixcpp/vix/.github/workflows/native-module-qualification.yml@next
+    with:
+      member: cli
+      identity: full-root-regressions
+      mode: build
+      runner: ubuntu-24.04
+      matrix-json: '{}'
+      policies-json: '[{"targets":["cli::cli"],"tests":true,"examples":false,"build_type":"Debug"},{"targets":["cli::cli"],"tests":true,"build_type":"Debug","mode":"sanitized","test_patterns":["cli::diagnostic-foundations-tests"]}]'
+      timeout-minutes: 150
+      native-sdk: true
+      full-cli-contracts: true
   sanitizer:
     name: ASan and UBSan regression checks
     needs: prepare-dependencies
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install system dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          for source in /etc/apt/sources.list.d/*microsoft*; do
-            if [ -f "$source" ]; then sudo mv "$source" "$RUNNER_TEMP/$(basename "$source")"; fi
-          done
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $DEPS
-      - uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.VIX_DEPENDENCY_ARTIFACT }}
-          path: .ci-dependencies
-      - name: Restore sibling dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          tar -xzf ".ci-dependencies/${VIX_DEPENDENCY_ARCHIVE}" -C "$GITHUB_WORKSPACE/.."
-          test -f ../engine/CMakeLists.txt
-      - name: Configure instrumented CLI
-        shell: bash
-        run: |
-          set -euxo pipefail
-          cmake -S . -B build-sanitizer -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DVIX_CLI_BUILD_TESTS=ON \
-            -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_CORE_WITH_OPENSSL=OFF \
-            -DVIX_CORE_WITH_UI=OFF \
-            '-DCMAKE_CXX_FLAGS=-fsanitize=address,undefined -fno-omit-frame-pointer' \
-            '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined'
-      - name: Build instrumented CLI and tests
-        shell: bash
-        run: cmake --build build-sanitizer -j"${BUILD_JOBS}"
-      - name: Run instrumented diagnostic and package regressions
-        shell: bash
-        env:
-          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
-          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        run: |
-          ctest --test-dir build-sanitizer --output-on-failure -j"${BUILD_JOBS}" \
-            -R 'vix_cli_(sanitizer_evidence|native_resolver|native_package_command_runtime|native_registry_|registry_reference_authority)'
-
+    uses: vixcpp/vix/.github/workflows/native-module-qualification.yml@next
+    with:
+      member: cli
+      identity: sanitizer
+      mode: sanitized
+      runner: ubuntu-24.04
+      matrix-json: '{}'
+      policies-json: '[{"targets":["cli::cli"],"tests":true,"examples":false,"build_type":"Debug","test_patterns":["cli::sanitizer-evidence-tests","cli::native-resolver-tests","cli::native-package-command-runtime-tests","cli::native-registry-","cli::registry-reference-authority-unit"]}]'
+      timeout-minutes: 60
+      native-sdk: false
+      full-cli-contracts: false
+      environment-json: '{"ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1", "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=1"}'
   runtime-smoke:
     name: Runtime smoke checks
     needs: prepare-dependencies
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-
-    steps:
-      - name: Checkout CLI repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install system dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends $DEPS
-
-      - name: Download sibling dependencies
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.VIX_DEPENDENCY_ARTIFACT }}
-          path: .ci-dependencies
-
-      - name: Restore sibling dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          tar -xzf ".ci-dependencies/${VIX_DEPENDENCY_ARCHIVE}" -C "$GITHUB_WORKSPACE/.."
-          test -f ../engine/CMakeLists.txt
-
-      - name: Configure runtime build
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cmake -S . -B build-runtime -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DVIX_ENABLE_LTO=OFF \
-            -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_CORE_WITH_OPENSSL=OFF \
-            -DVIX_CORE_WITH_TEMPLATE=AUTO \
-            -DVIX_CORE_WITH_UI=OFF \
-            -DVIX_CORE_ENABLE_INSTALL=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF
-
-      - name: Build runtime CLI
-        shell: bash
-        run: |
-          set -euxo pipefail
-          cmake --build build-runtime --target vix_cli -j"${BUILD_JOBS}"
-          test -x build-runtime/vix
-
-      - name: Run CLI smoke checks
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          timeout 20s ./build-runtime/vix --version \
-            | tee vix-version.log
-
-          timeout 20s ./build-runtime/vix --help \
-            | tee vix-help.log
-
-          timeout 20s ./build-runtime/vix upgrade --help \
-            | tee vix-upgrade-help.log
-
-          grep -qi "vix" vix-help.log
-          grep -qi "upgrade" vix-upgrade-help.log
-
-      - name: Upload runtime diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cli-runtime-smoke-logs
-          path: |
-            vix-*.log
-            build-runtime/CMakeCache.txt
-            build-runtime/CMakeFiles/CMakeConfigureLog.yaml
-          if-no-files-found: warn
-          retention-days: 14
-
+    uses: vixcpp/vix/.github/workflows/native-module-qualification.yml@next
+    with:
+      member: cli
+      identity: runtime-smoke
+      mode: build
+      runner: ubuntu-24.04
+      matrix-json: '{}'
+      policies-json: '[{"targets":["cli::cli"],"tests":false,"examples":true,"smoke_examples":true}]'
+      timeout-minutes: 40
+      native-sdk: false
+      full-cli-contracts: false
   static-analysis:
     name: Static analysis
     needs: prepare-dependencies
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-
-    steps:
-      - name: Checkout CLI repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install system dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends $DEPS
-
-      - name: Download sibling dependencies
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.VIX_DEPENDENCY_ARTIFACT }}
-          path: .ci-dependencies
-
-      - name: Restore sibling dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          tar -xzf ".ci-dependencies/${VIX_DEPENDENCY_ARCHIVE}" -C "$GITHUB_WORKSPACE/.."
-          test -f ../engine/CMakeLists.txt
-
-      - name: Select Clang
-        shell: bash
-        run: |
-          echo "CC=clang" >> "$GITHUB_ENV"
-          echo "CXX=clang++" >> "$GITHUB_ENV"
-
-      - name: Configure analysis build
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cmake -S . -B build-analysis -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-            -DVIX_ENABLE_LTO=OFF \
-            -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_CORE_WITH_OPENSSL=OFF \
-            -DVIX_CORE_WITH_TEMPLATE=AUTO \
-            -DVIX_CORE_WITH_UI=OFF \
-            -DVIX_CORE_ENABLE_INSTALL=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF
-
-      - name: Build analysis target
-        shell: bash
-        run: |
-          set -euxo pipefail
-          cmake --build build-analysis --target vix_cli -j"${BUILD_JOBS}"
-
-      - name: Run clang-tidy on CLI sources
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mapfile -d '' CLI_SOURCES < <(
-            find src \
-              -type f \
-              -name '*.cpp' \
-              -print0
-          )
-
-          if [ "${#CLI_SOURCES[@]}" -eq 0 ]; then
-            echo "::error::No CLI source files found."
-            exit 1
-          fi
-
-          clang-tidy \
-            -p build-analysis \
-            "${CLI_SOURCES[@]}"
-
-      - name: Run blocking cppcheck checks
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cppcheck \
-            --enable=warning,portability \
-            --std=c++20 \
-            --error-exitcode=2 \
-            --suppress=missingIncludeSystem \
-            --suppress=syntaxError \
-            --suppress=toomanyconfigs \
-            --inline-suppr \
-            include/ \
-            src/
-
-      - name: Report cppcheck additional findings
-        shell: bash
-        continue-on-error: true
-        run: |
-          set -uxo pipefail
-
-          cppcheck \
-            --enable=performance,style \
-            --std=c++20 \
-            --inconclusive \
-            --suppress=missingIncludeSystem \
-            --suppress=syntaxError \
-            --suppress=toomanyconfigs \
-            --inline-suppr \
-            include/ \
-            src/
-
-      - name: Upload analysis diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cli-static-analysis-logs
-          path: |
-            build-analysis/compile_commands.json
-            build-analysis/CMakeCache.txt
-            build-analysis/CMakeFiles/CMakeConfigureLog.yaml
-          if-no-files-found: warn
-          retention-days: 14
-
+    uses: vixcpp/vix/.github/workflows/native-module-qualification.yml@next
+    with:
+      member: cli
+      identity: static-analysis
+      mode: analysis
+      runner: ubuntu-24.04
+      matrix-json: '{}'
+      policies-json: '[{"targets":["cli::cli"],"tests":false,"examples":false,"build_type":"Debug"}]'
+      timeout-minutes: 60
+      native-sdk: false
+      full-cli-contracts: false
   valgrind:
     name: Valgrind checks
     needs: prepare-dependencies
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-
-    steps:
-      - name: Checkout CLI repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install system dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends $DEPS
-
-      - name: Download sibling dependencies
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.VIX_DEPENDENCY_ARTIFACT }}
-          path: .ci-dependencies
-
-      - name: Restore sibling dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          tar -xzf ".ci-dependencies/${VIX_DEPENDENCY_ARCHIVE}" -C "$GITHUB_WORKSPACE/.."
-          test -f ../engine/CMakeLists.txt
-
-      - name: Configure Valgrind build
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cmake -S . -B build-valgrind -G Ninja \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DVIX_ENABLE_LTO=OFF \
-            -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_CORE_WITH_OPENSSL=OFF \
-            -DVIX_CORE_WITH_TEMPLATE=AUTO \
-            -DVIX_CORE_WITH_UI=OFF \
-            -DVIX_CORE_ENABLE_INSTALL=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF
-
-      - name: Build Valgrind target
-        shell: bash
-        run: |
-          set -euxo pipefail
-          cmake --build build-valgrind --target vix_cli -j"${BUILD_JOBS}"
-          test -x build-valgrind/vix
-
-      - name: Run Valgrind on CLI help
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          timeout 60s \
-            valgrind \
-              --leak-check=full \
-              --show-leak-kinds=definite,indirect \
-              --errors-for-leak-kinds=definite,indirect \
-              --track-origins=yes \
-              --error-exitcode=99 \
-              ./build-valgrind/vix --help \
-              2>&1 \
-              | tee valgrind.log
-
-      - name: Upload Valgrind diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cli-valgrind-logs
-          path: |
-            valgrind.log
-            build-valgrind/CMakeCache.txt
-            build-valgrind/CMakeFiles/CMakeConfigureLog.yaml
-          if-no-files-found: warn
-          retention-days: 14
-
+    uses: vixcpp/vix/.github/workflows/native-module-qualification.yml@next
+    with:
+      member: cli
+      identity: valgrind
+      mode: valgrind
+      runner: ubuntu-24.04
+      matrix-json: '{}'
+      policies-json: '[{"targets":["cli::cli"],"tests":false,"examples":true,"build_type":"Debug","smoke_examples":true}]'
+      timeout-minutes: 60
+      native-sdk: false
+      full-cli-contracts: false
   standalone-install:
     name: Standalone install check
     needs: prepare-dependencies
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-
-    steps:
-      - name: Checkout CLI repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install system dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends $DEPS
-
-      - name: Download sibling dependencies
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.VIX_DEPENDENCY_ARTIFACT }}
-          path: .ci-dependencies
-
-      - name: Restore sibling dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          tar -xzf ".ci-dependencies/${VIX_DEPENDENCY_ARCHIVE}" -C "$GITHUB_WORKSPACE/.."
-          test -f ../engine/CMakeLists.txt
-
-      - name: Configure installable CLI
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cmake -S . -B build-install -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DVIX_ENABLE_LTO=OFF \
-            -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_CORE_WITH_OPENSSL=OFF \
-            -DVIX_CORE_WITH_TEMPLATE=AUTO \
-            -DVIX_CORE_WITH_UI=OFF \
-            -DVIX_CORE_ENABLE_INSTALL=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF \
-            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/.ci-install"
-
-      - name: Build installable CLI
-        shell: bash
-        run: |
-          set -euxo pipefail
-          cmake --build build-install --target vix_cli -j"${BUILD_JOBS}"
-
-      - name: Install CLI
-        shell: bash
-        run: |
-          set -euxo pipefail
-          cmake --install build-install
-
-      - name: Verify installed CLI
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          find .ci-install -maxdepth 8 -type f | sort
-          test -x .ci-install/bin/vix
-
-          .ci-install/bin/vix --version
-          .ci-install/bin/vix --help > installed-help.log
-          grep -qi "vix" installed-help.log
-
-      - name: Upload installation diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cli-install-logs
-          path: |
-            installed-help.log
-            build-install/CMakeCache.txt
-            build-install/CMakeFiles/CMakeConfigureLog.yaml
-            .ci-install/**
-          if-no-files-found: warn
-          retention-days: 14
-
+    uses: vixcpp/vix/.github/workflows/native-module-qualification.yml@next
+    with:
+      member: cli
+      identity: standalone-install
+      mode: package
+      runner: ubuntu-24.04
+      matrix-json: '{}'
+      policies-json: '[{"targets":["cli::cli"],"tests":false,"examples":true,"build_type":"Release","smoke_examples":true}]'
+      timeout-minutes: 45
+      native-sdk: true
+      full-cli-contracts: false
   configuration-coverage:
     name: Configuration (${{ matrix.name }})
     needs: prepare-dependencies
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: debug
-            build_type: Debug
-            lto: "OFF"
-
-          - name: release
-            build_type: Release
-            lto: "OFF"
-
-          - name: release-lto
-            build_type: Release
-            lto: "ON"
-
-    steps:
-      - name: Checkout CLI repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install system dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update
-          sudo timeout 10m apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y --no-install-recommends $DEPS
-
-      - name: Download sibling dependencies
-        uses: actions/download-artifact@v4
-        with:
-          name: ${{ env.VIX_DEPENDENCY_ARTIFACT }}
-          path: .ci-dependencies
-
-      - name: Restore sibling dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          tar -xzf ".ci-dependencies/${VIX_DEPENDENCY_ARCHIVE}" -C "$GITHUB_WORKSPACE/.."
-          test -f ../engine/CMakeLists.txt
-
-      - name: Configure CLI variant
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          cmake -S . -B build-config -G Ninja \
-            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
-            -DVIX_ENABLE_LTO=${{ matrix.lto }} \
-            -DVIX_CLI_BUILD_TESTS=OFF \
-            -DVIX_ENGINE_BUILD_TESTS=OFF \
-            -DVIX_CORE_WITH_OPENSSL=OFF \
-            -DVIX_CORE_WITH_TEMPLATE=AUTO \
-            -DVIX_CORE_WITH_UI=OFF \
-            -DVIX_CORE_ENABLE_INSTALL=OFF \
-            -DVIX_CORE_WITH_MYSQL=OFF
-
-      - name: Build CLI variant
-        shell: bash
-        run: |
-          set -euxo pipefail
-          cmake --build build-config --target vix_cli -j"${BUILD_JOBS}"
-          test -x build-config/vix
-          ./build-config/vix --version
-
+        - name: debug
+          build_type: Debug
+          lto: 'OFF'
+        - name: release
+          build_type: Release
+          lto: 'OFF'
+        - name: release-lto
+          build_type: Release
+          lto: 'ON'
+    uses: vixcpp/vix/.github/workflows/native-module-qualification.yml@next
+    with:
+      member: cli
+      identity: configuration-coverage
+      mode: build
+      runner: ubuntu-24.04
+      matrix-json: ${{ toJSON(matrix) }}
+      policies-json: '[{"targets":["cli::cli"],"tests":false,"examples":false}]'
+      timeout-minutes: 50
+      native-sdk: false
+      full-cli-contracts: false
   summary:
     name: CLI Strict CI Summary
     needs:
-      - prepare-dependencies
-      - build
-      - full-root-regressions
-      - sanitizer
-      - runtime-smoke
-      - static-analysis
-      - valgrind
-      - standalone-install
-      - configuration-coverage
+    - prepare-dependencies
+    - build
+    - full-root-regressions
+    - sanitizer
+    - runtime-smoke
+    - static-analysis
+    - valgrind
+    - standalone-install
+    - configuration-coverage
     runs-on: ubuntu-24.04
-
     steps:
-      - name: Print summary
-        shell: bash
-        run: |
-          echo "CLI strict CI completed successfully."
-          echo "- Mandatory sibling graph, including vix::engine"
-          echo "- GCC and Clang Debug/Release builds"
-          echo "- Compiler warning enforcement on CLI sources"
-          echo "- ASan and UBSan diagnostic and package regressions"
-          echo "- Current CLI regression suite (Engine, packages, Registry and diagnostics)"
-          echo "- Runtime command smoke checks"
-          echo "- clang-tidy and cppcheck"
-          echo "- Valgrind definite/indirect leak checks"
-          echo "- Standalone binary installation"
-          echo "- Debug, Release, and Release LTO coverage"
+    - name: Print summary
+      shell: bash
+      run: 'echo "CLI strict CI completed successfully."
+
+        echo "- Mandatory sibling graph, including vix::engine"
+
+        echo "- GCC and Clang Debug/Release builds"
+
+        echo "- Compiler warning enforcement on CLI sources"
+
+        echo "- ASan and UBSan diagnostic and package regressions"
+
+        echo "- Current CLI regression suite (Engine, packages, Registry and diagnostics)"
+
+        echo "- Runtime command smoke checks"
+
+        echo "- clang-tidy and cppcheck"
+
+        echo "- Valgrind definite/indirect leak checks"
+
+        echo "- Standalone binary installation"
+
+        echo "- Debug, Release, and Release LTO coverage"
+
+        '

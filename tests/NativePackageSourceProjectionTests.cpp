@@ -125,6 +125,18 @@ int foundation(void);
   const auto loaded = n::load_native_workspace(root);
   require(loaded.valid(), loaded.issues.empty() ? "cannot resolve source workspace" : loaded.issues.front().message);
   const auto &workspace = *loaded.value;
+  d::NativePackageSourceRequest compatibility;
+  compatibility.name = "external-source";
+  compatibility.targets.emplace("library::core", "core");
+  compatibility.externalCmakeTargets.emplace("foundation::foundation", "Provider::Foundation");
+  require(!d::project_native_package_sources(workspace, compatibility).valid(),
+      "a CMake provider boundary must not bypass Registry source requirements");
+  compatibility.compatibilityOnly = true;
+  const auto externalSource = d::project_native_package_sources(workspace, compatibility);
+  require(externalSource.valid() && externalSource.compatibilityOnly && externalSource.manifest.empty() &&
+      externalSource.project.packages.empty() && externalSource.externalCmakeTargets.size() == 1 &&
+      externalSource.owners.size() == 1 && externalSource.owners.contains(root / "library with spaces"),
+      "explicit external compatibility must preserve source ownership without inventing a Registry provider or native publication");
   d::NativePackageSourceRequest request;
   request.name = "source-package";
   request.targets.emplace("app", "app");
@@ -266,6 +278,18 @@ project-target="core"
   const auto help = invoke({"--help"});
   require(help.started && help.exitCode == 0 && help.stdoutEvidence.find("Usage:") != std::string::npos,
           "standalone source metadata tool help is unavailable");
+  const auto compatible = invoke({"--cmake-workspace", utf8(root), "--name", "fixture_source", "--version", "1.2.3",
+      "--export", "library::core=core", "--cmake-export", "core=fixture::core"});
+  require(compatible.started && compatible.exitCode == 0 && compatible.stderrEvidence.empty(),
+      "external compatibility metadata failed: " + compatible.stderrEvidence);
+  const auto externalMetadata = nlohmann::json::parse(compatible.stdoutEvidence);
+  require(externalMetadata.at("purpose") == "external-cmake" && !externalMetadata.contains("manifest") &&
+      !externalMetadata.contains("contract") && externalMetadata.at("sources").size() == 2 &&
+      externalMetadata.at("cmake").at("targets").get<std::string>().find("fixture::core") != std::string::npos,
+      "external compatibility must retain native source ownership without inventing Registry requirements or a native manifest");
+  const auto badVersion = invoke({"--cmake-workspace", utf8(root), "--name", "fixture_source", "--version", "1.2.3)message(FATAL_ERROR",
+      "--export", "library::core=core", "--cmake-export", "core=fixture::core"});
+  require(badVersion.exitCode != 0 && badVersion.stdoutEvidence.empty(), "malformed CMake version produced metadata");
   const auto malformed = invoke({utf8(root), utf8(contractFile), "--export", "="});
   require(malformed.started && malformed.exitCode != 0 &&
               malformed.stderrEvidence.find("invalid source package binding") != std::string::npos,

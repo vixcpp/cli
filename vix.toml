@@ -3070,7 +3070,7 @@ name = "package-source-tool"
 kind = "executable"
 default-build = false
 output-name = "vix-package-source"
-sources = ["tools/vix-package-source/main.cpp", "tools/vix-package-source/NativePackageSourceProjection.cpp", "tools/vix-package-source/NativePackageCmake.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/ProjectLockState.cpp", "src/project/native/Lockfile.cpp"]
+sources = ["tools/vix-package-source/main.cpp", "tools/vix-package-source/NativeWorkspaceCmake.cpp", "tools/vix-package-source/NativePackageSourceProjection.cpp", "tools/vix-package-source/NativePackageCmake.cpp", "src/project/native/TomlParser.cpp", "src/project/native/Validation.cpp", "src/project/native/CanonicalHash.cpp", "src/project/native/ProjectLockState.cpp", "src/project/native/Lockfile.cpp"]
 includes = { private = ["include"] }
 compile = { private = { warnings = "strict", warnings-as-errors = true } }
 
@@ -3093,6 +3093,16 @@ skip-exit-code = 77
 name = "native-package-source-cmake-consumer"
 target = "package-source-tool"
 runner = ["python3", "-B", "../../tests/native_package_cmake_consumer.py", "--tool"]
+when = { os = ["linux", "windows", "macos"] }
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+timeout-ms = 240000
+run-serial = true
+skip-exit-code = 77
+
+[[tests]]
+name = "native-workspace-cmake-preparation"
+target = "package-source-tool"
+runner = ["python3", "-B", "../../tests/native_cmake_preparation.py", "--tool"]
 when = { os = ["linux", "windows", "macos"] }
 environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 timeout-ms = 240000

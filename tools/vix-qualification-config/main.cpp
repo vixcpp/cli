@@ -162,7 +162,8 @@ namespace
                 target.kind == native::TargetKind::shared_library ? "shared" : "executable";
             const bool test = std::any_of(project.project.tests.begin(), project.project.tests.end(),
                 [&](const auto &entry) { return entry.target == target.name; });
-            tests.push_back({{"name", name}, {"kind", kind}, {"test", test}, {"sources", target.sources}});
+            tests.push_back({{"name", name}, {"kind", kind}, {"test", test}, {"sources", target.sources},
+                             {"features", project.project.enabledFeatures}});
           }
           continue;
         }

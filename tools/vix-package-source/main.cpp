@@ -1,5 +1,6 @@
 #include "NativePackageSourceProjection.hpp"
 #include "NativePackageCmake.hpp"
+#include "NativeWorkspaceCmake.hpp"
 #include <algorithm>
 #include <iostream>
 #include <set>
@@ -41,6 +42,7 @@ namespace
 static int source_main(int argc, char **argv)
 try
 {
+  if (argc >= 2 && std::string_view{argv[1]} == "--cmake-workspace") return native_workspace_cmake(argc, argv);
   if (argc == 2 && std::string_view{argv[1]} == "--help")
   {
     std::cout << "Usage: vix-package-source WORKSPACE CONTRACT --export SOURCE=TARGET "
@@ -48,6 +50,8 @@ try
                  "[--cmake-export TARGET=ALIAS ...] [--cmake-import ALIAS/EXPORT=TARGET ...]\n"
                  "Prepare source-package metadata with the existing Engine graph and manifest contracts.\n"
                  "JSON output is preparation metadata; absolute source locators must not enter published content.\n";
+    std::cout << "External compatibility only: --cmake-workspace WORKSPACE --name NAME --version VERSION "
+                 "--export SOURCE=TARGET --cmake-export TARGET=ALIAS [--cmake-boundary SOURCE=ALIAS]\n";
     return 0;
   }
   if (argc < 5 || argc > 2054 || (argc - 3) % 2 != 0)

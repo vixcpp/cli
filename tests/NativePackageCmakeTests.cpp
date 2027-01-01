@@ -80,6 +80,20 @@ uses={interface=["library"]}
   auto generated = project;
   generated.targets.front().configuredHeaders.push_back({n::UsageVisibility::private_, "config.in", "config.hpp", {}});
   rejects([&] { (void)d::project_native_package_cmake(generated, {{"library", "fixture::library"}}, {}); }, "unsupported compatibility contract");
+  auto external = project;
+  n::NativeTarget provider;
+  provider.name = "provider";
+  provider.kind = n::TargetKind::interface_library;
+  external.targets.push_back(provider);
+  external.targets.front().uses.push_back({n::UsageVisibility::private_, "provider"});
+  const auto boundary = d::project_native_package_cmake(external, {{"library", "fixture::library"}}, {}, {{"provider", "OpenSSL::Crypto"}});
+  require(boundary.targets.find("if(NOT TARGET OpenSSL::Crypto)") != std::string::npos &&
+      boundary.requirements.find("if(NOT TARGET OpenSSL::Crypto)") != std::string::npos &&
+      boundary.targets.find("add_library(OpenSSL::Crypto") == std::string::npos,
+      "an explicit external provider must be required, not redefined or silently substituted");
+  rejects([&] { (void)d::project_native_package_cmake(external, {{"library", "fixture::library"}}, {}, {{"missing", "OpenSSL::Crypto"}}); }, "boundary");
+  external.targets.back().includes.push_back({n::UsageVisibility::interface_, {"must-not-disappear"}, false});
+  rejects([&] { (void)d::project_native_package_cmake(external, {{"library", "fixture::library"}}, {}, {{"provider", "OpenSSL::Crypto"}}); }, "nonempty");
   std::cout << "Native source compatibility boundaries, policies, conditions, aliases and literal data PASS\n";
   return 0;
 }

@@ -29,6 +29,7 @@ namespace vix::cli::project::native::detail
     NativePackageSourceProjection result;
     const auto fail = [&](std::string issue) { result.issues.push_back(std::move(issue)); };
     if (request.targets.empty() || request.targets.size() > 256 || request.externalTargets.size() > 256 ||
+        request.externalCmakeTargets.size() > 256 || (!request.compatibilityOnly && !request.externalCmakeTargets.empty()) ||
         workspace.targets.size() > 100000)
     {
       fail("source package projection requires a bounded, nonempty target selection");
@@ -69,6 +70,7 @@ namespace vix::cli::project::native::detail
         return result;
       }
     std::map<std::string, const NativePackageExternalSource *> external;
+    std::map<std::string, std::string> cmakeExternal;
     for (const auto &[name, binding] : request.externalTargets)
     {
       const auto id = workspace.targetIdentities.find(name);
@@ -91,6 +93,30 @@ namespace vix::cli::project::native::detail
       if (!external.emplace(id->second, &binding).second)
       {
         fail("duplicate external source target identity: " + name);
+        return result;
+      }
+    }
+    for (const auto &[name, alias] : request.externalCmakeTargets)
+    {
+      const auto id = workspace.targetIdentities.find(name);
+      if (id == workspace.targetIdentities.end() || !indices.contains(id->second) || request.targets.contains(name) ||
+          external.contains(id->second) || alias.empty())
+      {
+        fail("external CMake boundary names an unknown, duplicate or exported source target: " + name);
+        return result;
+      }
+      auto &target = bound.targets[indices.at(id->second)];
+      if (target.kind == TargetKind::executable || target.hostTool)
+      {
+        fail("external CMake boundary requires a target-role library: " + name);
+        return result;
+      }
+      target.uses.clear();
+      target.artifactUses.clear();
+      target.pathDefinitions.clear();
+      if (!cmakeExternal.emplace(id->second, alias).second)
+      {
+        fail("duplicate external CMake source target identity: " + name);
         return result;
       }
     }
@@ -133,6 +159,19 @@ namespace vix::cli::project::native::detail
     std::map<std::string, std::string> requirementDigests;
     for (const auto &id : closure.dependencyOrder)
     {
+      if (const auto boundary = cmakeExternal.find(id); boundary != cmakeExternal.end())
+      {
+        // A typed usage edge remains in the common project projection. Its
+        // external definition is mandatory in the generated compatibility
+        // target map. No empty-provider native manifest is published.
+        n::NativeTarget target;
+        target.name = names.at(id);
+        target.kind = TargetKind::interface_library;
+        target.defaultBuild = false;
+        result.externalCmakeTargets.emplace(target.name, boundary->second);
+        result.project.targets.push_back(std::move(target));
+        continue;
+      }
       if (const auto dependency = external.find(id); dependency != external.end())
       {
         const auto &requirement = dependency->second->requirement;
@@ -235,7 +274,8 @@ namespace vix::cli::project::native::detail
                                      : serialized.issues.front().message);
       return result;
     }
-    result.manifest = *serialized.text;
+    result.compatibilityOnly = request.compatibilityOnly;
+    if (!request.compatibilityOnly) result.manifest = *serialized.text;
     return result;
   }
 } // namespace vix::cli::project::native::detail

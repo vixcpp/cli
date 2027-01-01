@@ -166,9 +166,10 @@ namespace vix::cli::project::native::detail
 
   NativePackageCmakeExport project_native_package_cmake(const n::NativeProject &project,
       const std::map<std::string, std::string> &exports,
-      const std::map<std::string, std::string> &imports)
+      const std::map<std::string, std::string> &imports,
+      const std::map<std::string, std::string> &nativeImports)
   {
-    if (exports.empty() || exports.size() > 256 || imports.size() > 256 || project.targets.size() > 4096)
+    if (exports.empty() || exports.size() > 256 || imports.size() > 256 || nativeImports.size() > 256 || project.targets.size() > 4096)
       reject("source compatibility requires bounded explicit export/import bindings");
     if (!project.members.empty() || !project.generators.empty() || !project.features.empty() || !project.enabledFeatures.empty())
       reject("source compatibility requires a resolved, feature-projected package model");
@@ -183,6 +184,16 @@ namespace vix::cli::project::native::detail
         reject("invalid or duplicate source CMake export binding");
     for (const auto &[name, alias] : imports)
       if (name.find('/') == name.npos || !target_name(alias)) reject("invalid source CMake import binding");
+    for (const auto &[name, alias] : nativeImports)
+    {
+      const auto target = std::find_if(project.targets.begin(), project.targets.end(), [&](const auto &entry) { return entry.name == name; });
+      if (target == project.targets.end() || exports.contains(name) || !target_name(alias) || !assigned.insert(alias).second ||
+          target->kind != n::TargetKind::interface_library || !target->sources.empty() || !target->sourceGroups.empty() ||
+          !target->uses.empty() || !target->includes.empty() || !target->definitions.empty() || !target->compileRequirements.empty() ||
+          !target->systemRequirements.empty() || !target->packageUses.empty() || !target->platformRequirements.empty())
+        reject("invalid or nonempty external native CMake boundary");
+      names.at(name) = alias;
+    }
     Text text, config, installedAliases;
     text.append(R"CMAKE(# Generated from the common native source model; do not edit.
 function(_vix_source_value operation target scope value prefix)
@@ -217,6 +228,13 @@ function(_vix_source_value operation target scope value prefix)
 endfunction()
 )CMAKE");
     bool c = false, cxx = false;
+    for (const auto &[name, alias] : nativeImports)
+    {
+      (void)name;
+      const auto guard = "if(NOT TARGET " + alias + ")\nmessage(FATAL_ERROR " +
+          literal("Native source compatibility requires the explicit external target " + alias) + ")\nendif()\n";
+      text.append(guard); config.append(guard);
+    }
     for (const auto &target : project.targets)
     {
       if (target.artifact || !target.platformArtifacts.empty() || target.hostTool || target.language ||
@@ -247,6 +265,7 @@ endfunction()
     const auto exportSet = "vix_source_" + vix::engine::sha256_hex(project.name);
     for (const auto &target : project.targets)
     {
+      if (nativeImports.contains(target.name)) continue;
       const auto &name = names.at(target.name);
       if (target.kind == n::TargetKind::executable) reject("source library exports cannot contain executable targets");
       text.append("add_library(" + name + (target.kind == n::TargetKind::interface_library ? " INTERFACE)\n" :
@@ -254,6 +273,7 @@ endfunction()
     }
     for (const auto &target : project.targets)
     {
+      if (nativeImports.contains(target.name)) continue;
       const auto &name = names.at(target.name);
       const auto own = target.kind == n::TargetKind::interface_library ? "INTERFACE" : "PUBLIC";
       if (target.kind != n::TargetKind::interface_library)

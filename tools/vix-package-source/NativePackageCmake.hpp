@@ -20,6 +20,7 @@ namespace vix::cli::project::native::detail
   [[nodiscard]] NativePackageCmakeExport project_native_package_cmake(
       const vix::engine::native::NativeProject &project,
       const std::map<std::string, std::string> &exports,
-      const std::map<std::string, std::string> &imports);
+      const std::map<std::string, std::string> &imports,
+      const std::map<std::string, std::string> &nativeImports = {});
 }
 #endif

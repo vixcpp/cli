@@ -18,6 +18,10 @@ namespace vix::cli::project::native::detail
     std::map<std::string, std::string> targets;
     // Already chosen package boundaries, not another dependency resolver.
     std::map<std::string, NativePackageExternalSource> externalTargets;
+    // External CMake consumption only. These explicit provider boundaries
+    // never become Registry requirements or a runnable native manifest.
+    bool compatibilityOnly{false};
+    std::map<std::string, std::string> externalCmakeTargets;
   };
   struct NativePackageSourceProjection
   {
@@ -27,7 +31,9 @@ namespace vix::cli::project::native::detail
     // prepare verified source files and licenses there before publication.
     std::map<std::filesystem::path, std::filesystem::path> owners;
     std::vector<std::string> issues;
-    [[nodiscard]] bool valid() const noexcept { return issues.empty() && !manifest.empty(); }
+    bool compatibilityOnly{false};
+    std::map<std::string, std::string> externalCmakeTargets;
+    [[nodiscard]] bool valid() const noexcept { return issues.empty() && (!manifest.empty() || compatibilityOnly); }
   };
   // Pure preparation of a source package from Engine's resolved local graph.
   // No acquisition, execution, source copying or publication occurs here.

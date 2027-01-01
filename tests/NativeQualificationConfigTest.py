@@ -201,7 +201,7 @@ class Configuration(unittest.TestCase):
         self.originals = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
         value = json.loads(self.invoke("--target-inventory=member::", "--platform=x86_64-linux-gnu").stdout)
         self.assertEqual(value, dict(format=1, targets=[dict(name="member::sample", kind="executable",
-                                                           test=True, sources=["sample.cpp"])]))
+                                                           test=True, sources=["sample.cpp"], features=[])]))
         self.invoke("--target-inventory=member::", "--test-inventory=member::", "--platform=x86_64-linux-gnu", expected=1)
 
     def test_host_prefix_is_literal_and_keeps_commands_and_compile_checks(self):

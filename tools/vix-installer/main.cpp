@@ -8,6 +8,12 @@
 
 #include <iostream>
 #include <array>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <vix/cli/diagnostics/IssueAdapters.hpp>
 #include <vix/cli/Style.hpp>
 #include <vector>
@@ -209,6 +215,24 @@ int main(int argc, char **argv)
     std::cout << "Installed Vix " << result.value->version << " at "
               << vix::cli::util::native_path_text(result.value->installationRoot)
               << "\nExecutable: " << vix::cli::util::native_path_text(result.value->exposedExecutable) << '\n';
+#ifdef _WIN32
+    const auto registered = register_windows_managed_user_path(result.value->installationRoot);
+    if (!registered.valid())
+    {
+      auto finding = vix::cli::diagnostics::from_distribution_error(*registered.error);
+      finding.notes.push_back("Installed files remain available through the reported absolute executable path.");
+      vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr);
+      return 1;
+    }
+    // Notification runs after all installation/registry locks are released.
+    DWORD_PTR notified = 0;
+    (void)SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"Environment"),
+        SMTO_ABORTIFHUNG, 2000, &notified);
+    const auto selected = vix::engine::native::resolve_native_executable("vix.exe", std::filesystem::current_path(), nullptr);
+    std::error_code selectionError;
+    if (!selected || !std::filesystem::equivalent(*selected, result.value->exposedExecutable, selectionError) || selectionError)
+      std::cout << "Open a new terminal to use the managed Vix executable; the current terminal PATH selects another entry or none.\n";
+#endif
     if (report_development_readiness(result.value->installationRoot, result.value->version)) return 130;
     return 0;
   }

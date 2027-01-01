@@ -1483,6 +1483,9 @@ target_link_libraries(vix_cli_distribution_foundation_tests PRIVATE vix::engine 
 if (TARGET vix_warnings)
   target_link_libraries(vix_cli_distribution_foundation_tests PRIVATE vix_warnings)
 endif()
+if(WIN32)
+  target_link_libraries(vix_cli_distribution_foundation_tests PRIVATE advapi32)
+endif()
 add_test(NAME vix_cli_distribution_foundation_tests
   COMMAND vix_cli_distribution_foundation_tests)
 
@@ -1545,6 +1548,9 @@ target_include_directories(vix_cli_distribution_runtime_tests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../include
 )
 target_link_libraries(vix_cli_distribution_runtime_tests PRIVATE vix::engine vix::env ZLIB::ZLIB)
+if(WIN32)
+  target_link_libraries(vix_cli_distribution_runtime_tests PRIVATE advapi32)
+endif()
 if (TARGET vix::crypto)
   target_link_libraries(vix_cli_distribution_runtime_tests PRIVATE vix::crypto)
 endif()
@@ -1901,3 +1907,9 @@ add_test(NAME vix_cli_upgrade_sdk_discovery
     ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/UpgradeSdkDiscoveryTest.py
     $<TARGET_FILE:vix_cli>)
 set_tests_properties(vix_cli_upgrade_sdk_discovery PROPERTIES TIMEOUT 300)
+
+add_executable(vix_cli_windows_user_path_tests WindowsUserPathTests.cpp)
+target_include_directories(vix_cli_windows_user_path_tests PRIVATE ../include)
+target_link_libraries(vix_cli_windows_user_path_tests PRIVATE vix::engine)
+add_test(NAME vix_cli_windows_user_path_tests COMMAND vix_cli_windows_user_path_tests)
+set_tests_properties(vix_cli_windows_user_path_tests PROPERTIES TIMEOUT 30)

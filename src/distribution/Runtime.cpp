@@ -1,6 +1,7 @@
 #include <vix/cli/distribution/Runtime.hpp>
 #include "ArchiveInput.hpp"
 #include "WindowsJunction.hpp"
+#include "WindowsUserPath.hpp"
 #include "DistributionTreePublication.hpp"
 #include "InstallationIntent.hpp"
 #include "OwnedInstallationTree.hpp"
@@ -558,6 +559,56 @@ namespace vix::cli::distribution
   }
   catch (const std::exception &error)
   { return {{}, fail(ErrorCode::invalid_value, error.what())}; }
+
+  Result<Unit> register_windows_managed_user_path(const fs::path &installationRoot)
+  try
+  {
+#ifndef _WIN32
+    (void)installationRoot;
+    return {{}, fail(ErrorCode::unsupported_activation_platform, "Windows user PATH registration requires a Windows host")};
+#else
+    if (!installationRoot.is_absolute() || installationRoot != installationRoot.lexically_normal() ||
+        !ordinary_directory(installationRoot))
+      return {{}, fail(ErrorCode::invalid_receipt, "Windows PATH registration requires a managed installation root")};
+    InstallationLock installationLock{installationRoot};
+    if (!installationLock.valid())
+      return {{}, fail(ErrorCode::executable_exposure_failed, "managed installation lock is unavailable for user PATH registration")};
+    const auto receiptBytes = read_install_receipt_bytes(installationRoot / "install.toml");
+    if (!receiptBytes.valid()) return {{}, receiptBytes.error};
+    const auto receipt = parse_install_receipt(*receiptBytes.value);
+    if (!receipt.valid() || receipt.value->installKind != InstallKind::managed ||
+        receipt.value->host.operatingSystem != "windows" ||
+        util::native_path_from_text(receipt.value->installationRoot).lexically_normal() != installationRoot)
+      return {{}, fail(ErrorCode::invalid_receipt, "Windows PATH registration does not own this installation")};
+    auto directory = installationRoot / "bin"; directory.make_preferred();
+    const auto exposed = directory / "vix.exe", active = installationRoot / "current/bin/vix.exe";
+    std::error_code error;
+    if (!fs::is_regular_file(active, error) || error || !fs::equivalent(exposed, active, error) || error)
+      return {{}, fail(ErrorCode::executable_exposure_failed, "managed Windows executable must be published before user PATH registration")};
+    const auto record = installationRoot / "user-path.toml";
+    const auto status = fs::symlink_status(record, error);
+    if (error && error != std::errc::no_such_file_or_directory)
+      return {{}, fail(ErrorCode::invalid_receipt, "Windows PATH recovery intent could not be observed")};
+    if (!error && fs::exists(status))
+    {
+      const auto bytes = read_install_receipt_bytes(record, 1024 * 1024);
+      if (!bytes.valid()) return {{}, bytes.error};
+      const auto parsed = detail::parse_windows_user_path_intent(*bytes.value);
+      if (!parsed.valid() || parsed.value->directory != directory.u16string())
+        return {{}, fail(ErrorCode::invalid_receipt, "Windows PATH recovery intent belongs to another managed directory or is invalid")};
+    }
+    return detail::register_windows_user_path(directory.u16string(), [&](const auto &intent) -> Result<Unit> {
+      const auto bytes = detail::serialize_windows_user_path_intent(intent);
+      if (!bytes.valid()) return {{}, bytes.error};
+      auto temporary = record; temporary += ".next";
+      const auto retired = retire_installation_metadata(temporary);
+      if (!retired.valid()) return retired;
+      return publish_installation_metadata(record, *bytes.value);
+    });
+#endif
+  }
+  catch (const std::exception &)
+  { return {{}, fail(ErrorCode::executable_exposure_failed, "Windows user PATH registration could not be completed; installed files remain available")}; }
 
   Result<UnmanagedExecutableObservation> inspect_unmanaged_executable(const fs::path &path)
   try

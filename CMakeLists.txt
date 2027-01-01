@@ -105,6 +105,9 @@ add_executable(vix_installer
   src/util/Semver.cpp
 )
 set_target_properties(vix_installer PROPERTIES OUTPUT_NAME vix-installer)
+if(WIN32)
+  target_link_libraries(vix_installer PRIVATE advapi32 user32)
+endif()
 target_include_directories(vix_installer PRIVATE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
 )

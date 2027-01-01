@@ -379,7 +379,16 @@ preserves the original at the adjacent `vix.before-vix-managed` path before atom
 replacement. Existing unrelated backups are never overwritten. Noninteractive
 installation refuses that replacement. The old distribution's files, SDK,
 projects, lockfiles and caches remain untouched; `vix upgrade` is not used.
-The corresponding Windows ownership/PATH migration remains a separate contract.
+Windows installation separately registers the already published managed `bin`
+directory in the current user's registry `PATH`. It retains existing order and
+`REG_SZ`/`REG_EXPAND_SZ` policy, records recovery intent before writing, and
+serializes Vix registrations across roots for that user. It neither edits the
+machine `PATH` nor replaces an unrelated installed executable. External registry
+writers do not share Vix's lock; changed observations are rejected before
+publication. The frontend notifies the shell after releasing locks and reports
+when the current terminal still selects another entry. New terminals may be
+required. A registration failure leaves installed files available by absolute
+path. Actual registry/platform execution requires Windows qualification.
 
 Native qualification registrations preserve the existing compiler, package,
 publication and frontend fixtures. Python runners require Python 3.11 or newer

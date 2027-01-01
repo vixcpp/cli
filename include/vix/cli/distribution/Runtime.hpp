@@ -113,6 +113,12 @@ namespace vix::cli::distribution
   [[nodiscard]] Result<UnmanagedExecutableObservation> inspect_unmanaged_executable(
       const std::filesystem::path &path);
 
+  // Post-install Windows user-PATH registration. Requires an already managed
+  // installation and the published executable junction. No machine PATH change,
+  // tool installation, shell execution or parent environment mutation. Repeated
+  // calls reobserve registry state; stored intent is never a success certificate.
+  [[nodiscard]] Result<Unit> register_windows_managed_user_path(const std::filesystem::path &installationRoot);
+
   class ManagedExecutableExposure final : public ExecutableExposure
   {
   public:

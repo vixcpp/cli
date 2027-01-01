@@ -74,6 +74,10 @@ member = "env"
 target = "env-native"
 visibility = "private"
 
+[[targets.platform-requirements]]
+when = { os = ["windows"] }
+system = { private = ["advapi32"] }
+
 [[targets]]
 name = "ubsan-report-hook"
 kind = "shared"
@@ -288,6 +292,10 @@ visibility = "private"
 member = "json"
 target = "json"
 visibility = "private"
+
+[[targets.platform-requirements]]
+when = { os = ["windows"] }
+system = { private = ["user32"] }
 
 # Unprovisioned source-build installer: no release authority is embedded.
 [[targets.configured-headers]]
@@ -1567,6 +1575,10 @@ member = "zlib"
 target = "zlib"
 visibility = "private"
 
+[[targets.platform-requirements]]
+when = { os = ["windows"] }
+system = { private = ["advapi32"] }
+
 [[tests]]
 name = "distribution-foundation-tests"
 target = "distribution-foundation-tests"
@@ -1608,6 +1620,10 @@ visibility = "private"
 member = "zlib"
 target = "zlib"
 visibility = "private"
+
+[[targets.platform-requirements]]
+when = { os = ["windows"] }
+system = { private = ["advapi32"] }
 
 [[tests]]
 name = "distribution-runtime-tests"
@@ -3079,3 +3095,21 @@ visibility = "private"
 [[tests]]
 name = "distribution-version-reuse-tests"
 target = "distribution-version-reuse-tests"
+
+[[targets]]
+name = "windows-user-path-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/WindowsUserPathTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "windows-user-path-tests"
+target = "windows-user-path-tests"
+timeout-ms = 30000

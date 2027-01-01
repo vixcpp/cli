@@ -9,9 +9,11 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -72,6 +74,7 @@ namespace
                    "--test-inventory=FILTER --platform=TRIPLE projects Engine's eligible test identities.\n"
                    "--target-inventory=FILTER --platform=TRIPLE projects configured native target identities.\n"
                    "--test-prefix=JSON supplies a literal host runner for compiled run tests only.\n"
+                   "--test-timeouts=JSON supplies explicit bounded qualification deadlines by qualified test name.\n"
                    "--release-version=VERSION selects the candidate's native configured version header.\n"
                    "--installer-trust=FILE --installer-source=FILE embed explicit public provisioning inputs.\n";
       return 0;
@@ -84,6 +87,7 @@ namespace
     std::optional<std::string> testInventory;
     std::optional<std::string> targetInventory;
     std::optional<std::string> testPrefix;
+    std::optional<std::string> testTimeouts;
     std::optional<std::string> inventoryPlatform;
     std::optional<std::string> releaseVersion, installerTrust, installerSource;
     bool testPolicySeen = false;
@@ -99,6 +103,7 @@ namespace
       if (argument.starts_with("--release-version=")) explicitValue("--release-version=", releaseVersion);
       else if (argument.starts_with("--target-inventory=")) explicitValue("--target-inventory=", targetInventory);
       else if (argument.starts_with("--test-prefix=")) explicitValue("--test-prefix=", testPrefix);
+      else if (argument.starts_with("--test-timeouts=")) explicitValue("--test-timeouts=", testTimeouts);
       else if (argument.starts_with("--installer-trust=")) explicitValue("--installer-trust=", installerTrust);
       else if (argument.starts_with("--installer-source=")) explicitValue("--installer-source=", installerSource);
       else if (argument.starts_with("--test-inventory="))
@@ -139,7 +144,7 @@ namespace
     const auto root = fs::path{std::u8string{rootText.begin(), rootText.end()}};
     if (testInventory || targetInventory)
     {
-      if ((testInventory && targetInventory) || !inventoryPlatform || allDocuments || ipo || testPolicySeen || !selections.empty() || releaseVersion || installerTrust || installerSource || testPrefix)
+      if ((testInventory && targetInventory) || !inventoryPlatform || allDocuments || ipo || testPolicySeen || !selections.empty() || releaseVersion || installerTrust || installerSource || testPrefix || testTimeouts)
         throw std::runtime_error("test inventory requires only an explicit --platform and literal filter");
       const auto platform = native::native_source_platform_from_compiler_target(*inventoryPlatform);
       if (!platform.operatingSystem || !platform.architecture)
@@ -189,6 +194,22 @@ namespace
     }
     if (inventoryPlatform) throw std::runtime_error("inventory platform requires an explicit inventory");
     std::vector<std::string> prefix;
+    std::map<std::string, int> timeouts;
+    std::set<std::string> appliedTimeouts;
+    if (testTimeouts)
+    {
+      if (!allDocuments) throw std::runtime_error("test timeouts require --documents");
+      const auto parsed = nlohmann::json::parse(*testTimeouts);
+      if (!parsed.is_object() || parsed.empty() || parsed.size() > 4096)
+        throw std::runtime_error("test timeouts require a nonempty bounded JSON object");
+      for (const auto &[name, milliseconds] : parsed.items())
+      {
+        if (name.empty() || name.size() > 4096 || name.find('\0') != name.npos ||
+            !milliseconds.is_number_integer() || milliseconds < 1 || milliseconds > 600000)
+          throw std::runtime_error("qualification test deadlines must be integer milliseconds from 1 through 600000");
+        timeouts.emplace(name, milliseconds.get<int>());
+      }
+    }
     if (testPrefix)
     {
       if (!allDocuments) throw std::runtime_error("test prefix requires --documents");
@@ -294,10 +315,19 @@ namespace
             const bool command = !test.command.empty() || !test.runner.empty();
             return testPolicy == "commands" ? !command : command;
           });
+        for (auto &test : value.tests)
+        {
+          const auto name = native::workspace_qualified_name(document.member, test.name);
+          if (const auto found = timeouts.find(name); found != timeouts.end())
+          {
+            test.timeout = std::chrono::milliseconds{found->second};
+            appliedTimeouts.insert(name);
+          }
+        }
         if (testPrefix) for (auto &test : value.tests)
         {
           if (test.kind != native::NativeTestKind::run || test.target.empty()) continue;
-          if (!test.runner.empty()) throw std::runtime_error("test prefix cannot replace a declared target runner");
+          if (!test.runner.empty() && test.runner != prefix) throw std::runtime_error("test prefix cannot replace a declared target runner");
           test.runner = prefix;
         }
         if (ipo) for (auto &target : value.targets)
@@ -320,6 +350,8 @@ namespace
       }
       if ((releaseVersion && !versionApplied) || (installerTrust && !installerApplied))
         throw std::runtime_error("release projection requires the canonical CLI/installer targets");
+      if (appliedTimeouts.size() != timeouts.size())
+        throw std::runtime_error("qualification test deadline names an unavailable registration");
       const auto text = output.dump();
       if (text.size() > 128u * 1024u * 1024u) throw std::runtime_error("encoded qualification documents exceed their byte budget");
       std::cout << text << '\n';

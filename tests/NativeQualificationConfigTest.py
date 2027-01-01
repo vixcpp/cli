@@ -59,6 +59,17 @@ class Configuration(unittest.TestCase):
         self.assertFalse((self.root / ".vix").exists())
         self.assertIn('literal $HOME', (self.root / 'member/vix.toml').read_text())
 
+    def test_explicit_qualification_deadlines_preserve_other_test_semantics(self):
+        projected = json.loads(self.invoke("--documents", '--test-timeouts={"member::host-check":120000}').stdout)
+        member = next(tomllib.loads(item["manifest"]) for item in projected["documents"] if item["path"] == "member/vix.toml")
+        self.assertEqual(member["tests"][0]["timeout-ms"], 120000)
+        self.assertEqual(member["tests"][0]["command"], ["must-not-be-executed", "literal $HOME"])
+        for value in ('{}', '[]', '{"member::missing":1000}', '{"member::host-check":0}',
+                      '{"member::host-check":600001}', '{"member::host-check":true}',
+                      '{"member::host-check":1.5}', '{"member::host-check":18446744073709551615}'):
+            self.invoke("--documents", "--test-timeouts=" + value, expected=1)
+        self.invoke("member=", '--test-timeouts={"member::host-check":120000}', expected=1)
+
     def test_root_and_empty_member_selection_are_explicit(self):
         value = tomllib.loads(self.invoke(".=root-feature", "member=").stdout)
         self.assertEqual(value["project"]["features"], ["root-feature"])
@@ -221,6 +232,12 @@ class Configuration(unittest.TestCase):
         for invalid in ('[]', '[4]', '["x", ""]', '{}', '["x\\u0000y"]'):
             self.invoke("--documents", "--test-prefix=" + invalid, expected=1)
         self.invoke("member=", "--test-prefix=" + json.dumps(prefix), expected=1)
+        with member.open("a") as stream:
+            stream.write('[[tests]]\nname="already-prefixed"\ntarget="sample"\nrunner=' + json.dumps(prefix) + '\n')
+        self.originals = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        repeated = json.loads(self.invoke("--documents", "--test-prefix=" + json.dumps(prefix)).stdout)
+        model = tomllib.loads(next(item["manifest"] for item in repeated["documents"] if item["path"] == "member/vix.toml"))
+        self.assertEqual(next(test for test in model["tests"] if test["name"] == "already-prefixed")["runner"], prefix)
         with member.open("a") as stream:
             stream.write('[[tests]]\nname="foreign"\ntarget="sample"\nrunner=["declared-runner"]\n')
         self.originals = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}

@@ -1,4 +1,5 @@
 #include <vix/cli/distribution/DevelopmentReadiness.hpp>
+#include <vix/cli/distribution/ToolchainProvider.hpp>
 #include <vix/cli/util/NativePathText.hpp>
 #include "DistributionTestDirectory.hpp"
 #include <atomic>
@@ -54,6 +55,18 @@ try
   request.compiler = vix::cli::util::native_path_text(fixture.root / "missing-compiler");
   result = d::inspect_development_readiness(request);
   require(!result.ready() && !result.executed && !result.issue.empty(), "missing compiler was admitted");
+  require(result.unavailableTools == std::vector{d::DevelopmentComponent::cxx_compiler} && result.explicitSelectionUnavailable,
+      "unavailable explicit C++ compiler was substituted or confused with another component");
+  intact();
+  request.compiler.clear(); request.cCompiler.clear();
+  const auto emptyTools = fixture.root / "empty-tools"; fs::create_directory(emptyTools);
+  request.environment = vix::engine::native::NativeToolchainEnvironment{{
+      {"PATH", vix::cli::util::native_path_text(emptyTools)}, {"PATHEXT", ".EXE"}}};
+  result = d::inspect_development_readiness(request);
+  require(!result.ready() && !result.explicitSelectionUnavailable && result.unavailableTools ==
+      std::vector{d::DevelopmentComponent::c_compiler, d::DevelopmentComponent::cxx_compiler},
+      "missing default C/C++ tools were not observed independently");
+  fs::remove(emptyTools); request.environment.reset();
   intact();
   std::atomic<bool> stop{true}; request.stopRequested = &stop;
   result = d::inspect_development_readiness(request);

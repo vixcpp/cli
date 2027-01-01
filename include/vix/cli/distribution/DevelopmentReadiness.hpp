@@ -6,6 +6,7 @@
 
 namespace vix::cli::distribution
 {
+  enum class DevelopmentComponent;
   struct DevelopmentReadinessRequest
   {
     // Existing caller-owned directory. Each call atomically claims and retires
@@ -34,6 +35,10 @@ namespace vix::cli::distribution
     // this is not exhaustive SDK API or C++ ABI qualification.
     std::vector<std::string> sdkComponents;
     bool cancelled{false};
+    // Positive tool-lookup evidence only, not an inferred cause of every
+    // failed build. An unavailable explicit locator must not be substituted.
+    std::vector<DevelopmentComponent> unavailableTools;
+    bool explicitSelectionUnavailable{false};
     std::string issue;
     vix::engine::native::NativeToolchainIdentity toolchain;
     vix::engine::ExecutionResult build;

@@ -344,6 +344,9 @@ The probe owns only its temporary child directory and neither installs tools
 nor certifies an environment permanently. A failed validation leaves the
 installed distribution available and reports the environment as not ready;
 an interrupted validation returns status 130. Ordinary builds do not invoke it.
+Failed compiler lookups record C and C++ availability independently through
+Engine observations, preserving unavailable explicit selections. An incomplete
+SDK or runtime observation alone does not establish that a compiler is missing.
 
 Installation code can prepare data-only toolchain provider plans for supported
 Linux package-manager families, Microsoft Build Tools and Apple Command Line

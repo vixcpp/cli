@@ -1,7 +1,9 @@
 #include <vix/cli/distribution/DevelopmentReadiness.hpp>
+#include <vix/cli/distribution/ToolchainProvider.hpp>
 #include <vix/cli/util/NativePathText.hpp>
 #include <vix/engine/Engine.hpp>
 #include <vix/engine/NativeArtifactInfo.hpp>
+#include <vix/engine/NativeArchiver.hpp>
 #include <vix/engine/NativeToolchain.hpp>
 #include "DistributionTreePublication.hpp"
 
@@ -71,6 +73,46 @@ namespace vix::cli::distribution
       {
         result.cancelled = stopped() || result.build.status == vix::engine::ExecutionStatus::Cancelled;
         result.issue = built.diagnostic.empty() ? "development probe compilation, archiving or linkage failed" : built.diagnostic;
+        if (!result.cancelled)
+        {
+          const auto *environment = request.environment ? &*request.environment : nullptr;
+          const auto missingCompiler = std::any_of(result.build.diagnostics.begin(), result.build.diagnostics.end(),
+              [](const auto &finding) { return finding.domainCode == "compiler_missing"; });
+          // The original build supplies the failure classification. Additional
+          // common observers distinguish C/C++ availability without parsing
+          // compiler prose or guessing missing SDK/runtime components.
+          if (missingCompiler)
+          {
+            vix::engine::process::ObservationOptions observation;
+            observation.retainedBytes = 64 * 1024; observation.stopRequested = request.stopRequested;
+            observation.ownProcessGroup = true; observation.retireDescendantsOnExit = true;
+            observation.forwardInterrupts = request.forwardInterrupts;
+            for (const auto language : {n::NativeLanguage::c, n::NativeLanguage::cxx})
+            {
+              const auto selected = language == n::NativeLanguage::c ? request.cCompiler : request.compiler;
+              const auto variable = language == n::NativeLanguage::c ? "CC" : "CXX";
+              const auto identity = n::native_toolchain_identity(root, selected, &observation, language,
+                  environment, root, nullptr, n::NativeToolchainProbeMode::compiler_only);
+              const auto finding = n::native_toolchain_observation_diagnostic(identity, language);
+              if (finding && finding->domainCode == "compiler_missing")
+              {
+                result.unavailableTools.push_back(language == n::NativeLanguage::c ?
+                    DevelopmentComponent::c_compiler : DevelopmentComponent::cxx_compiler);
+                if (!selected.empty() || !n::native_environment_value(environment, variable).value_or("").empty())
+                  result.explicitSelectionUnavailable = true;
+              }
+            }
+          }
+          if (!result.toolchain.compilerFamily.empty() && result.toolchain.compilerFamily != "unknown" &&
+              !n::resolve_native_archiver(result.toolchain.compilerPath, result.toolchain.compilerTarget, root,
+                  environment, result.toolchain.compilerFamily))
+          {
+            result.unavailableTools.push_back(DevelopmentComponent::archiver);
+            if (!n::native_environment_value(environment, "AR").value_or("").empty()) result.explicitSelectionUnavailable = true;
+          }
+          result.cancelled = stopped();
+          if (result.cancelled) result.issue = "development validation was cancelled";
+        }
         return result;
       }
       const auto host = n::native_host_source_platform();

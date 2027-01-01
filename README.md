@@ -335,13 +335,15 @@ separate release operation. Native development builds report the CLI's `dev`
 version fallback. CMake remains
 available during the native build transition.
 
-The installation layer exposes `inspect_development_readiness` for explicit
-environment validation through Engine. It compiles C and C++, creates static
+After a managed installation, the installer checks the native environment
+through `inspect_development_readiness` and Engine. It compiles C and C++, creates static
 libraries, inspects the resulting host artifacts and executes a bounded native
 probe. A provider-verified SDK additionally checks the public Standard and
 Files APIs; without that input the result explicitly remains SDK-unverified.
 The probe owns only its temporary child directory and neither installs tools
-nor certifies an environment permanently. Ordinary builds do not invoke it.
+nor certifies an environment permanently. A failed validation leaves the
+installed distribution available and reports the environment as not ready;
+an interrupted validation returns status 130. Ordinary builds do not invoke it.
 
 Native qualification registrations preserve the existing compiler, package,
 publication and frontend fixtures. Python runners require Python 3.11 or newer

@@ -19,6 +19,8 @@ namespace vix::cli::distribution
     std::optional<vix::engine::native::NativeSdkUsage> sdk;
     std::vector<vix::engine::native::NativeConfigurationInput> configurationInputs;
     const std::atomic<bool> *stopRequested{nullptr};
+    // Opt-in single-owner process signal handling, following Engine's policy.
+    bool forwardInterrupts{false};
   };
 
   struct DevelopmentReadiness

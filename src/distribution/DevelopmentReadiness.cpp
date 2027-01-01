@@ -64,6 +64,7 @@ namespace vix::cli::distribution
       build.compiler = request.compiler; build.cCompiler = request.cCompiler;
       build.environment = request.environment; build.usage = request.sdk;
       build.configurationInputs = request.configurationInputs; build.stopRequested = request.stopRequested;
+      build.forwardInterrupts = request.forwardInterrupts;
       auto built = vix::engine::Engine{}.build(build);
       result.build = std::move(built.execution); result.toolchain = std::move(built.context.toolchain);
       if (!built.published || !result.build.success())
@@ -96,6 +97,7 @@ namespace vix::cli::distribution
       vix::engine::process::ObservationOptions options;
       options.retainedBytes = 64 * 1024; options.timeout = std::chrono::seconds{15};
       options.ownProcessGroup = true; options.retireDescendantsOnExit = true; options.stopRequested = request.stopRequested;
+      options.forwardInterrupts = request.forwardInterrupts;
       result.run = vix::engine::process::observe(command, options);
       result.cancelled = stopped() || result.run.interrupted;
       result.executed = result.run.started && result.run.exitCode == 0 && result.run.terminatingSignal == 0 &&

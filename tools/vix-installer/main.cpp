@@ -1,4 +1,7 @@
 #include <vix/cli/distribution/Runtime.hpp>
+#include <vix/cli/distribution/DevelopmentReadiness.hpp>
+#include <vix/cli/project/native/SdkUsage.hpp>
+#include <vix/engine/NativePlatform.hpp>
 #include <vix/cli/util/NativePathText.hpp>
 #include <vix_installer_provisioned.hpp>
 
@@ -9,6 +12,39 @@
 
 namespace
 {
+  bool report_development_readiness(const std::filesystem::path &root, const std::string &version)
+  {
+    namespace d = vix::cli::distribution;
+    namespace p = vix::cli::project::native;
+    std::string issue;
+    bool interrupted = false;
+    const auto sdk = p::load_native_sdk_usage(root / "versions" / version,
+        {"Standard", "Files"}, issue, false, vix::engine::native::native_host_source_platform());
+    if (sdk)
+    {
+      d::DevelopmentReadinessRequest request;
+      request.scratchParent = root; request.sdk = *sdk;
+      request.forwardInterrupts = true;
+      request.configurationInputs = p::native_sdk_configuration_inputs(*sdk);
+      const auto readiness = d::inspect_development_readiness(request);
+      if (readiness.ready())
+      {
+        std::cout << "Native C/C++ development environment and Vix SDK probe are ready.\n";
+        return false;
+      }
+      issue = readiness.issue;
+      interrupted = readiness.cancelled;
+    }
+    vix::cli::diagnostics::Diagnostic finding;
+    finding.severity = vix::diagnostics::Severity::warning;
+    finding.identity = "toolchain.environment_not_ready";
+    finding.title = "Vix is installed; the native development environment is not ready.";
+    finding.notes.push_back(issue);
+    finding.notes.push_back("Configure a compatible C/C++ toolchain and SDK before compiling a project.");
+    vix::cli::diagnostics::present_diagnostic(finding, vix::cli::diagnostics::Category::toolchain, std::cerr);
+    return interrupted;
+  }
+
   std::vector<unsigned char> decode_hex(std::string_view text)
   {
     if (text.empty() || text.size() % 2 != 0)
@@ -91,6 +127,7 @@ int main(int argc, char **argv)
     std::cout << "Installed Vix " << result.value->version << " at "
               << vix::cli::util::native_path_text(result.value->installationRoot)
               << "\nExecutable: " << vix::cli::util::native_path_text(result.value->exposedExecutable) << '\n';
+    if (report_development_readiness(result.value->installationRoot, result.value->version)) return 130;
     return 0;
   }
   catch (const std::exception &error)

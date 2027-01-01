@@ -252,6 +252,7 @@ default-build = false
 output-name = "vix-installer"
 sources = [
   "tools/vix-installer/main.cpp",
+  "src/project/native/SdkUsage.cpp",
 ]
 includes = { private = ["include"] }
 compile = { private = { warnings = "strict", warnings-as-errors = true } }
@@ -280,6 +281,11 @@ visibility = "private"
 [[targets.local-uses]]
 member = "zlib"
 target = "zlib"
+visibility = "private"
+
+[[targets.local-uses]]
+member = "json"
+target = "json"
 visibility = "private"
 
 # Unprovisioned source-build installer: no release authority is embedded.

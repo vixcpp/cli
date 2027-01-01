@@ -362,6 +362,15 @@ Linux elevation additionally requires approval and uses noninteractive sudo.
 The returned process observation preserves failure, cancellation and timeout.
 It never certifies readiness or promises rollback of a vendor transaction;
 the environment must be validated again afterwards.
+After installation, positively observed missing tools can offer that provider
+in an interactive terminal, while unavailable explicit compiler selections
+remain untouched. Linux provider selection reads bounded `ID`/`ID_LIKE` data
+from the standard OS release files; unknown or ambiguous families are rejected.
+The installer asks separately for installation and administrator approval,
+then runs a fresh Engine/SDK probe. Noninteractive installation grants no
+provider approval and leaves toolchain preparation deferred. This path never
+runs during an ordinary build. Provider cancellation preserves the installed
+Vix distribution; external vendor transaction recovery remains vendor-owned.
 
 Native qualification registrations preserve the existing compiler, package,
 publication and frontend fixtures. Python runners require Python 3.11 or newer

@@ -3,6 +3,7 @@
 #include <vix/cli/project/native/SdkUsage.hpp>
 #include <vix/engine/NativePlatform.hpp>
 #include <vix/cli/util/NativePathText.hpp>
+#include <vix/cli/util/ToolchainProviderConsent.hpp>
 #include <vix_installer_provisioned.hpp>
 
 #include <iostream>
@@ -26,7 +27,48 @@ namespace
       request.scratchParent = root; request.sdk = *sdk;
       request.forwardInterrupts = true;
       request.configurationInputs = p::native_sdk_configuration_inputs(*sdk);
-      const auto readiness = d::inspect_development_readiness(request);
+      auto readiness = d::inspect_development_readiness(request);
+      if (!readiness.ready() && !readiness.cancelled && !readiness.explicitSelectionUnavailable &&
+          !readiness.unavailableTools.empty())
+      {
+        const auto host = d::detect_host_platform();
+        if (host.valid())
+        {
+          d::ToolchainProviderRequest provider;
+          provider.host = *host.value; provider.missing = readiness.unavailableTools;
+          provider.workingDirectory = std::filesystem::absolute(root);
+          bool observed = true;
+          if (provider.host.operatingSystem == "linux")
+          {
+            const auto family = d::observe_linux_package_family();
+            observed = family.valid();
+            if (observed) provider.linuxFamily = *family.value;
+          }
+          const auto plan = observed ? d::plan_toolchain_provider(provider) : d::Result<d::ToolchainProviderPlan>{};
+          if (plan.valid())
+          {
+#ifdef _WIN32
+            const bool interactive = _isatty(_fileno(stdin)) != 0 && _isatty(_fileno(stdout)) != 0;
+#else
+            const bool interactive = ::isatty(STDIN_FILENO) != 0 && ::isatty(STDOUT_FILENO) != 0;
+#endif
+            const auto permission = vix::cli::util::request_toolchain_provider_consent(*plan.value, std::cin, std::cout, interactive);
+            if (permission != d::ToolchainProviderPermission::denied)
+            {
+              vix::engine::process::ObservationOptions options;
+              options.inheritOutput = true; options.forwardInterrupts = true;
+              options.ownProcessGroup = true; options.retireDescendantsOnExit = true;
+              const auto provided = d::execute_toolchain_provider(*plan.value, permission, options);
+              if (provided.valid() && provided.value->interrupted) return true;
+              // Vendor exit zero is not readiness; asynchronous vendor UI may
+              // still be active. Fresh Engine evidence is always required.
+              readiness = d::inspect_development_readiness(request);
+              if (!provided.valid()) readiness.issue += "; " + provided.error->message;
+              else if (provided.value->exitCode != 0) readiness.issue += "; system provider did not complete successfully";
+            }
+          }
+        }
+      }
       if (readiness.ready())
       {
         std::cout << "Native C/C++ development environment and Vix SDK probe are ready.\n";

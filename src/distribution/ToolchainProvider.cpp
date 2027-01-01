@@ -2,12 +2,78 @@
 #include <vix/cli/util/NativePathText.hpp>
 #include <algorithm>
 #include <set>
+#include <array>
+#include <fstream>
+#include <sstream>
 #if defined(__linux__)
 #include <unistd.h>
 #endif
 
 namespace vix::cli::distribution
 {
+  Result<LinuxPackageFamily> parse_linux_package_family(std::string_view text)
+  {
+    const auto reject = [](std::string message) -> Result<LinuxPackageFamily>
+    { return {{}, Error{ErrorCode::invalid_value, std::move(message)}}; };
+    if (text.size() > 64 * 1024 || text.find('\0') != std::string_view::npos)
+      return reject("OS release evidence exceeds its budget or contains invalid data");
+    const auto trim = [](std::string_view value) {
+      const auto first = value.find_first_not_of(" \t\r");
+      return first == std::string_view::npos ? std::string_view{} :
+          value.substr(first, value.find_last_not_of(" \t\r") - first + 1);
+    };
+    std::optional<std::string> id, like;
+    while (!text.empty())
+    {
+      const auto end = text.find('\n'); const auto line = trim(text.substr(0, end));
+      text = end == std::string_view::npos ? std::string_view{} : text.substr(end + 1);
+      if (line.empty() || line.front() == '#') continue;
+      const auto separator = line.find('=');
+      if (separator == std::string_view::npos) continue;
+      const auto key = trim(line.substr(0, separator));
+      if (key != "ID" && key != "ID_LIKE") continue;
+      auto value = trim(line.substr(separator + 1));
+      if (value.size() >= 2 && (value.front() == '\'' || value.front() == '"') && value.back() == value.front())
+        value = value.substr(1, value.size() - 2);
+      if (value.empty() || value.size() > 1024 || !std::all_of(value.begin(), value.end(), [](unsigned char byte) {
+          return (byte >= 'a' && byte <= 'z') || (byte >= '0' && byte <= '9') || byte == '_' || byte == '-' || byte == '.' || byte == ' '; }))
+        return reject("OS release provider identity is malformed");
+      auto &field = key == "ID" ? id : like;
+      if (field) return reject("OS release evidence repeats a provider identity field");
+      field = std::string{value};
+    }
+    const auto family = [](std::string_view name) -> std::optional<LinuxPackageFamily> {
+      if (name == "debian" || name == "ubuntu") return LinuxPackageFamily::debian;
+      if (name == "fedora" || name == "rhel" || name == "centos" || name == "rocky" || name == "almalinux") return LinuxPackageFamily::fedora;
+      if (name == "arch" || name == "manjaro") return LinuxPackageFamily::arch;
+      if (name == "suse" || name == "opensuse" || name == "opensuse-leap" || name == "opensuse-tumbleweed" || name == "sles") return LinuxPackageFamily::suse;
+      return std::nullopt;
+    };
+    if (!id || id->find(' ') != std::string::npos) return reject("OS release evidence lacks a valid distribution identity");
+    if (const auto selected = family(*id)) return {*selected, {}};
+    std::set<LinuxPackageFamily> inherited;
+    std::istringstream words{like.value_or("")}; std::string word;
+    while (words >> word) if (const auto selected = family(word)) inherited.insert(*selected);
+    if (inherited.size() != 1) return reject("OS release has an unsupported or ambiguous package-manager family");
+    return {*inherited.begin(), {}};
+  }
+
+  Result<LinuxPackageFamily> observe_linux_package_family()
+  {
+#if defined(__linux__)
+    for (const auto *name : {"/etc/os-release", "/usr/lib/os-release"})
+    {
+      std::ifstream input(name, std::ios::binary);
+      if (!input.is_open()) continue;
+      std::array<char, 64 * 1024 + 1> bytes{};
+      input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+      if (input.bad()) return {{}, Error{ErrorCode::invalid_value, "OS release evidence could not be read"}};
+      return parse_linux_package_family(std::string_view{bytes.data(), static_cast<std::size_t>(input.gcount())});
+    }
+#endif
+    return {{}, Error{ErrorCode::invalid_value, "supported Linux OS release evidence is unavailable"}};
+  }
+
   Result<ToolchainProviderPlan> plan_toolchain_provider(const ToolchainProviderRequest &request)
   try
   {

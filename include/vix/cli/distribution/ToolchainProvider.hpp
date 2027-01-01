@@ -9,6 +9,12 @@ namespace vix::cli::distribution
   enum class DevelopmentComponent { c_compiler, cxx_compiler, archiver, platform_sdk,
     c_standard_library, cxx_standard_library };
   enum class LinuxPackageFamily { debian, fedora, arch, suse };
+  // Bounded data-only interpretation of the OS supplier's ID/ID_LIKE fields.
+  // Unknown/ambiguous families are rejected; no shell or provider is executed.
+  [[nodiscard]] Result<LinuxPackageFamily> parse_linux_package_family(std::string_view osRelease);
+  // Observe only the platform's standard os-release files on a Linux host.
+  [[nodiscard]] Result<LinuxPackageFamily> observe_linux_package_family();
+
   struct ToolchainProviderRequest
   {
     HostPlatform host;

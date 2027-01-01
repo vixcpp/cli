@@ -85,6 +85,10 @@ namespace vix::commands::RunCommand::detail
       namespace native = vix::engine::native;
       command.environment = launch.environment;
       command.inheritEnvironment = launch.inheritEnvironment;
+      std::string toolRuntimeIssue;
+      if (launch.nativeEnvironment && !native::prepare_native_tool_runtime_environment(command,
+          native::native_host_source_platform().operatingSystem, *launch.nativeEnvironment, toolRuntimeIssue))
+      { failure.exitCode = 127; failure.stderrText = toolRuntimeIssue; return false; }
       std::vector<std::filesystem::path> directories;
       for (const auto &directory : launch.runtimeLibraryDirs)
       {

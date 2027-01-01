@@ -1878,6 +1878,8 @@ namespace vix::commands::RunCommand::detail
     if (observation)
     {
       observation->direct = true; observation->sdkUsage = probe.sdkUsage;
+      observation->nativeEnvironment = built.environment ?
+          std::make_shared<const n::NativeToolchainEnvironment>(*built.environment) : nullptr;
       observation->compileStarted = std::any_of(built.execution.taskResults.begin(), built.execution.taskResults.end(),
           [&](const auto &result) {
             return result.started && std::any_of(built.plan.tasks.begin(), built.plan.tasks.end(),
@@ -1916,10 +1918,12 @@ namespace vix::commands::RunCommand::detail
 
   static int run_cpp_artifact(const Options &opt, const fs::path &script, const fs::path &binary,
       const std::optional<vix::cli::project::native::NativeSdkUsage> &usage,
-      const std::string &command, bool passthrough, int timeout)
+      const std::string &command, bool passthrough, int timeout,
+      std::shared_ptr<const vix::engine::native::NativeToolchainEnvironment> nativeEnvironment = {})
   {
 
     RuntimeLaunch launch;
+    launch.nativeEnvironment = std::move(nativeEnvironment);
     launch.arguments.push_back(vix::cli::util::native_path_text(fs::absolute(binary)));
     launch.arguments.insert(launch.arguments.end(), opt.runArgs.begin(), opt.runArgs.end());
     launch.cwd = normalize_cwd_if_needed(opt.cwd);
@@ -1999,12 +2003,13 @@ namespace vix::commands::RunCommand::detail
   int run_native_script(const Options &opt, const ScriptProbeResult &probe)
   {
     fs::path executable;
-    const auto result = build_native_script_artifact(opt, probe, executable, nullptr, nullptr);
+    ScriptBuildObservation observation;
+    const auto result = build_native_script_artifact(opt, probe, executable, nullptr, &observation);
     if (result != 0) return result;
     const auto command = wrap_with_cwd_if_needed(opt,
         process::quote(vix::cli::util::native_path_text(executable)) + join_quoted_args_local(opt.runArgs));
     return run_cpp_artifact(opt, opt.cppFile, executable, probe.sdkUsage, command,
-        !opt.forceServerLike, effective_timeout_sec(opt));
+        !opt.forceServerLike, effective_timeout_sec(opt), std::move(observation.nativeEnvironment));
   }
 
 } // namespace vix::commands::RunCommand::detail

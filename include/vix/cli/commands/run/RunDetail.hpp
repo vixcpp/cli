@@ -13,6 +13,7 @@
 #ifndef VIX_RUN_DETAIL_HPP
 #define VIX_RUN_DETAIL_HPP
 
+#include <vix/engine/NativeToolchainEnvironment.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -391,6 +392,7 @@ namespace vix::commands::RunCommand::detail
     bool compileStarted = false;
     std::optional<vix::cli::project::native::NativeSdkUsage> sdkUsage;
     std::shared_ptr<const vix::engine::SdkRuntimeBundle> nativeRuntime{};
+    std::shared_ptr<const vix::engine::native::NativeToolchainEnvironment> nativeEnvironment{};
   };
 
   using LiveOutputObserver =
@@ -411,6 +413,7 @@ namespace vix::commands::RunCommand::detail
     std::vector<std::string> runtimeLibraryDirs;
     std::vector<std::pair<std::string, std::string>> environment;
     bool inheritEnvironment{true};
+    std::shared_ptr<const vix::engine::native::NativeToolchainEnvironment> nativeEnvironment{};
   };
 
   struct LiveRunResult

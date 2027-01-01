@@ -1943,10 +1943,12 @@ namespace vix::cli::project::native
         runtimeWorkingDirectory.empty() ? root : runtimeWorkingDirectory, diagnosticMode);
     const auto artifact = std::find_if(prepared.artifacts.begin(), prepared.artifacts.end(),
         [&](const auto &candidate) { return candidate.path == *prepared.artifactPath; });
-    if (prepared.environment) prepared.environment->apply(command);
     const bool managedRuntime = prepared.environment.has_value() ||
         (artifact != prepared.artifacts.end() && !artifact->runtimeLibraryDirectories.empty());
     std::string runtimeIssue;
+    if (prepared.environment && !vix::engine::native::prepare_native_tool_runtime_environment(command,
+        vix::engine::native::native_host_source_platform().operatingSystem, *prepared.environment, runtimeIssue))
+      return failure(runtimeIssue, 1, NativeDevelopmentErrorCode::process_execution_failure);
     if (artifact != prepared.artifacts.end() && !vix::engine::native::prepare_native_runtime_environment(command,
         vix::engine::native::native_host_source_platform().operatingSystem, artifact->runtimeLibraryDirectories, runtimeIssue))
       return failure(runtimeIssue, 1, NativeDevelopmentErrorCode::process_execution_failure);
@@ -2241,7 +2243,10 @@ namespace vix::cli::project::native
       auto command = execution_command(std::move(invocation.arguments),
                                        workingDirectories.at(selected[index]->target), diagnosticMode,
                                        selected[index]->environment);
-      if (testEnvironment) testEnvironment->apply(command);
+      std::string toolRuntimeIssue;
+      if (testEnvironment && !vix::engine::native::prepare_native_tool_runtime_environment(command,
+          vix::engine::native::native_host_source_platform().operatingSystem, *testEnvironment, toolRuntimeIssue))
+        return failure(toolRuntimeIssue, 2, NativeDevelopmentErrorCode::process_execution_failure);
       if (testEnvironment && hooks && hooks->execute && !hooks->executeCommand)
         return failure("native developer environment requires an environment-aware executeCommand hook", 2,
             NativeDevelopmentErrorCode::process_execution_failure);

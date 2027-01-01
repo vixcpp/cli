@@ -3014,6 +3014,29 @@ environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 timeout-ms = 180000
 
 
+# Maintainer-only qualification selection; no source writes or build execution.
+[[targets]]
+name = "qualification-config"
+kind = "executable"
+default-build = false
+output-name = "vix-qualification-config"
+sources = ["tools/vix-qualification-config/main.cpp", "src/project/native/TomlParser.cpp"]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+uses = { private = ["distribution-model"] }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "native-qualification-config-contract"
+target = "qualification-config"
+runner = ["python3", "-B", "tests/NativeQualificationConfigTest.py", "--tool"]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000
+
 # Maintainer-only source-package metadata preparation; not a distribution tool.
 [[targets]]
 name = "package-source-tool"

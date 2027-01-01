@@ -192,6 +192,15 @@ cycles and unknown references. Non-workspace package projects retain their
 existing acquisition and lock policy. Workspace target and test names cannot
 contain `::`.
 
+Maintainer qualification copies can select existing member features with the
+private `cli::qualification-config` target. Its `vix-qualification-config`
+executable prints a manifest using the common parser, validation and serializer:
+`vix-qualification-config WORKSPACE network=wasi-tests files=wasi-tests`.
+Bindings replace only the named members' feature selections; `member=` disables
+them, and `.=` selects root features. Write that output only to an isolated
+qualification copy. This tool does not modify sources, build, acquire packages
+or install a toolchain, and is not part of the installed CLI command set.
+
 ## Packages
 
 Add a package by its publisher and package name, then install the resolved lockfile:

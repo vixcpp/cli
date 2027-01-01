@@ -4,6 +4,7 @@
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/cli/project/native/Validation.hpp>
 #include <vix/engine/Process.hpp>
+#include "DistributionTestDirectory.hpp"
 #include <iostream>
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <stdexcept>
 
 #ifndef VIX_PACKAGE_BUILD_CMAKE_COMMAND
 #define VIX_PACKAGE_BUILD_CMAKE_COMMAND "cmake"
@@ -614,6 +616,43 @@ namespace
 
 int main(int argc, char **argv)
 {
+  if (argc == 2 && std::string_view{argv[1]} == "--host-command-contract")
+  {
+    const auto require = [](bool value, const char *message) {
+      if (!value) throw std::runtime_error(message);
+    };
+    vix::cli::tests::DistributionTestDirectory temporary{"host-command-graph"};
+    auto parsed = parse_native_manifest_text(
+        "format=2\ntargets=[]\n[project]\nname=\"host-command\"\n"
+        "[[tests]]\nname=\"check\"\ncommand=[\"host-tool\"]\n");
+    require(parsed.valid(), "host command fixture did not parse");
+    const auto serialized = serialize_native_manifest(*parsed.value);
+    require(serialized.valid(), "host command fixture did not serialize");
+    const auto roundTrip = parse_native_manifest_text(*serialized.text);
+    require(roundTrip.valid() && roundTrip.value->tests.front().command == parsed.value->tests.front().command &&
+        roundTrip.value->tests.front().target.empty(), "manifest mutation lost or conflicted with the command field");
+    Lockfile lock;
+    lock.rootRequirementsDigest = project_requirements_digest(*parsed.value);
+    auto graph = resolve_package_build_graph(*parsed.value, temporary.root, lock, {});
+    require(graph.valid() && graph.resolvedTargets.empty(), "target-free command required an unrelated target");
+    const auto projection = generate_package_build_graph(*parsed.value, graph, vix::engine::SanitizerMode::None);
+    require(!projection.valid() && !projection.cmakeLists && std::any_of(projection.issues.begin(), projection.issues.end(),
+        [](const auto &issue) { return issue.subject == "check.command"; }), "CMake projection silently accepted a host command");
+    NativeTarget target;
+    target.name = "artifact";
+    target.kind = TargetKind::static_library;
+    target.sources = {"artifact.cpp"};
+    target.defaultBuild = false;
+    parsed.value->targets.push_back(std::move(target));
+    std::ofstream source(temporary.root / "artifact.cpp");
+    source << "int artifact(){return 0;}\n";
+    source.close();
+    require(!source.fail(), "could not write owned artifact source");
+    parsed.value->tests.front().artifactArguments = {{0, "artifact"}};
+    graph = resolve_package_build_graph(*parsed.value, temporary.root, lock, {});
+    require(graph.valid() && graph.resolvedTargets.size() == 1, "host command artifact dependency was rejected");
+    return 0;
+  }
   if (argc > 1)
   {
     if (argc < 4 || std::string_view{argv[1]} != "--fixture-runner" ||

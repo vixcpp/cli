@@ -658,7 +658,7 @@ namespace vix::cli::project::native
       for (const auto &test : project.tests)
       {
         if (test.name.empty() || !testNames.insert(test.name).second ||
-            !rootTargetNames.contains(test.target))
+            (test.command.empty() && !rootTargetNames.contains(test.target)))
         {
           issue(result, PackageBuildGraphIssueCode::invalid_project, test.name,
             "test registration is duplicate or references an unavailable root target");
@@ -729,6 +729,10 @@ namespace vix::cli::project::native
   {
     if (!result.valid()) return result;
     result.cmakeLists.reset();
+    for (const auto &test : project.tests)
+      if (!test.command.empty())
+        issue(result, PackageBuildGraphIssueCode::invalid_project, test.name + ".command",
+            "host test commands require the native Engine backend; the CMake compatibility bridge cannot preserve them");
     for (const auto &test : project.tests)
       if (!test.operatingSystems.empty() || !test.architectures.empty())
         issue(result, PackageBuildGraphIssueCode::invalid_project, test.name + ".when",

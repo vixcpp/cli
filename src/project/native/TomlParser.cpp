@@ -584,7 +584,8 @@ namespace vix::cli::project::native
       {
         toml::table item;
         item.insert("name", test.name);
-        item.insert("target", test.target);
+        if (test.command.empty()) item.insert("target", test.target);
+        else item.insert("command", string_array(test.command));
         if (test.kind == NativeTestKind::compile_fail) item.insert("kind", "compile-fail");
         if (test.kind == NativeTestKind::compile_pass) item.insert("kind", "compile-pass");
         if (!test.expectedDiagnostic.empty()) item.insert("expected-diagnostic", test.expectedDiagnostic);

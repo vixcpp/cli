@@ -788,6 +788,11 @@ namespace vix::cli::project::native
         for (std::size_t index = 0; index < prepared.project.tests.size(); ++index)
         {
           const auto &registration = prepared.project.tests[index];
+          if (!registration.command.empty())
+          {
+            prepared.snapshot->project.tests.push_back({project::TestId{"native-test:" + std::to_string(index)}, registration.name, std::nullopt});
+            continue;
+          }
           const auto target = project::select_target_by_name(*prepared.snapshot, registration.target);
           if (!target.success())
           {
@@ -864,6 +869,11 @@ namespace vix::cli::project::native
       for (std::size_t index = 0; index < prepared.project.tests.size(); ++index)
       {
         const auto &registration = prepared.project.tests[index];
+        if (!registration.command.empty())
+        {
+          prepared.snapshot->project.tests.push_back({project::TestId{"native-test:" + std::to_string(index)}, registration.name, std::nullopt});
+          continue;
+        }
         const auto target = project::select_target_by_name(*prepared.snapshot, registration.target);
         if (!target.success())
         {
@@ -2039,19 +2049,20 @@ namespace vix::cli::project::native
         for (const auto &test : member.project.tests)
         {
           const auto name = vix::engine::native::workspace_qualified_name(member.member, test.name);
-          const auto targetName = vix::engine::native::workspace_qualified_name(member.member, test.target);
+          const auto targetName = test.target.empty() ? std::string{} :
+              vix::engine::native::workspace_qualified_name(member.member, test.target);
           auto registration = test;
           registration.name = name;
           registration.target = targetName;
           for (auto &reference : registration.artifactArguments)
             reference.target = vix::engine::native::workspace_qualified_name(member.member, reference.target);
           registrations.push_back(std::move(registration));
-          workingDirectories.emplace(targetName, member.root);
+          workingDirectories.emplace(name, member.root);
         }
     else
     {
       registrations = sources->project.tests;
-      for (const auto &test : registrations) workingDirectories.emplace(test.target, root);
+      for (const auto &test : registrations) workingDirectories.emplace(test.name, root);
     }
     const bool internalFailFastArguments = extraCtestArguments ==
       std::vector<std::string>{"--stop-on-failure", "--parallel", "1"};
@@ -2106,11 +2117,15 @@ namespace vix::cli::project::native
     }
 
     if (diagnosticMode != vix::engine::SanitizerMode::None &&
-        std::any_of(selected.begin(), selected.end(), [](const auto *test) { return !test->runner.empty(); }))
+        std::any_of(selected.begin(), selected.end(), [](const auto *test) { return !test->runner.empty() || !test->command.empty(); }))
       return failure("native test runners require a configuration without a sanitizer; runner instrumentation and report provenance are not established", 2,
           NativeDevelopmentErrorCode::invalid_test_registration);
 
-    if (const auto error = native_link_environment_error()) return *error;
+    const bool requiresBuild = std::any_of(selected.begin(), selected.end(), [](const auto *test) {
+      return !test->target.empty() || !test->artifactArguments.empty();
+    });
+    if (requiresBuild)
+      if (const auto error = native_link_environment_error()) return *error;
 
     if (hooks && hooks->execute && !hooks->executeCommand &&
         std::any_of(selected.begin(), selected.end(), [](const auto *test) { return !test->environment.empty(); }))
@@ -2127,8 +2142,14 @@ namespace vix::cli::project::native
     std::map<std::string, std::vector<fs::path>> runtimeDirectories;
     std::optional<vix::engine::native::NativeToolchainEnvironment> testEnvironment;
     std::string compatibilityReason;
-    auto backend = select_native_backend(root, mode, hooks, std::move(sources));
-    if (backend.error) return *backend.error;
+    NativeBackendDecision backend;
+    if (requiresBuild)
+    {
+      backend = select_native_backend(root, mode, hooks, std::move(sources));
+      if (backend.error) return *backend.error;
+    }
+    if (requiresBuild && !backend.engine && std::any_of(selected.begin(), selected.end(), [](const auto *test) { return !test->command.empty(); }))
+      return failure("test commands require the native Engine backend", 2, NativeDevelopmentErrorCode::invalid_test_registration);
     std::vector<NativeTestObservation> compileObservations;
     bool compileFailed = false;
     if (std::any_of(selected.begin(), selected.end(), [](const auto *test) {
@@ -2171,27 +2192,30 @@ namespace vix::cli::project::native
     const auto testDependencies = vix::engine::native::make_native_test_dependencies(selected);
     if (!testDependencies.valid())
       return failure(testDependencies.issue, 2, NativeDevelopmentErrorCode::invalid_test_registration);
-    if (backend.engine)
+    if (backend.engine || !requiresBuild)
     {
       std::set<std::string> roots;
       for (const auto *test : selected)
       {
-        roots.insert(test->target);
+        if (!test->target.empty()) roots.insert(test->target);
         for (const auto &reference : test->artifactArguments) roots.insert(reference.target);
       }
-      auto built = build_native_with_engine(root, std::nullopt, 0, preset, diagnosticMode,
-          false, backend, hooks, roots);
-      if (built.cancelled) { built.exitCode = 130; return built; }
-      if (!built.success()) { built.exitCode = 2; return built; }
-      testEnvironment = std::move(built.environment);
-      for (const auto &artifact : built.artifacts)
-        if (roots.contains(artifact.target))
-        {
-          artifacts.emplace(artifact.target, artifact.path);
-          runtimeDirectories.emplace(artifact.target, artifact.runtimeLibraryDirectories);
-        }
-      if (artifacts.size() != roots.size())
-        return failure("registered test or artifact argument target has no available artifact", 2, NativeDevelopmentErrorCode::artifact_unavailable);
+      if (!roots.empty())
+      {
+        auto built = build_native_with_engine(root, std::nullopt, 0, preset, diagnosticMode,
+            false, backend, hooks, roots);
+        if (built.cancelled) { built.exitCode = 130; return built; }
+        if (!built.success()) { built.exitCode = 2; return built; }
+        testEnvironment = std::move(built.environment);
+        for (const auto &artifact : built.artifacts)
+          if (roots.contains(artifact.target))
+          {
+            artifacts.emplace(artifact.target, artifact.path);
+            runtimeDirectories.emplace(artifact.target, artifact.runtimeLibraryDirectories);
+          }
+        if (artifacts.size() != roots.size())
+          return failure("registered test or artifact argument target has no available artifact", 2, NativeDevelopmentErrorCode::artifact_unavailable);
+      }
     }
     else
     {
@@ -2238,10 +2262,11 @@ namespace vix::cli::project::native
       taskIds.push_back(id.str());
       vix::engine::BuildTask task;
       task.id = taskIds.back();
-      auto invocation = vix::engine::native::resolve_native_test_invocation(*selected[index], artifacts.at(selected[index]->target), artifacts);
+      const auto executable = selected[index]->command.empty() ? artifacts.at(selected[index]->target) : fs::path{};
+      auto invocation = vix::engine::native::resolve_native_test_invocation(*selected[index], executable, artifacts);
       if (!invocation.valid()) return failure(std::move(invocation.issue), 2, NativeDevelopmentErrorCode::artifact_unavailable);
       auto command = execution_command(std::move(invocation.arguments),
-                                       workingDirectories.at(selected[index]->target), diagnosticMode,
+                                       workingDirectories.at(selected[index]->name), diagnosticMode,
                                        selected[index]->environment);
       std::string toolRuntimeIssue;
       if (testEnvironment && !vix::engine::native::prepare_native_tool_runtime_environment(command,
@@ -2263,7 +2288,7 @@ namespace vix::cli::project::native
       task.command = std::move(command.argv);
       task.environment = std::move(command.environment);
       task.inheritEnvironment = command.inheritEnvironment;
-      task.workingDirectory = workingDirectories.at(selected[index]->target);
+      task.workingDirectory = workingDirectories.at(selected[index]->name);
       task.expectedExitCode = selected[index]->expectedExitCode;
       task.alternateExitCode = selected[index]->skipExitCode;
       for (const auto dependency : testDependencies.dependencies[index]) task.deps.push_back(taskIds.at(dependency));

@@ -1967,6 +1967,12 @@ name = "native-package-build-graph-tests"
 target = "native-package-build-graph-tests"
 environment = { CMAKE_BUILD_PARALLEL_LEVEL = "2" }
 
+[[tests]]
+name = "native-host-command-package-graph"
+target = "native-package-build-graph-tests"
+arguments = ["--host-command-contract"]
+timeout-ms = 15000
+
 [[targets]]
 name = "elf-soname-fixture"
 kind = "shared"
@@ -2208,6 +2214,14 @@ runner = ["python3", "-B", "tests/NativeTestPropertiesCliTest.py"]
 run-serial = true
 environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 when = { os = ["linux"] }
+timeout-ms = 180000
+
+[[tests]]
+name = "native-test-command-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeTestCommandCliTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 timeout-ms = 180000
 
 [[tests]]

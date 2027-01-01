@@ -1,26 +1,26 @@
 # Current Vix command coverage
 
-`REGISTERED` means an executable contract is registered in CTest; it does not
+`REGISTERED` means an executable contract is registered in the native manifest; it does not
 claim that the test passed in a particular build. `HELP_ONLY` means the command
 has dispatch/help coverage but no dedicated operational contract yet. The
 command gate also invokes `vix help <command>` for every canonical command.
 
 | Command | Help | Dispatcher | Implementation | Aliases | Coverage | Contract |
 | --- | --- | --- | --- | --- | --- | --- |
-| `new` | main | yes | NewCommand | — | REGISTERED | vix_cli_native_new_project_tests |
-| `init` | main | yes | InitCommand | — | REGISTERED | vix_cli_native_new_project_tests |
-| `build` | main | yes | BuildCommand | — | REGISTERED | vix_cli_build_core_contract |
-| `run` | main | yes | RunCommand | — | REGISTERED | vix_cli_run_core_contract |
-| `dev` | main | yes | DevCommand | — | REGISTERED | vix_cli_dev_command_forwarding_tests |
-| `fmt` | main | yes | FmtCommand | — | REGISTERED | vix_cli_format_command |
-| `test` | main | yes | TestsCommand | — | REGISTERED | vix_cli_tests_command_contract |
-| `add` | main | yes | AddCommand | — | REGISTERED | vix_cli_mutation_command_contracts |
-| `remove` | main | yes | RemoveCommand | — | REGISTERED | vix_cli_mutation_command_contracts |
-| `update` | main | yes | UpdateCommand | — | REGISTERED | vix_cli_mutation_command_contracts |
-| `install` | main | yes | InstallCommand | — | REGISTERED | vix_cli_install_reconciliation_contract |
-| `publish` | main | yes | PublishCommand | — | REGISTERED | vix_cli_native_package_publication_tests |
-| `plugin` | main | yes | Managed plugins | — | REGISTERED | vix_cli_managed_plugins |
-| `upgrade` | main | yes | UpgradeCommand | — | REGISTERED | vix_cli_distribution_runtime_tests |
+| `new` | main | yes | NewCommand | — | REGISTERED | cli::native-new-project-tests |
+| `init` | main | yes | InitCommand | — | REGISTERED | cli::native-new-project-tests |
+| `build` | main | yes | BuildCommand | — | REGISTERED | cli::build-core-contract |
+| `run` | main | yes | RunCommand | — | REGISTERED | cli::run-core-contract |
+| `dev` | main | yes | DevCommand | — | REGISTERED | cli::dev-command-forwarding-tests |
+| `fmt` | main | yes | FmtCommand | — | REGISTERED | cli::format-command-workflow |
+| `test` | main | yes | TestsCommand | — | REGISTERED | cli::tests-command-contract |
+| `add` | main | yes | AddCommand | — | REGISTERED | cli::mutation-command-contracts |
+| `remove` | main | yes | RemoveCommand | — | REGISTERED | cli::mutation-command-contracts |
+| `update` | main | yes | UpdateCommand | — | REGISTERED | cli::mutation-command-contracts |
+| `install` | main | yes | InstallCommand | — | REGISTERED | cli::install-reconciliation-contract |
+| `publish` | main | yes | PublishCommand | — | REGISTERED | cli::native-package-publication-tests |
+| `plugin` | main | yes | Managed plugins | — | REGISTERED | cli::managed-plugins-workflow |
+| `upgrade` | main | yes | UpgradeCommand | — | REGISTERED | cli::distribution-runtime-tests |
 
 `help` and `version` are CLI infrastructure routes, not public commands. No
 other dispatcher route is part of this checkpoint. The historical `repl`

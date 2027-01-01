@@ -12,19 +12,19 @@ require_entry() {
   row="$(awk -F'|' -v command="$command" -v option="$option" '$2 ~ "`" command "`" && $3 ~ "`" option "`" { print; exit }' "$MATRIX")"
   # The matrix is an audit record.  A missing row is explicitly uncovered,
   # rather than a broken CLI contract; only declared PASS rows must point to
-  # an executable CTest contract.
+  # an executable native contract.
   [[ -n "$row" ]] || return 0
   status="$(awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $6); print $6}' <<<"$row")"
   contract="$(awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $4); print $4}' <<<"$row")"
   if [[ "$status" == PASS ]]; then
     [[ "$contract" != "—" && -n "$contract" ]] || { echo "PASS option has no contract: vix $command $option" >&2; exit 1; }
-    grep -Fq -- "$contract" "$ROOT/tests/CMakeLists.txt" || { echo "PASS option references unregistered contract: vix $command $option" >&2; exit 1; }
+    python3 -B "$ROOT/tests/contracts/NativeRegistrationGate.py" "$contract" || { echo "PASS option references unregistered contract: vix $command $option" >&2; exit 1; }
   fi
 }
 
 while IFS= read -r command; do
   case "$command" in run|build|i|deps|up|test) continue ;; esac
-  help="$($VIX_BIN "$command" --help 2>&1)" || {
+  help="$("$VIX_BIN" "$command" --help 2>&1)" || {
     echo "Public command help failed: vix $command --help" >&2; exit 1; }
   while IFS= read -r option; do
     [[ -z "$option" ]] || require_entry "$command" "$option"

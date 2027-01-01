@@ -8,6 +8,7 @@ listed as supported syntax.
 | Command | Visible option |
 | ------- | -------------- |
 | run | `--dir` |
+| run | `--backend` |
 | run | `--release` |
 | run | `--preset` |
 | run | `--cwd` |
@@ -24,10 +25,13 @@ listed as supported syntax.
 | run | `--quiet` |
 | run | `--help` |
 | build | `--dir` |
+| build | `--backend` |
+| build | `--sysroot` |
 | build | `--jobs` |
 | build | `--clean` |
 | build | `--platform` |
 | build | `--out` |
+| build | `--emit` |
 | build | `--release` |
 | build | `--preset` |
 | build | `--verbose` |
@@ -42,6 +46,7 @@ listed as supported syntax.
 | build | `--tsan` |
 | build | `--help` |
 | dev | `--dir` |
+| dev | `--backend` |
 | dev | `--release` |
 | dev | `--cwd` |
 | dev | `--env` |
@@ -54,6 +59,9 @@ listed as supported syntax.
 | dev | `--tsan` |
 | dev | `--diagnostics=off` |
 | test | `--dir` |
+| test | `--backend` |
+| test | `--platform` |
+| test | `--sysroot` |
 | test | `--release` |
 | test | `--preset` |
 | test | `--list` |

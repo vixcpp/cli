@@ -13,8 +13,8 @@ while IFS='|' read -r _ capability _ test status _; do
   [[ -n "$capability" && "$capability" != "Capability" ]] || continue
   if [[ "$status" == "REGISTERED" ]]; then
     test="$(printf '%s' "$test" | sed 's/`//g; s/[[:space:]]//g')"
-    grep -Fq -- "$test" "$ROOT/tests/CMakeLists.txt" || {
-      echo "Capability references an unregistered CTest: $capability -> $test" >&2; exit 1; }
+    python3 -B "$ROOT/tests/contracts/NativeRegistrationGate.py" "$test" || {
+      echo "Capability references an unregistered native test: $capability -> $test" >&2; exit 1; }
   elif [[ "$status" != "HELP_ONLY" && "$status" != "GAP" ]]; then
     echo "Invalid capability coverage status: $capability -> $status" >&2; exit 1
   fi

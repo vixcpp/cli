@@ -30,7 +30,7 @@ for command in "${commands[@]}"; do
     REGISTERED)
       [[ "$contract" != "—" && -n "$contract" ]] || {
         echo "REGISTERED command has no contract: $command" >&2; exit 1; }
-      grep -Fq -- "$contract" "$ROOT/tests/CMakeLists.txt" || {
+      python3 -B "$ROOT/tests/contracts/NativeRegistrationGate.py" "$contract" || {
         echo "REGISTERED command references unregistered contract: $command" >&2; exit 1; }
       ;;
     HELP_ONLY|GAP|BLOCKED|UNAVAILABLE) ;;
@@ -64,14 +64,13 @@ grep -Fq 'UpgradeRuntime runtime' "$ROOT/src/commands/UpgradeCommand.cpp" || {
 grep -Fq 'runtime.run(' "$ROOT/src/commands/UpgradeCommand.cpp" || {
   echo "UpgradeCommand does not delegate execution to UpgradeRuntime" >&2; exit 1; }
 
-ASSEMBLER="$ROOT/../../cmake/AssembleVixDistribution.cmake"
-for input in VIX_CLI_BINARY VIX_SDK_PREFIX VIX_SDK_LIBRARIES VIX_RELEASE_TRUST VIX_DISTRIBUTION_SOURCE; do
-  grep -Fq "$input" "$ASSEMBLER" || {
+ASSEMBLER="$ROOT/../../scripts/build_complete_host.py"
+for input in cli sdk trust source-config source-sha; do
+  grep -Fq "\"$input\"" "$ASSEMBLER" || {
     echo "Distribution assembler lacks explicit input $input" >&2; exit 1; }
 done
-if grep -Eq 'file\(COPY .*modules/|GLOB_RECURSE' "$ASSEMBLER"; then
-  echo "Distribution assembler sweeps repository modules instead of admitted inputs" >&2; exit 1
-fi
+grep -Fq 'copy_native_sdk_payload(' "$ASSEMBLER" || {
+  echo "Distribution assembler does not consume the finite native SDK inventory" >&2; exit 1; }
 
 for command in check clean reset login logout registry search list outdated store unpublish pack verify cache doctor info completion uninstall make task target targets module modules tests up i deps repl; do
   if grep -Fq "add({\"$command\"" "$DISPATCH"; then

@@ -3234,3 +3234,267 @@ visibility = "private"
 name = "distribution-tree-observation-tests"
 target = "distribution-tree-observation-tests"
 timeout-ms = 30000
+
+[[tests]]
+name = "native-engine-planner"
+target = "cli"
+runner = ["bash", "tests/NativeEnginePlannerCliTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 120000
+when = { os = ["linux"] }
+
+[[tests]]
+name = "native-dev-lifecycle"
+target = "cli"
+runner = ["bash", "tests/NativeDevLifecycleCliTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1", VIX_NATIVE_ENGINE_PLANNER = "0" }
+run-serial = true
+timeout-ms = 120000
+when = { os = ["linux", "macos"] }
+
+[[tests]]
+name = "native-engine-dev-lifecycle"
+target = "cli"
+runner = ["bash", "tests/NativeDevLifecycleCliTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1", VIX_NATIVE_ENGINE_PLANNER = "1" }
+run-serial = true
+timeout-ms = 120000
+when = { os = ["linux", "macos"] }
+
+[[tests]]
+name = "run-advanced-options-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/run/RunAdvancedOptionsContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "external-cmake-build-state"
+target = "cli"
+runner = ["bash", "tests/ExternalCMakeBuildStateCliTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "tests-command-contract"
+target = "cli"
+runner = ["bash", "tests/TestsCommandContractCliTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "build-tool-cli-compat"
+target = "cli"
+runner = ["bash", "tests/BuildToolCliCompatTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "build-planning-compat"
+target = "cli"
+runner = ["bash", "tests/BuildPlanningCompatTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "retired-build-watch-options"
+target = "cli"
+runner = ["bash", "tests/BuildWatchCliTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "build-progress"
+target = "cli"
+runner = ["bash", "tests/BuildProgressCliTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "mutation-command-contracts"
+target = "cli"
+runner = ["bash", "tests/MutationCommandContractsTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "run-single-cpp-cache"
+target = "cli"
+runner = ["bash", "tests/RunSingleCppCacheCliTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "run-sanitized-output"
+target = "cli"
+runner = ["bash", "tests/RunSanitizedOutputCliTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "native-cmake-discovery"
+target = "cli"
+runner = ["bash", "tests/BuildNativeCMakeDiscoveryTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "legacy-cmake-install-selector-rejected"
+target = "cli"
+runner = ["bash", "tests/CMakeVixDependencyManifestTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "public-option-coverage"
+target = "cli"
+runner = ["bash", "tests/contracts/PublicOptionCoverageTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "capability-coverage"
+command = ["bash", "tests/contracts/CapabilityCoverageGateTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "command-coverage"
+target = "cli"
+runner = ["bash", "tests/contracts/CommandCoverageGateTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "global-option-coverage"
+target = "cli"
+runner = ["bash", "tests/contracts/GlobalOptionCoverageGateTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "global-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/GlobalCliContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "all-contracts"
+target = "cli"
+runner = ["bash", "tests/contracts/AllCliContractsTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "run-core-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/run/RunCoreContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "run-cache-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/run/RunCacheContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "build-core-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/build/BuildCoreContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "build-passthrough-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/build/BuildPassthroughContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "build-execution-paths-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/build/BuildExecutionPathsContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "build-diagnostic-parity-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/build/BuildDiagnosticParityContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "build-ninja-incrementality-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/build/BuildNinjaIncrementalityContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "install-reconciliation-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/install/InstallReconciliationContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "legacy-project-authority-rejected"
+target = "cli"
+runner = ["bash", "tests/contracts/run/RunVixAppContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "run-execution-paths-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/run/RunExecutionPathsContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1", VIX_NATIVE_ENGINE_PLANNER = "0" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "run-compiled-dependency-contract"
+target = "cli"
+runner = ["bash", "tests/contracts/run/RunCompiledDependencyContractTest.sh"]
+environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
+run-serial = true
+timeout-ms = 240000
+
+[[tests]]
+name = "native-registration-gate-contract"
+command = ["python3", "-B", "tests/contracts/NativeRegistrationGateTest.py"]
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 30000

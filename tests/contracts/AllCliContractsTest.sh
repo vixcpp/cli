@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Authoritative current-CLI contract suite. Registered script contracts are
-# explicitly called here; platform-specific native dev coverage follows CTest.
+# explicitly called here; platform-specific native dev coverage follows vix.toml.
 set -euo pipefail
 
 VIX_BIN="${1:-/vixcpp/vix/modules/cli/build-ninja/vix}"
@@ -101,7 +101,7 @@ for command in new init build run dev test add remove update install publish upg
   check_command "help $command" "$VIX_BIN" help "$command"
 done
 case "$(uname -s)" in
-  MINGW*|MSYS*|CYGWIN*) echo 'Native watched dev integration is POSIX-only and is registered conditionally in CTest.' ;;
+  MINGW*|MSYS*|CYGWIN*) echo 'Native watched dev integration is POSIX-only and is registered conditionally in vix.toml.' ;;
   *) run_test NativeDevLifecycleCliTest.sh ;;
 esac
 

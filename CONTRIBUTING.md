@@ -27,14 +27,17 @@ Please describe the tests you ran to verify your changes.
 Provide instructions so others can reproduce. Examples:
 
 ```bash
-# Build project
-mkdir build && cd build
-cmake ..
-make -j$(nproc)
+# From the root Vix workspace, using a locally built Seed
+vix-seed . --target cli::cli --profile release --jobs 2
 
-# Run unit tests
-./test_core
+# With that checkout's newly built CLI, select the affected native test
+vix test cli::native-qualification-config-contract --backend native --fail-fast
 ```
+
+Use the actual freshly built executable paths, rather than an older installed
+distribution. Root `CONTRIBUTING.md` describes reference Seed preparation and
+the explicit local dependency prerequisites. Test names and execution policies
+are declared in `modules/cli/vix.toml`.
 
 Include details of your test coverage if applicable.
 

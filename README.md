@@ -326,17 +326,13 @@ Publishing requires a valid `vix.package.toml`, Registry publishing configuratio
 
 ## Build the CLI from source
 
-```sh
-git clone https://github.com/vixcpp/vix.git
-cd vix/modules/cli
-cmake -S . -B build
-cmake --build build
-```
+Build from the root Vix workspace, whose `vix.toml` declares the CLI and its
+dependencies. A prepared source distribution includes the generated Stage 0
+entrypoint and recipes used to build a local Seed with the system toolchain;
+see the root contribution instructions for the supported reference profiles.
+No installed Vix, CMake or Ninja is required for that bootstrap path.
 
-For the full platform build, configure and build from the repository root instead.
-
-The source workspace also provides native targets. From the repository root,
-use a separately built Seed and an explicitly prepared OpenSSL prefix at
+Use that locally built Seed and an explicitly prepared OpenSSL prefix at
 `third_party/openssl/local`. Its headers and static libraries must match the
 target platform and the provider declared in `third_party/openssl/vix.toml`;
 the manifest does not acquire or build OpenSSL automatically:
@@ -353,8 +349,8 @@ without being linked into it. The source-build installer is deliberately
 unprovisioned: `--validate-provisioning` reports its missing release authority
 and source configuration. Preparing a provisioned distribution remains a
 separate release operation. Native development builds report the CLI's `dev`
-version fallback. CMake remains
-available during the native build transition.
+version fallback. CMake remains available for external projects and SDK
+consumers; it does not configure the internal Vix source build.
 
 After a managed installation, the installer checks the native environment
 through `inspect_development_readiness` and Engine. It compiles C and C++, creates static

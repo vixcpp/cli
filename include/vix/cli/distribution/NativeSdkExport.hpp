@@ -27,6 +27,9 @@ namespace vix::cli::distribution
     // Effective command-line setting of the compiled C++ closure, distinct
     // from the compiler probe's default; not a universal ABI certificate.
     std::optional<std::string> effectiveLibstdcxxAbi;
+    // Explicit external compatibility names bound to the same native targets.
+    // These are not new SDK components or a second dependency graph.
+    std::map<std::string, std::string> compatibilityTargets;
   };
 
   // Project an SDK inventory from an observed workspace and one successful
@@ -42,6 +45,7 @@ namespace vix::cli::distribution
   [[nodiscard]] Result<NativeSdkExport> project_native_sdk_export(
       const vix::engine::native::NativeWorkspace &workspace,
       const vix::engine::NativeBuildResult &built,
-      const std::map<std::string, std::string> &components);
+      const std::map<std::string, std::string> &components,
+      const std::map<std::string, std::string> &compatibilityTargets = {});
 }
 #endif

@@ -30,6 +30,7 @@ namespace vix::cli::distribution
       const std::map<std::string, std::string> &components,
       const std::filesystem::path &prefix, std::string_view distributionRevision,
       const std::atomic<bool> *stopRequested,
-      const vix::engine::native::Version &distributionVersion);
+      const vix::engine::native::Version &distributionVersion,
+      const std::map<std::string, std::string> &compatibilityTargets = {});
 }
 #endif

@@ -36,7 +36,7 @@ namespace vix::cli::distribution
   static Result<NativeSdkAssembly> assemble_native_sdk_impl(const n::NativeWorkspace &workspace,
       const vix::engine::NativeBuildResult &built, const std::map<std::string, std::string> &components,
       const fs::path &requestedPrefix, std::string_view revision, const std::atomic<bool> *stopRequested,
-      const n::Version *version)
+      const n::Version *version, const std::map<std::string, std::string> &compatibilityTargets = {})
   try
   {
     stop(stopRequested);
@@ -64,7 +64,7 @@ namespace vix::cli::distribution
       reject("output transaction lock could not be acquired");
     }
     stop(stopRequested);
-    const auto exported = project_native_sdk_export(workspace, built, components);
+    const auto exported = project_native_sdk_export(workspace, built, components, compatibilityTargets);
     if (!exported.valid()) return {{}, exported.error};
     std::map<std::string, std::string> compatibility;
     if (version)
@@ -213,6 +213,7 @@ namespace vix::cli::distribution
 
   Result<NativeSdkAssembly> assemble_native_sdk(const n::NativeWorkspace &workspace,
       const vix::engine::NativeBuildResult &built, const std::map<std::string, std::string> &components,
-      const fs::path &prefix, std::string_view revision, const std::atomic<bool> *stopRequested, const n::Version &version)
-  { return assemble_native_sdk_impl(workspace, built, components, prefix, revision, stopRequested, &version); }
+      const fs::path &prefix, std::string_view revision, const std::atomic<bool> *stopRequested, const n::Version &version,
+      const std::map<std::string, std::string> &compatibilityTargets)
+  { return assemble_native_sdk_impl(workspace, built, components, prefix, revision, stopRequested, &version, compatibilityTargets); }
 }

@@ -1,4 +1,5 @@
 #include <vix/cli/distribution/NativeSdkExport.hpp>
+#include "NativeSdkCompatibility.hpp"
 #include <vix/cli/project/native/SdkComponentContract.hpp>
 #include <vix/cli/util/NativePathText.hpp>
 #include <vix/engine/NativeBuild.hpp>
@@ -31,7 +32,8 @@ namespace vix::cli::distribution
   }
 
   Result<NativeSdkExport> project_native_sdk_export(const n::NativeWorkspace &workspace,
-      const vix::engine::NativeBuildResult &built, const std::map<std::string, std::string> &components)
+      const vix::engine::NativeBuildResult &built, const std::map<std::string, std::string> &components,
+      const std::map<std::string, std::string> &compatibilityTargets)
   try
   {
     if (!built.success() || built.verifiedInputSnapshots.empty())
@@ -85,6 +87,16 @@ namespace vix::cli::distribution
     const auto closure = n::resolve_target_closure(bindings.targets, roots, false);
     if (!closure.valid()) reject(closure.issues.front());
     if (closure.selected.size() > 4096) reject("selected SDK closure exceeds its 4096-target budget");
+    if (compatibilityTargets.size() > 128) reject("compatibility target inventory exceeds its budget");
+    for (const auto &[alias, requested] : compatibilityTargets)
+    {
+      const auto found = workspace.targetIdentities.find(requested);
+      if (!detail::valid_sdk_compatibility_name(alias))
+        reject("compatibility target requires a bounded qualified external name");
+      if (found == workspace.targetIdentities.end() || !closure.selected.contains(found->second))
+        reject("compatibility target is outside the selected SDK closure: " + requested);
+      roots.push_back(found->second);
+    }
     auto publicBindings = bindings.targets;
     for (auto &target : publicBindings)
       std::erase_if(target.uses, [](const auto &use) { return use.visibility == n::UsageVisibility::private_; });
@@ -103,6 +115,8 @@ namespace vix::cli::distribution
     std::map<std::string, SharedImage> sharedImages;
     for (const auto &[component, requested] : components)
       result.components.emplace(component, names.at(workspace.targetIdentities.at(requested)));
+    for (const auto &[alias, requested] : compatibilityTargets)
+      result.compatibilityTargets.emplace(alias, names.at(workspace.targetIdentities.at(requested)));
     vix::engine::InputFingerprintSession fingerprints;
     std::map<std::string, std::size_t> destinations;
     std::set<std::string> directories;

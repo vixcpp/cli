@@ -9,6 +9,7 @@
 #include <vix/engine/NativeValidation.hpp>
 #include <vix/engine/detail/PortableOutputPath.hpp>
 #include "NativeCmakeText.hpp"
+#include "NativeSdkCompatibility.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -68,6 +69,14 @@ namespace vix::cli::distribution
       if (names.at(target).starts_with("vix::native_sdk_")) names.at(target) = std::string{contract->cmakeTarget};
       else if (names.at(target) != contract->cmakeTarget) aliases.emplace_back(contract->cmakeTarget, names.at(target));
       identity += '\n' + component + '=' + target;
+    }
+    if (sdk.compatibilityTargets.size() > 128) reject("compatibility target inventory exceeds its budget");
+    for (const auto &[alias, target] : sdk.compatibilityTargets)
+    {
+      if (!names.contains(target) || !detail::valid_sdk_compatibility_name(alias))
+        reject("compatibility target alias is invalid");
+      aliases.emplace_back(alias, names.at(target));
+      identity += '\n' + alias + '=' + target;
     }
     Text config, targets, versionFile;
     config.append("# Generated from verified native SDK results.\nif(CMAKE_VERSION VERSION_LESS 3.23)\n"

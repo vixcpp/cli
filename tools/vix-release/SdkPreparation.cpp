@@ -58,7 +58,7 @@ try
   const auto absolute = fs::absolute(path).lexically_normal();
   const auto table = read_spec(absolute);
   constexpr std::string_view allowed[]{"format", "project-root", "state-directory", "output-prefix", "target",
-      "profile", "version", "revision", "compiler", "c-compiler", "sysroot", "target-triple", "jobs", "components"};
+      "profile", "version", "revision", "compiler", "c-compiler", "sysroot", "target-triple", "jobs", "components", "compatibility-targets"};
   for (const auto &[key, value] : table)
   {
     (void)value;
@@ -89,6 +89,17 @@ try
     (void)value;
     if (!p::find_sdk_component(key.str())) reject("unknown official SDK component: " + std::string{key.str()});
     components.emplace(key.str(), text(*declaredComponents, key.str()));
+  }
+  std::map<std::string, std::string> compatibilityTargets;
+  if (table["compatibility-targets"])
+  {
+    const auto *declared = table["compatibility-targets"].as_table();
+    if (!declared || declared->size() > 128) reject("compatibility-targets must be a bounded target binding table");
+    for (const auto &[key, value] : *declared)
+    {
+      (void)value;
+      compatibilityTargets.emplace(key.str(), text(*declared, key.str()));
+    }
   }
   vix::engine::NativeBuildRequest request;
   request.projectRoot = resolve("project-root");
@@ -127,7 +138,7 @@ try
     return 1;
   }
   const auto assembled = vix::cli::distribution::assemble_native_sdk(*workspace.value, built, components,
-      prefix, revision, nullptr, std::get<n::ExactVersion>(*version.value).version);
+      prefix, revision, nullptr, std::get<n::ExactVersion>(*version.value).version, compatibilityTargets);
   if (!assembled.valid()) reject(assembled.error ? assembled.error->message : "native SDK candidate could not be assembled");
   std::cout << "Native SDK candidate: " << u::native_path_text(assembled.value->prefix) << '\n'
             << "Explicit files: " << assembled.value->files.size() << '\n'

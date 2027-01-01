@@ -158,6 +158,34 @@ namespace vix::cli::distribution::detail
   }
   catch (const std::exception &)
   { return {{}, Error{ErrorCode::invalid_receipt, "Windows PATH recovery intent could not be parsed"}}; }
+
+  inline Result<std::optional<WindowsUserPathValue>> plan_windows_user_path_removal(
+      const WindowsUserPathChange &installed, const std::optional<WindowsUserPathValue> &current)
+  {
+    if (!serialize_windows_user_path_intent(installed).valid() || (current && !valid_user_path_text(current->text)))
+      return {{}, Error{ErrorCode::invalid_receipt, "Windows PATH removal requires valid managed ownership and current text"}};
+    if (current == installed.after) return {std::make_optional(installed.before), {}};
+    if (!current) return {std::make_optional(current), {}};
+    WindowsUserPathValue remaining{current->expand, {}};
+    std::size_t removed = 0, kept = 0;
+    std::u16string_view text = current->text;
+    for (;;)
+    {
+      const auto end = text.find(u';');
+      const auto entry = text.substr(0, end);
+      if (same_user_path_entry(entry, installed.directory)) ++removed;
+      else
+      {
+        if (kept++) remaining.text += u';';
+        remaining.text += entry;
+      }
+      if (end == text.npos) break;
+      text.remove_prefix(end + 1);
+    }
+    if (removed > 1)
+      return {{}, Error{ErrorCode::executable_exposure_failed, "Windows user PATH contains ambiguous duplicate managed entries; existing environment was preserved"}};
+    return {std::make_optional(removed ? std::optional{std::move(remaining)} : current), {}};
+  }
 #ifdef _WIN32
   struct UserPathRegistryKey
   {
@@ -253,6 +281,36 @@ namespace vix::cli::distribution::detail
     if (RegSetValueExW(key.value, L"Path", 0, change.value->after->expand ? REG_EXPAND_SZ : REG_SZ,
         reinterpret_cast<const BYTE *>(text.c_str()), static_cast<DWORD>((text.size() + 1) * sizeof(wchar_t))) != ERROR_SUCCESS)
       return {{}, Error{ErrorCode::executable_exposure_failed, "Windows user PATH registration failed; recovery intent is preserved"}};
+    return {Unit{}, {}};
+  }
+
+  inline Result<Unit> remove_windows_user_path(const WindowsUserPathChange &installed)
+  {
+    UserPathMutex mutex;
+    if (!mutex.acquire()) return {{}, Error{ErrorCode::executable_exposure_failed, "Windows user PATH removal lock is unavailable"}};
+    UserPathRegistryKey key;
+    const auto opened = RegOpenKeyExW(HKEY_CURRENT_USER, L"Environment", 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key.value);
+    if (opened == ERROR_FILE_NOT_FOUND) return {Unit{}, {}};
+    if (opened != ERROR_SUCCESS)
+      return {{}, Error{ErrorCode::executable_exposure_failed, "Windows user environment cannot be opened for managed PATH removal"}};
+    const auto before = read_windows_user_path(key.value);
+    if (!before.valid()) return {{}, before.error};
+    const auto removal = plan_windows_user_path_removal(installed, *before.value);
+    if (!removal.valid()) return {{}, removal.error};
+    if (*removal.value == *before.value) return {Unit{}, {}};
+    const auto observed = read_windows_user_path(key.value);
+    if (!observed.valid() || *observed.value != *before.value)
+      return {{}, Error{ErrorCode::executable_exposure_failed, "Windows user PATH changed before removal; existing environment was preserved"}};
+    LSTATUS status = ERROR_SUCCESS;
+    if (!removal.value->has_value()) status = RegDeleteValueW(key.value, L"Path");
+    else
+    {
+      const auto text = user_path_wide((*removal.value)->text);
+      status = RegSetValueExW(key.value, L"Path", 0, (*removal.value)->expand ? REG_EXPAND_SZ : REG_SZ,
+          reinterpret_cast<const BYTE *>(text.c_str()), static_cast<DWORD>((text.size() + 1) * sizeof(wchar_t)));
+    }
+    if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
+      return {{}, Error{ErrorCode::executable_exposure_failed, "Windows user PATH removal failed; recovery intent is preserved"}};
     return {Unit{}, {}};
   }
 #endif

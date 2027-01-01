@@ -499,6 +499,85 @@ namespace vix::cli::distribution
         return {{}, fail(ErrorCode::invalid_distribution, "installation content changed before ownership publication")};
       return publish_installation_metadata(path, *serialized.value);
     }
+
+    Result<Unit> reject_pending_uninstallation(const fs::path &root)
+    {
+      std::error_code error;
+      const auto status = fs::symlink_status(root / "uninstall.pending.toml", error);
+      if ((error && error != std::errc::no_such_file_or_directory) || fs::exists(status))
+        return {{}, fail(ErrorCode::invalid_receipt, "a managed uninstallation is pending; resume it before installing or changing this distribution")};
+      return {Unit{}, {}};
+    }
+
+    Result<detail::InstallationOwnership> read_version_ownership(const fs::path &root,
+        const std::string &version, const HostPlatform &host)
+    {
+      if (!ordinary_directory(root / "ownership"))
+        return {{}, fail(ErrorCode::invalid_receipt, "managed version has no ordinary ownership directory; its files were preserved")};
+      const auto bytes = read_install_receipt_bytes(root / "ownership" / (version + ".toml"),
+          detail::maximum_installation_ownership_bytes);
+      if (!bytes.valid()) return {{}, bytes.error};
+      const auto owned = detail::parse_installation_ownership(*bytes.value);
+      if (!owned.valid() || owned.value->root != util::native_path_text(root) ||
+          owned.value->version != version || owned.value->host != host.canonical())
+        return {{}, fail(ErrorCode::invalid_receipt, "managed version ownership is invalid or belongs to another installation")};
+      return owned;
+    }
+
+    Result<Unit> retire_inventoried_version(const fs::path &path, const detail::InstallationOwnership &owned)
+    {
+      const auto observed = detail::observe_distribution_tree(path);
+      if (!observed.valid()) return {{}, observed.error};
+      for (const auto &[name, identity] : observed.value->entries)
+      {
+        const auto expected = owned.entries.find(name);
+        if (expected == owned.entries.end() || expected->second != identity)
+          return {{}, fail(ErrorCode::invalid_distribution, "managed removal found changed or unowned content; remaining files were preserved")};
+      }
+      // A durable removal intent permits a subset after interruption. Never
+      // use remove_all: even a newly introduced unknown file must survive.
+      std::map<fs::path, std::string> witnesses;
+      for (const auto &[relative, identity] : observed.value->witnesses) witnesses.emplace(relative, identity);
+      vix::engine::InputFingerprintSession fresh;
+      for (auto entry = observed.value->entries.rbegin(); entry != observed.value->entries.rend(); ++entry)
+      {
+        const auto relative = util::native_path_from_text(entry->first);
+        const auto file = path / relative;
+        auto parent = file.parent_path();
+        while (parent != path)
+        {
+          if (!ordinary_directory(parent))
+            return {{}, fail(ErrorCode::invalid_distribution, "managed removal refuses an aliased parent; remaining files were preserved")};
+          parent = parent.parent_path();
+        }
+        if (!ordinary_directory(path))
+          return {{}, fail(ErrorCode::invalid_distribution, "managed removal root changed; remaining files were preserved")};
+        if (entry->second == "directory")
+        {
+          if (!ordinary_directory(file))
+            return {{}, fail(ErrorCode::invalid_distribution, "managed removal directory changed; remaining files were preserved")};
+        }
+        else
+        {
+          const auto identity = fresh.file_observation_identity(file, false);
+          const auto expected = witnesses.find(relative);
+          if (!identity || expected == witnesses.end() || *identity != expected->second)
+            return {{}, fail(ErrorCode::invalid_distribution, "managed removal entry changed; remaining files were preserved")};
+#ifdef _WIN32
+          const auto retired = detail::retire_owned_installation_tree(file);
+          if (!retired.valid()) return retired;
+          continue;
+#endif
+        }
+        std::error_code error;
+        if (!fs::remove(file, error) || error)
+          return {{}, fail(ErrorCode::staging_failed, "managed file could not be removed; close programs using it and resume uninstallation")};
+      }
+      std::error_code error;
+      if (!fs::remove(path, error) || error)
+        return {{}, fail(ErrorCode::staging_failed, "managed version directory is not empty or could not be removed; remaining content was preserved")};
+      return {Unit{}, {}};
+    }
   }
 
   Result<DistributionSourceConfig> parse_distribution_source_config(const std::string &text)
@@ -607,6 +686,223 @@ namespace vix::cli::distribution
   catch (const std::exception &error)
   { return {{}, fail(ErrorCode::invalid_value, error.what())}; }
 
+  Result<ManagedUninstallationOutcome> uninstall_managed_distribution(const fs::path &root,
+      const fs::path &executable, const HostPlatform &host)
+  try
+  {
+    const auto platform = parse_host_platform(host.canonical());
+    const auto nativeHost = detect_host_platform();
+    if (!root.is_absolute() || root != root.lexically_normal() || !executable.is_absolute() ||
+        executable != executable.lexically_normal() || !platform.valid() || *platform.value != host ||
+        !ordinary_directory(root) || !nativeHost.valid() || *nativeHost.value != host)
+      return {{}, fail(ErrorCode::invalid_receipt, "managed removal requires a real installation root, exact host and absolute normalized executable path")};
+    InstallationLock lock{root};
+    if (!lock.valid()) return {{}, fail(ErrorCode::activation_failed, "managed installation lock is unavailable for removal")};
+    const auto present = [](const fs::path &path) -> Result<bool> {
+      std::error_code error;
+      const auto status = fs::symlink_status(path, error);
+      if (error && error != std::errc::no_such_file_or_directory)
+        return {{}, fail(ErrorCode::invalid_receipt, "managed removal path could not be inspected")};
+      return {fs::exists(status), {}};
+    };
+    const auto pendingPath = root / "uninstall.pending.toml";
+    const auto pending = present(pendingPath);
+    if (!pending.valid()) return {{}, pending.error};
+    const bool resuming = *pending.value;
+    detail::UninstallationIntent intent;
+    ManagedUninstallationOutcome outcome;
+    ManagedInstallationActivator activator{root};
+    if (resuming)
+    {
+      const auto bytes = read_install_receipt_bytes(pendingPath, detail::maximum_uninstallation_intent_bytes);
+      if (!bytes.valid()) return {{}, bytes.error};
+      const auto parsed = detail::parse_uninstallation_intent(*bytes.value);
+      if (!parsed.valid()) return {{}, parsed.error};
+      intent = *parsed.value;
+      if (intent.root != util::native_path_text(root) || intent.executable != util::native_path_text(executable))
+        return {{}, fail(ErrorCode::invalid_receipt, "pending removal belongs to another installation or executable")};
+    }
+    else
+    {
+      const auto installing = present(root / "install.pending.toml");
+      if (!installing.valid()) return {{}, installing.error};
+      if (*installing.value)
+        return {{}, fail(ErrorCode::invalid_receipt, "finish or recover the pending installation before removal")};
+      const auto receiptPresent = present(root / "install.toml");
+      if (!receiptPresent.valid()) return {{}, receiptPresent.error};
+      if (!*receiptPresent.value)
+      {
+        const auto active = activator.current_version();
+        if (!active.valid() || active.value->has_value())
+          return {{}, fail(ErrorCode::invalid_receipt, "an active installation without a managed receipt cannot be removed")};
+        outcome.alreadyAbsent = true;
+        return {std::move(outcome), {}};
+      }
+      const auto bytes = read_install_receipt_bytes(root / "install.toml");
+      if (!bytes.valid()) return {{}, bytes.error};
+      intent = {util::native_path_text(root), util::native_path_text(executable), *bytes.value, {}};
+    }
+    const auto receipt = parse_install_receipt(intent.receipt);
+    if (!receipt.valid() || receipt.value->installKind != InstallKind::managed || receipt.value->generation != "current" ||
+        receipt.value->installationRoot != util::native_path_text(root) || receipt.value->host != host)
+      return {{}, fail(ErrorCode::invalid_receipt, "this installation is not owned by the managed remover for the selected host")};
+    const auto active = activator.current_version();
+    if (!active.valid()) return {{}, active.error};
+    if (!resuming && (!active.value->has_value() || **active.value != version_string(receipt.value->version)))
+      return {{}, fail(ErrorCode::invalid_receipt, "active version and managed receipt do not agree; recover installation before removal")};
+    if (!ordinary_directory(root / "versions"))
+      return {{}, fail(ErrorCode::invalid_receipt, "managed versions directory is missing or aliased")};
+    if (!resuming)
+    {
+      std::error_code error;
+      std::size_t count = 0;
+      for (fs::directory_iterator entry{root / "versions", error}, end; !error && entry != end; entry.increment(error))
+      {
+        if (++count > 1000) return {{}, fail(ErrorCode::invalid_receipt, "managed removal exceeds its version inventory budget")};
+        const auto version = util::native_path_text(entry->path().filename());
+        if (!parse_path_version(version)) { outcome.preservedVersions.push_back(version); continue; }
+        const auto ownershipPresent = present(root / "ownership" / (version + ".toml"));
+        if (!ownershipPresent.valid()) return {{}, ownershipPresent.error};
+        if (!*ownershipPresent.value) { outcome.preservedVersions.push_back(version); continue; }
+        const auto owned = read_version_ownership(root, version, host);
+        if (!owned.valid()) return {{}, owned.error};
+        const auto tree = detail::observe_distribution_tree(entry->path());
+        if (!tree.valid()) return {{}, tree.error};
+        if (tree.value->entries != owned.value->entries)
+          return {{}, fail(ErrorCode::invalid_distribution, "managed version contains modified or unowned content; no removal was started")};
+        intent.versions.push_back(version);
+      }
+      if (error) return {{}, fail(ErrorCode::invalid_receipt, "managed versions could not be inventoried")};
+      if (std::find(intent.versions.begin(), intent.versions.end(), **active.value) == intent.versions.end())
+        return {{}, fail(ErrorCode::invalid_receipt, "active managed version lacks a reliable ownership inventory; its content was preserved")};
+      std::sort(intent.versions.begin(), intent.versions.end());
+    }
+    if (active.value->has_value() && std::find(intent.versions.begin(), intent.versions.end(), **active.value) == intent.versions.end())
+      return {{}, fail(ErrorCode::invalid_receipt, "pending removal does not own the active version")};
+    std::optional<InstallationLock> exposureLock;
+#ifdef _WIN32
+    if (executable != root / "bin/vix.exe")
+      return {{}, fail(ErrorCode::executable_exposure_failed, "Windows managed removal does not own this executable directory")};
+    const auto exposed = detail::read_junction(root / "bin");
+    if (!exposed.valid()) return {{}, exposed.error};
+    if (exposed.value->has_value() && (**exposed.value).lexically_normal() != (root / "current/bin").lexically_normal())
+      return {{}, fail(ErrorCode::executable_exposure_failed, "managed removal refuses an unrelated Windows executable directory")};
+    std::optional<detail::WindowsUserPathChange> pathChange;
+    const auto pathIntent = present(root / "user-path.toml");
+    if (!pathIntent.valid()) return {{}, pathIntent.error};
+    if (*pathIntent.value)
+    {
+      const auto bytes = read_install_receipt_bytes(root / "user-path.toml", 1024u * 1024u);
+      if (!bytes.valid()) return {{}, bytes.error};
+      const auto change = detail::parse_windows_user_path_intent(*bytes.value);
+      auto bin = root / "bin"; bin.make_preferred();
+      if (!change.valid() || change.value->directory != bin.u16string())
+        return {{}, fail(ErrorCode::invalid_receipt, "Windows user PATH removal does not own its recorded directory")};
+      pathChange = *change.value;
+    }
+#else
+    const auto exposureParent = present(executable.parent_path());
+    if (!exposureParent.valid()) return {{}, exposureParent.error};
+    if (*exposureParent.value)
+    {
+      if (!ordinary_directory(executable.parent_path()))
+        return {{}, fail(ErrorCode::executable_exposure_failed, "managed executable parent is aliased or invalid")};
+      exposureLock.emplace(executable.parent_path(), ".vix-executable.lock");
+      if (!exposureLock->valid()) return {{}, fail(ErrorCode::executable_exposure_failed, "managed executable removal lock is unavailable")};
+    }
+    const auto exposed = present(executable);
+    if (!exposed.valid()) return {{}, exposed.error};
+    if (*exposed.value)
+    {
+      std::error_code error;
+      if (!fs::is_symlink(fs::symlink_status(executable, error)) || error)
+        return {{}, fail(ErrorCode::executable_exposure_failed, "managed removal refuses an unrelated executable")};
+      const auto target = fs::read_symlink(executable, error);
+      if (error || (executable.parent_path() / target).lexically_normal() != root / "current/bin/vix")
+        return {{}, fail(ErrorCode::executable_exposure_failed, "managed removal refuses an unrelated PATH entry")};
+    }
+#endif
+    if (!resuming)
+    {
+      const auto bytes = detail::serialize_uninstallation_intent(intent);
+      if (!bytes.valid()) return {{}, bytes.error};
+      const auto temporary = retire_installation_metadata(root / "uninstall.pending.toml.next");
+      if (!temporary.valid()) return {{}, temporary.error};
+      const auto published = publish_installation_metadata(pendingPath, *bytes.value);
+      if (!published.valid()) return {{}, published.error};
+    }
+#ifdef _WIN32
+    if (pathChange)
+    {
+      const auto removed = detail::remove_windows_user_path(*pathChange);
+      if (!removed.valid()) return {{}, removed.error};
+    }
+    if (exposed.value->has_value())
+    {
+      const auto removed = detail::remove_junction(root / "bin", **exposed.value);
+      if (!removed.valid()) return {{}, removed.error};
+    }
+#else
+    if (*exposed.value)
+    {
+      std::error_code error;
+      if (!fs::remove(executable, error) || error)
+        return {{}, fail(ErrorCode::executable_exposure_failed, "managed executable exposure could not be removed")};
+    }
+    auto backup = executable; backup += ".before-vix-managed";
+    const auto backupPresent = present(backup);
+    if (!backupPresent.valid()) return {{}, backupPresent.error};
+    if (*backupPresent.value) outcome.unmanagedRecoveryExecutable = backup;
+#endif
+    const auto deactivated = activator.rollback({});
+    if (!deactivated.valid()) return {{}, deactivated.error};
+    for (const auto &version : intent.versions)
+    {
+      if (!parse_path_version(version)) return {{}, fail(ErrorCode::invalid_receipt, "pending removal contains an unsupported version")};
+      const auto path = root / "versions" / version;
+      const auto remaining = present(path);
+      if (!remaining.valid()) return {{}, remaining.error};
+      if (*remaining.value)
+      {
+        const auto owned = read_version_ownership(root, version, host);
+        if (!owned.valid()) return {{}, owned.error};
+        const auto retired = retire_inventoried_version(path, *owned.value);
+        if (!retired.valid()) return {{}, retired.error};
+      }
+      const auto retired = retire_installation_metadata(root / "ownership" / (version + ".toml"));
+      if (!retired.valid()) return {{}, retired.error};
+      outcome.removedVersions.push_back(version);
+    }
+    const auto receiptPresent = present(root / "install.toml");
+    if (!receiptPresent.valid()) return {{}, receiptPresent.error};
+    if (*receiptPresent.value)
+    {
+      const auto currentReceipt = read_install_receipt_bytes(root / "install.toml");
+      if (!currentReceipt.valid() || *currentReceipt.value != intent.receipt)
+        return {{}, fail(ErrorCode::invalid_receipt, "installation receipt changed during removal; remaining metadata was preserved")};
+      const auto retired = retire_installation_metadata(root / "install.toml");
+      if (!retired.valid()) return {{}, retired.error};
+    }
+#ifdef _WIN32
+    const auto retiredPath = retire_installation_metadata(root / "user-path.toml");
+    if (!retiredPath.valid()) return {{}, retiredPath.error};
+#endif
+    outcome.preservedVersions.clear();
+    std::error_code remainingError;
+    for (fs::directory_iterator entry{root / "versions", remainingError}, end; !remainingError && entry != end; entry.increment(remainingError))
+    {
+      if (outcome.preservedVersions.size() == 1000)
+        return {{}, fail(ErrorCode::invalid_receipt, "remaining unmanaged versions exceed the reporting budget; metadata was preserved")};
+      outcome.preservedVersions.push_back(util::native_path_text(entry->path().filename()));
+    }
+    if (remainingError) return {{}, fail(ErrorCode::invalid_receipt, "remaining versions could not be observed; removal intent was preserved")};
+    const auto completed = retire_installation_metadata(pendingPath);
+    if (!completed.valid()) return {{}, completed.error};
+    return {std::move(outcome), {}};
+  }
+  catch (const fs::filesystem_error &)
+  { return {{}, fail(ErrorCode::invalid_distribution, "managed removal encountered an inaccessible or unrepresentable path; remaining files were preserved")}; }
+
   Result<Unit> register_windows_managed_user_path(const fs::path &installationRoot)
   try
   {
@@ -620,6 +916,8 @@ namespace vix::cli::distribution
     InstallationLock installationLock{installationRoot};
     if (!installationLock.valid())
       return {{}, fail(ErrorCode::executable_exposure_failed, "managed installation lock is unavailable for user PATH registration")};
+    const auto removal = reject_pending_uninstallation(installationRoot);
+    if (!removal.valid()) return removal;
     const auto receiptBytes = read_install_receipt_bytes(installationRoot / "install.toml");
     if (!receiptBytes.valid()) return {{}, receiptBytes.error};
     const auto receipt = parse_install_receipt(*receiptBytes.value);
@@ -887,6 +1185,8 @@ namespace vix::cli::distribution
     installationLock.emplace(installationRoot);
     if (!installationLock->valid())
       return {{}, fail(ErrorCode::activation_failed, "installation lock is unavailable or unsafe")};
+    const auto removal = reject_pending_uninstallation(installationRoot);
+    if (!removal.valid()) return {{}, removal.error};
     const auto receiptStatus = fs::symlink_status(installationRoot / "install.toml", ec);
     if (ec && ec != std::errc::no_such_file_or_directory)
       return {{}, fail(ErrorCode::invalid_receipt, "existing installation receipt could not be inspected")};
@@ -1413,6 +1713,8 @@ namespace vix::cli::distribution
       return {{},
               fail(ErrorCode::activation_failed,
                    "another upgrade is active or the upgrade lock is unsafe")};
+    const auto removal = reject_pending_uninstallation(root);
+    if (!removal.valid()) return {{}, removal.error};
     const auto cleanedStaging = clear_interrupted_upgrade_staging(root);
     if (!cleanedStaging.valid())
       return {{}, cleanedStaging.error};

@@ -123,13 +123,45 @@ int main(int argc, char **argv)
 {
   using namespace vix::cli::distribution;
   const bool validateOnly = argc == 2 && std::string_view{argv[1]} == "--validate-provisioning";
-  if (argc != 1 && !validateOnly)
+  const bool uninstall = argc == 2 && std::string_view{argv[1]} == "--uninstall";
+  if (argc != 1 && !validateOnly && !uninstall)
   {
-    vix::cli::style::error(std::string("Usage: vix-installer [--validate-provisioning]"), vix::cli::diagnostics::Category::arguments);
+    vix::cli::style::error(std::string("Usage: vix-installer [--validate-provisioning | --uninstall]"), vix::cli::diagnostics::Category::arguments);
     return 2;
   }
   try
   {
+    if (uninstall)
+    {
+      // Local removal does not require a release source, signing authority,
+      // network, compiler or provider. Only this managed installation is owned.
+      const auto host = detect_host_platform();
+      const auto home = default_managed_vix_home(), exposed = default_vix_executable_path();
+      if (!host.valid() || !home.valid() || !exposed.valid())
+      {
+        const auto &error = !host.valid() ? host.error.value() : !home.valid() ? home.error.value() : exposed.error.value();
+        vix::cli::diagnostics::present_diagnostic(vix::cli::diagnostics::from_distribution_error(error), vix::cli::diagnostics::Category::toolchain, std::cerr);
+        return 1;
+      }
+      const auto result = uninstall_managed_distribution(*home.value, *exposed.value, *host.value);
+      if (!result.valid())
+      {
+        vix::cli::diagnostics::present_diagnostic(vix::cli::diagnostics::from_distribution_error(*result.error), vix::cli::diagnostics::Category::toolchain, std::cerr);
+        return 1;
+      }
+      std::cout << (result.value->alreadyAbsent ? "No active managed installation remains.\n" : "Managed Vix installation removed.\n");
+      if (!result.value->preservedVersions.empty())
+        std::cout << "Preserved version entries without removal ownership: " << result.value->preservedVersions.size() << '\n';
+      if (result.value->unmanagedRecoveryExecutable)
+        std::cout << "Unmanaged executable recovery copy preserved: " << vix::cli::util::native_path_text(*result.value->unmanagedRecoveryExecutable) << '\n';
+      std::cout << "Projects, shared caches, configuration and system toolchains are preserved.\n";
+#ifdef _WIN32
+      DWORD_PTR notified = 0;
+      (void)SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"Environment"),
+          SMTO_ABORTIFHUNG, 2000, &notified);
+#endif
+      return 0;
+    }
     const auto sourceBytes = decode_hex(vix_installer::provisioned::distribution_source_hex);
     const auto trustBytes = decode_hex(vix_installer::provisioned::release_trust_hex);
     const std::string sourceText{sourceBytes.begin(), sourceBytes.end()};

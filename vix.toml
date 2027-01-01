@@ -3047,6 +3047,13 @@ arguments = ["--ownership"]
 timeout-ms = 30000
 
 [[tests]]
+name = "distribution-managed-uninstall-tests"
+target = "distribution-runtime-tests"
+arguments = ["--managed-uninstall"]
+when = { os = ["linux", "macos"] }
+timeout-ms = 90000
+
+[[tests]]
 name = "distribution-installer-transaction-tests"
 target = "distribution-runtime-tests"
 arguments = ["--installer-transactions"]

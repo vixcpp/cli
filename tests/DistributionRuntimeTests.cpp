@@ -81,6 +81,20 @@ namespace
         !d::valid_ownership_identity("file:0:" + hash + ":exec:2", false) &&
         !d::valid_ownership_identity("file:0:" + hash + ":exec:0", true),
         "ownership identity bounds or platform mode contract is incorrect");
+    const auto receipt = serialize_install_receipt({1, "current", {2, 4, 0, {}}, *parse_host_platform(host).value,
+        "stable", InstallKind::managed, {}, owned.root});
+    require(receipt.valid(), "cannot prepare uninstall intent receipt");
+    d::UninstallationIntent removal{owned.root, owned.root + "/bin/vix", *receipt.value, {"2.4.0"}};
+    const auto removalBytes = d::serialize_uninstallation_intent(removal);
+    const auto removalParsed = removalBytes.valid() ? d::parse_uninstallation_intent(*removalBytes.value) : decltype(d::parse_uninstallation_intent({})){};
+    require(removalParsed.valid() && removalParsed.value->receipt == removal.receipt && removalParsed.value->versions == removal.versions,
+        "uninstall intent did not preserve exact receipt or owned version list");
+    require(!d::parse_uninstallation_intent(*removalBytes.value + "\nunknown = true\n").valid(),
+        "uninstall intent accepted unknown fields");
+    removal.versions.push_back("2.4.0");
+    require(!d::serialize_uninstallation_intent(removal).valid(), "uninstall intent accepted duplicate versions");
+    removal.versions = {"../user"};
+    require(!d::serialize_uninstallation_intent(removal).valid(), "uninstall intent accepted an escaping version");
     std::cout << "Installation ownership strict model, observed content, platform conventions and malformed metadata PASS\n";
     return 0;
   }
@@ -227,9 +241,10 @@ namespace
 
   SignedReleaseManifest signed_fixture(const std::string &archiveBytes, const std::string &generation = "current",
                                        std::optional<ReleaseComponent> component = std::nullopt,
-                                       vix::cli::project::native::Version releaseVersion = {2, 4, 0, {}})
+                                       vix::cli::project::native::Version releaseVersion = {2, 4, 0, {}},
+                                       const std::string &hostName = "x86_64-linux-gnu")
   {
-    const auto host = parse_host_platform("x86_64-linux-gnu");
+    const auto host = parse_host_platform(hostName);
     const auto digest = digest_distribution_artifact(archiveBytes);
     assert(host.valid() && digest.valid());
     ReleaseManifest manifest;
@@ -463,6 +478,132 @@ namespace
   }
 
 #if !defined(_WIN32)
+  int run_managed_uninstallation_tests()
+  {
+    const auto require = [](bool condition, const char *message)
+    { if (!condition) throw std::runtime_error(message); };
+    const auto host = detect_host_platform();
+    require(host.valid(), "cannot observe native uninstall fixture host");
+    for (const auto *scenario : {"normal", "unknown-file", "modified-file", "missing-inventory", "corrupt-inventory",
+        "foreign-exposure", "external-receipt", "concurrent", "pending", "partial", "removed-version", "removed-receipt"})
+    {
+      const std::string_view kind{scenario};
+      const auto parent = make_root(std::string{"uninstall-"} + scenario);
+      const auto home = parent / "managed", executable = parent / "bin/vix";
+      fs::create_directories(parent / "bin");
+      fs::permissions(parent / "bin", fs::perms::owner_all, fs::perm_options::replace);
+      const auto archive = write_minimal_distribution_archive(parent / "fixture.tar.gz");
+      std::ifstream archiveInput(archive, std::ios::binary);
+      const std::string archiveBytes{std::istreambuf_iterator<char>{archiveInput}, {}};
+      const auto trust = trusted_release_store(parent);
+      FakeSource source; source.value = signed_fixture(archiveBytes, "current", {}, {2, 4, 0, {}}, host.value->canonical());
+      FakeFetcher fetcher; fetcher.bytes = archiveBytes;
+      SafeDistributionArchiveExtractor extractor;
+      ManagedInstallationActivator activator{home};
+      ManagedExecutableExposure exposure{executable};
+      ManagedInstallerRuntime installer{source, fetcher, extractor, activator, exposure};
+      const auto installed = installer.install(home, trust, executable, *host.value);
+      require(installed.valid(), "cannot prepare authenticated real-extractor managed uninstall fixture");
+      fs::create_directories(home / "versions/2.3.0");
+      std::ofstream(home / "versions/2.3.0/legacy-data") << "preserve old version without ownership";
+      fs::create_directories(home / "packages");
+      std::ofstream(home / "packages/user-content") << "preserve shared content";
+      std::ofstream(parent / "bin/vix.before-vix-managed") << "preserve unmanaged backup";
+      std::ofstream(home / "user-path.toml") << "unrelated POSIX user content";
+      const auto binary = home / "versions/2.4.0/bin/vix";
+      const auto ledger = home / "ownership/2.4.0.toml";
+      if (kind == "unknown-file") std::ofstream(home / "versions/2.4.0/user-file") << "preserve";
+      if (kind == "modified-file")
+      {
+        const auto time = fs::last_write_time(binary);
+        // Authenticated extraction intentionally publishes read-only files.
+        // Model an actual user modification rather than a failed silent write.
+        fs::permissions(binary, fs::perms::owner_write, fs::perm_options::add);
+        std::ofstream output(binary); output << "changed executable contents"; output.close();
+        require(output.good() && fs::file_size(binary) == 27, "modified-content fixture was not written with the intended identical size");
+        fs::last_write_time(binary, time);
+      }
+      if (kind == "missing-inventory") fs::remove(ledger);
+      if (kind == "corrupt-inventory") std::ofstream(ledger) << "format=2";
+      if (kind == "foreign-exposure")
+      { fs::remove(executable); fs::create_symlink(parent / "bin/vix.before-vix-managed", executable); }
+      if (kind == "external-receipt")
+      {
+        std::ifstream input(home / "install.toml");
+        const auto receipt = parse_install_receipt(std::string{std::istreambuf_iterator<char>{input}, {}});
+        require(receipt.valid(), "cannot parse fixture receipt");
+        auto external = *receipt.value; external.installKind = InstallKind::external; external.externalOwner = "fixture-manager";
+        const auto bytes = serialize_install_receipt(external);
+        require(bytes.valid(), "cannot serialize externally managed fixture");
+        std::ofstream(home / "install.toml") << *bytes.value;
+      }
+      if (kind == "pending" || kind == "partial" || kind == "removed-version" || kind == "removed-receipt")
+      {
+        std::ifstream input(home / "install.toml");
+        const std::string receipt{std::istreambuf_iterator<char>{input}, {}};
+        const auto intent = detail::serialize_uninstallation_intent({vix::cli::util::native_path_text(home),
+            vix::cli::util::native_path_text(executable), receipt, {"2.4.0"}});
+        require(intent.valid(), "cannot prepare interrupted uninstall intent");
+        std::ofstream(home / "uninstall.pending.toml") << *intent.value;
+        const auto blocked = installer.install(home, trust, executable, *host.value);
+        require(!blocked.valid() && blocked.error->message.find("uninstallation is pending") != std::string::npos,
+            "installer crossed an in-progress removal transaction");
+        if (kind != "pending")
+        {
+          fs::remove(executable);
+          require(activator.rollback({}).valid(), "cannot prepare interrupted deactivation");
+          fs::remove(binary);
+          if (kind != "partial") fs::remove_all(home / "versions/2.4.0"); // Fixture-owned state replay only.
+          if (kind == "removed-receipt") { fs::remove(ledger); fs::remove(home / "install.toml"); }
+        }
+      }
+      const bool refused = kind == "unknown-file" || kind == "modified-file" || kind == "missing-inventory" ||
+          kind == "corrupt-inventory" || kind == "foreign-exposure" || kind == "external-receipt";
+      if (kind == "concurrent")
+      {
+        std::array<Result<ManagedUninstallationOutcome>, 2> results;
+        std::barrier start{3};
+        std::thread first{[&] { start.arrive_and_wait(); results[0] = uninstall_managed_distribution(home, executable, *host.value); }};
+        std::thread second{[&] { start.arrive_and_wait(); results[1] = uninstall_managed_distribution(home, executable, *host.value); }};
+        start.arrive_and_wait(); first.join(); second.join();
+        require(results[0].valid() && results[1].valid() && results[0].value->alreadyAbsent != results[1].value->alreadyAbsent,
+            "concurrent managed removals did not serialize or performed duplicate removal");
+      }
+      else
+      {
+        const auto removed = uninstall_managed_distribution(home, executable, *host.value);
+        if (refused)
+        {
+          if (removed.valid() || !fs::is_regular_file(binary) || !fs::exists(executable) || fs::exists(home / "uninstall.pending.toml"))
+            throw std::runtime_error(std::string{"unsafe managed removal scenario "} + scenario +
+                ": valid=" + std::to_string(removed.valid()) + ", binary=" + std::to_string(fs::is_regular_file(binary)) +
+                ", executable=" + std::to_string(fs::exists(executable)) + ", pending=" + std::to_string(fs::exists(home / "uninstall.pending.toml")) +
+                (removed.error ? ": " + removed.error->message : ""));
+          continue;
+        }
+        if (!removed.valid()) throw std::runtime_error(std::string{"managed removal scenario "} + scenario + ": " + removed.error->message);
+        require(removed.value->removedVersions == std::vector<std::string>{"2.4.0"} &&
+            removed.value->preservedVersions == std::vector<std::string>{"2.3.0"} && removed.value->unmanagedRecoveryExecutable,
+            "managed removal did not report preserved versions or unmanaged recovery content");
+      }
+      require(!fs::exists(home / "versions/2.4.0") && !fs::exists(home / "install.toml") &&
+          !fs::exists(home / "uninstall.pending.toml") && !fs::is_symlink(executable) &&
+          fs::is_regular_file(home / "versions/2.3.0/legacy-data") && fs::is_regular_file(home / "packages/user-content") &&
+          fs::is_regular_file(home / "user-path.toml") && fs::is_regular_file(parent / "bin/vix.before-vix-managed"),
+          "managed removal left an active artifact or removed unowned content");
+      const auto repeated = uninstall_managed_distribution(home, executable, *host.value);
+      require(repeated.valid() && repeated.value->alreadyAbsent, "completed removal is not idempotent");
+      if (kind == "normal")
+      {
+        const auto reinstalled = installer.install(home, trust, executable, *host.value);
+        require(reinstalled.valid() && fs::is_regular_file(executable) && fs::exists(home / "install.toml"),
+            "a completed uninstall prevented a fresh authenticated installation");
+      }
+    }
+    std::cout << "Authenticated managed uninstall, preservation, refusal, recovery-state replay and concurrency PASS\n";
+    return 0;
+  }
+
   int run_installer_transaction_tests()
   {
     const auto require = [](bool condition, const char *message)
@@ -933,6 +1074,8 @@ int main(int argc, char **argv)
   if (argc == 2 && std::string_view{argv[1]} == "--verified-byte-input")
     return run_verified_archive_input_tests();
 #if !defined(_WIN32)
+  if (argc == 2 && std::string_view{argv[1]} == "--managed-uninstall")
+    return run_managed_uninstallation_tests();
   if (argc == 2 && std::string_view{argv[1]} == "--unmanaged-exposure")
     return run_unmanaged_exposure_tests();
   if (argc == 4 && std::string_view{argv[1]} == "--installation-interruption-worker")

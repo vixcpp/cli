@@ -40,6 +40,22 @@ int main() try
   require(!d::serialize_windows_user_path_intent(changed).valid(), "intent certified an unrelated PATH edit");
   require(!d::user_path_unhex("d800") && !d::user_path_unhex("0000") && !d::user_path_unhex("not-hex"),
       "malformed UTF-16 recovery encoding was accepted");
+  const auto restore = d::plan_windows_user_path_removal(*update.value, update.value->after);
+  require(restore.valid() && *restore.value == update.value->before, "unchanged managed PATH did not restore its exact prior value");
+  const auto missing = d::plan_windows_user_path_removal(*fresh.value, fresh.value->after);
+  require(missing.valid() && !missing.value->has_value(), "removing a newly created PATH did not restore missing state");
+  const auto restoreEmpty = d::plan_windows_user_path_removal(*empty.value, empty.value->after);
+  require(restoreEmpty.valid() && *restoreEmpty.value == empty.value->before, "original empty PATH was deleted");
+  const d::WindowsUserPathValue edited{false, u"C:\\new;" + update.value->after->text + u";;C:\\last"};
+  const auto keepEdits = d::plan_windows_user_path_removal(*update.value, edited);
+  require(keepEdits.valid() && *keepEdits.value == std::optional{d::WindowsUserPathValue{false,
+      u"C:\\new;" + original.text + u";;C:\\last"}}, "managed removal lost unrelated PATH edits, empty segments or type");
+  const auto alreadyRemoved = d::plan_windows_user_path_removal(*update.value, original);
+  require(alreadyRemoved.valid() && *alreadyRemoved.value == std::optional{original}, "PATH removal is not idempotent");
+  const auto duplicate = d::plan_windows_user_path_removal(*update.value,
+      d::WindowsUserPathValue{false, directory + u';' + directory});
+  require(!duplicate.valid() && duplicate.error->message.find("ambiguous duplicate") != std::string::npos,
+      "ambiguous user PATH entries were removed without ownership proof");
   std::cout << "Windows user PATH composition and recovery-intent fixtures PASS; real registry execution NOT RUN\n";
 }
 catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }

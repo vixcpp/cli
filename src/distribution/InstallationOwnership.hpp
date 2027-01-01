@@ -135,5 +135,67 @@ namespace vix::cli::distribution::detail
     }
     catch (const toml::parse_error &) { return reject(); }
   }
+
+  struct UninstallationIntent
+  {
+    std::string root;
+    std::string executable;
+    std::string receipt;
+    std::vector<std::string> versions;
+  };
+  inline constexpr std::uint64_t maximum_uninstallation_intent_bytes = 1024u * 1024u;
+  inline Result<std::string> serialize_uninstallation_intent(const UninstallationIntent &intent)
+  {
+    const auto receipt = parse_install_receipt(intent.receipt);
+    if (intent.root.empty() || intent.root.size() > 4096 || !util::valid_utf8(intent.root) ||
+        intent.root.find('\0') != intent.root.npos || intent.executable.empty() || intent.executable.size() > 4096 ||
+        !util::valid_utf8(intent.executable) || intent.executable.find('\0') != intent.executable.npos ||
+        intent.receipt.size() > maximum_install_receipt_bytes || !receipt.valid() ||
+        receipt.value->installKind != InstallKind::managed || receipt.value->installationRoot != intent.root ||
+        intent.versions.empty() || intent.versions.size() > 1000)
+      return {{}, Error{ErrorCode::invalid_receipt, "uninstallation intent has invalid ownership or exceeds its bounds"}};
+    std::set<std::string> unique;
+    toml::array versions;
+    for (const auto &version : intent.versions)
+    {
+      if (version.size() > 128 || !util::valid_utf8(version) ||
+          vix::engine::native::detail::portable_output_component_issue(version) || !unique.insert(version).second)
+        return {{}, Error{ErrorCode::invalid_receipt, "uninstallation intent contains an invalid or duplicate version"}};
+      versions.push_back(version);
+    }
+    toml::table document{{"format", 1}, {"installation-root", intent.root}, {"executable", intent.executable},
+        {"receipt", intent.receipt}, {"versions", std::move(versions)}};
+    std::ostringstream stream; stream << document;
+    auto bytes = stream.str();
+    if (bytes.size() > maximum_uninstallation_intent_bytes)
+      return {{}, Error{ErrorCode::invalid_receipt, "uninstallation intent exceeds its byte budget"}};
+    return {std::move(bytes), {}};
+  }
+  inline Result<UninstallationIntent> parse_uninstallation_intent(const std::string &bytes)
+  {
+    const auto reject = []() -> Result<UninstallationIntent>
+    { return {{}, Error{ErrorCode::invalid_receipt, "uninstallation intent is invalid or incompatible"}}; };
+    if (bytes.size() > maximum_uninstallation_intent_bytes) return reject();
+    try
+    {
+      const auto document = toml::parse(bytes);
+      if (document.size() != 5 || document["format"].value<std::int64_t>() != 1) return reject();
+      const auto root = document["installation-root"].value<std::string>();
+      const auto executable = document["executable"].value<std::string>();
+      const auto receipt = document["receipt"].value<std::string>();
+      const auto versions = document["versions"].as_array();
+      if (!root || !executable || !receipt || !versions || versions->size() > 1000) return reject();
+      UninstallationIntent result{*root, *executable, *receipt, {}};
+      for (const auto &entry : *versions)
+      {
+        const auto version = entry.value<std::string>();
+        if (!version) return reject();
+        result.versions.push_back(*version);
+      }
+      if (!serialize_uninstallation_intent(result).valid()) return reject();
+      return {std::move(result), {}};
+    }
+    catch (const toml::parse_error &) { return reject(); }
+  }
 }
 #endif

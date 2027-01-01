@@ -1575,6 +1575,9 @@ if(Python3_Interpreter_FOUND)
     TIMEOUT 90 ENVIRONMENT "PYTHONOPTIMIZE=0")
 endif()
 if(UNIX)
+  add_test(NAME vix_cli_distribution_managed_uninstall_tests
+    COMMAND vix_cli_distribution_runtime_tests --managed-uninstall)
+  set_tests_properties(vix_cli_distribution_managed_uninstall_tests PROPERTIES TIMEOUT 90)
   add_test(NAME vix_cli_distribution_unmanaged_exposure_tests
     COMMAND vix_cli_distribution_runtime_tests --unmanaged-exposure)
   set_tests_properties(vix_cli_distribution_unmanaged_exposure_tests PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)

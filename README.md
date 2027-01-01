@@ -390,6 +390,22 @@ when the current terminal still selects another entry. New terminals may be
 required. A registration failure leaves installed files available by absolute
 path. Actual registry/platform execution requires Windows qualification.
 
+`vix-installer --uninstall` removes an installation owned by the official
+installer without contacting a release service or requiring a compiler.
+Authenticated installations record bounded version inventories separately from
+the active receipt. Removal verifies their current content first, refuses
+modified or additional files, and preserves older versions without reliable
+ownership metadata. It removes the owned executable exposure and, on Windows,
+the owned user-PATH entry while retaining unrelated environment edits.
+Ambiguous PATH ownership is rejected. Projects, configuration, shared package
+caches and system toolchains are never removed. Adjacent unmanaged executable
+backups remain available for explicit recovery; they are not automatically
+restored. Remaining metadata and unowned version entries may retain the managed
+root directory. Interrupted removal keeps a persistent intent; repeat the same
+operation to resume it before reinstalling. Close programs using installed
+files when the operating system prevents their removal, and run the standalone
+installer from outside the installed version being removed.
+
 Native qualification registrations preserve the existing compiler, package,
 publication and frontend fixtures. Python runners require Python 3.11 or newer
 selected on `PATH`; they run serially with assertions enabled. During the

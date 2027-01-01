@@ -119,6 +119,21 @@ namespace vix::cli::distribution
   // calls reobserve registry state; stored intent is never a success certificate.
   [[nodiscard]] Result<Unit> register_windows_managed_user_path(const std::filesystem::path &installationRoot);
 
+  struct ManagedUninstallationOutcome
+  {
+    std::vector<std::string> removedVersions;
+    std::vector<std::string> preservedVersions;
+    std::optional<std::filesystem::path> unmanagedRecoveryExecutable;
+    bool alreadyAbsent{false};
+  };
+  // Explicit local removal only. Authenticated installation inventories and
+  // fresh content observations establish ownership; unknown content is never
+  // recursively deleted. Shared caches, projects and system tools are outside
+  // this operation. An interrupted removal is resumed from its durable intent.
+  [[nodiscard]] Result<ManagedUninstallationOutcome> uninstall_managed_distribution(
+      const std::filesystem::path &installationRoot, const std::filesystem::path &exposedExecutable,
+      const HostPlatform &host);
+
   class ManagedExecutableExposure final : public ExecutableExposure
   {
   public:

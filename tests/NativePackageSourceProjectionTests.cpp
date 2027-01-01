@@ -137,6 +137,13 @@ int foundation(void);
       externalSource.project.packages.empty() && externalSource.externalCmakeTargets.size() == 1 &&
       externalSource.owners.size() == 1 && externalSource.owners.contains(root / "library with spaces"),
       "explicit external compatibility must preserve source ownership without inventing a Registry provider or native publication");
+  compatibility.externalCmakeTargets.emplace("absent::optional", "Provider::Optional");
+  require(!d::project_native_package_sources(workspace, compatibility).valid(),
+      "an unknown required external provider cannot disappear");
+  compatibility.optionalExternalCmakeTargets.insert("absent::optional");
+  const auto optionalSource = d::project_native_package_sources(workspace, compatibility);
+  require(optionalSource.valid() && optionalSource.externalCmakeTargets.size() == 1,
+      "an explicitly optional absent provider must not become a phantom dependency");
   d::NativePackageSourceRequest request;
   request.name = "source-package";
   request.targets.emplace("app", "app");

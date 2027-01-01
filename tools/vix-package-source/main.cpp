@@ -51,7 +51,8 @@ try
                  "Prepare source-package metadata with the existing Engine graph and manifest contracts.\n"
                  "JSON output is preparation metadata; absolute source locators must not enter published content.\n";
     std::cout << "External compatibility only: --cmake-workspace WORKSPACE --name NAME --version VERSION "
-                 "--export SOURCE=TARGET --cmake-export TARGET=ALIAS [--cmake-boundary SOURCE=ALIAS]\n";
+                 "--export SOURCE=TARGET --cmake-export TARGET=ALIAS [--cmake-boundary SOURCE=ALIAS] "
+                 "[--cmake-optional-boundary SOURCE=ALIAS]\n";
     return 0;
   }
   if (argc < 5 || argc > 2054 || (argc - 3) % 2 != 0)

@@ -1,6 +1,7 @@
 #ifndef VIX_CLI_NATIVE_PACKAGE_SOURCE_PROJECTION_HPP
 #define VIX_CLI_NATIVE_PACKAGE_SOURCE_PROJECTION_HPP
 #include <map>
+#include <set>
 #include <vix/cli/project/native/Models.hpp>
 #include <vix/engine/NativeWorkspace.hpp>
 
@@ -22,6 +23,7 @@ namespace vix::cli::project::native::detail
     // never become Registry requirements or a runnable native manifest.
     bool compatibilityOnly{false};
     std::map<std::string, std::string> externalCmakeTargets;
+    std::set<std::string> optionalExternalCmakeTargets;
   };
   struct NativePackageSourceProjection
   {

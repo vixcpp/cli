@@ -29,12 +29,19 @@ namespace vix::cli::project::native::detail
     NativePackageSourceProjection result;
     const auto fail = [&](std::string issue) { result.issues.push_back(std::move(issue)); };
     if (request.targets.empty() || request.targets.size() > 256 || request.externalTargets.size() > 256 ||
-        request.externalCmakeTargets.size() > 256 || (!request.compatibilityOnly && !request.externalCmakeTargets.empty()) ||
+        request.externalCmakeTargets.size() > 256 || request.optionalExternalCmakeTargets.size() > 256 ||
+        (!request.compatibilityOnly && !request.externalCmakeTargets.empty()) ||
         workspace.targets.size() > 100000)
     {
       fail("source package projection requires a bounded, nonempty target selection");
       return result;
     }
+    for (const auto &name : request.optionalExternalCmakeTargets)
+      if (!request.externalCmakeTargets.contains(name))
+      {
+        fail("optional CMake boundary has no explicit provider binding: " + name);
+        return result;
+      }
     const auto root = std::find_if(workspace.projects.begin(), workspace.projects.end(),
                                    [](const auto &owner) { return owner.member == "."; });
     if (root == workspace.projects.end() || !root->root.is_absolute())
@@ -99,6 +106,7 @@ namespace vix::cli::project::native::detail
     for (const auto &[name, alias] : request.externalCmakeTargets)
     {
       const auto id = workspace.targetIdentities.find(name);
+      if (id == workspace.targetIdentities.end() && request.optionalExternalCmakeTargets.contains(name)) continue;
       if (id == workspace.targetIdentities.end() || !indices.contains(id->second) || request.targets.contains(name) ||
           external.contains(id->second) || alias.empty())
       {
@@ -106,7 +114,7 @@ namespace vix::cli::project::native::detail
         return result;
       }
       auto &target = bound.targets[indices.at(id->second)];
-      if (target.kind == TargetKind::executable || target.hostTool)
+      if (target.kind == TargetKind::executable || target.hostTool || target.artifactRole != n::NativeBuildRole::target)
       {
         fail("external CMake boundary requires a target-role library: " + name);
         return result;

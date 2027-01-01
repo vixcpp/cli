@@ -64,10 +64,12 @@ int native_workspace_cmake(int argc, char **argv)
     if (split == 0 || split == argument.npos || split + 1 == argument.size() || argument.find('=', split + 1) != argument.npos)
       throw std::runtime_error("external CMake binding requires NAME=VALUE");
     const std::string key{argument.substr(0, split)}, value{argument.substr(split + 1)};
+    const bool optional = option == "--cmake-optional-boundary";
     auto *destination = option == "--export" ? &request.targets : option == "--cmake-export" ? &aliases :
-        option == "--cmake-boundary" ? &request.externalCmakeTargets : nullptr;
+        (option == "--cmake-boundary" || optional) ? &request.externalCmakeTargets : nullptr;
     if (!destination || !destination->emplace(key, value).second)
       throw std::runtime_error("unknown or duplicate external CMake binding");
+    if (optional) request.optionalExternalCmakeTargets.insert(key);
   }
   if (request.name.empty() || version.empty() || aliases.size() != request.targets.size())
     throw std::runtime_error("external CMake preparation requires matching name/version/native exports and public aliases");

@@ -7,6 +7,7 @@
 #include <vix/cli/util/NativePathText.hpp>
 #include <vix/cli/util/Utf8.hpp>
 #include <vix/env/GetNative.hpp>
+#include <vix/engine/ObjectCache.hpp>
 
 #include <vix/engine/detail/tomlplusplus/toml.hpp>
 #include <vix/requests/Client.hpp>
@@ -62,10 +63,10 @@ namespace vix::cli::distribution
       int fd_{-1};
 #endif
     public:
-      explicit InstallationLock(const fs::path &root)
+      explicit InstallationLock(const fs::path &root, const fs::path &name = "upgrade.lock")
       {
         // Preserve the existing lock locator for cross-version serialization.
-        const auto path = root / "upgrade.lock";
+        const auto path = root / name;
         std::error_code ec;
         const auto status = fs::symlink_status(path, ec);
         if (!ec && fs::is_symlink(status))
@@ -558,9 +559,68 @@ namespace vix::cli::distribution
   catch (const std::exception &error)
   { return {{}, fail(ErrorCode::invalid_value, error.what())}; }
 
+  Result<UnmanagedExecutableObservation> inspect_unmanaged_executable(const fs::path &path)
+  try
+  {
+    const auto reject = [](std::string message) -> Result<UnmanagedExecutableObservation>
+    { return {{}, fail(ErrorCode::unmanaged_install, std::move(message))}; };
+#ifdef _WIN32
+    (void)path;
+    return reject("unmanaged Windows PATH entries require the Windows installation ownership contract");
+#else
+    const auto text = util::native_path_text(path);
+    if (!path.is_absolute() || path.lexically_normal() != path || text.size() > 16384 ||
+        !util::valid_utf8(text) || std::any_of(text.begin(), text.end(), [](unsigned char byte) { return byte < 32 || byte == 127; }))
+      return reject("unmanaged executable requires an absolute normalized, bounded path");
+    struct stat parent{}, entry{}, target{};
+    if (::lstat(path.parent_path().c_str(), &parent) != 0 || !S_ISDIR(parent.st_mode) ||
+        parent.st_uid != ::geteuid() || (parent.st_mode & 0022) != 0 ||
+        ::lstat(path.c_str(), &entry) != 0 || entry.st_uid != ::geteuid() ||
+        (!S_ISREG(entry.st_mode) && !S_ISLNK(entry.st_mode)))
+      return reject("unmanaged executable entry must be user-owned; its user-owned parent must not be group/world-writable");
+    std::error_code error;
+    UnmanagedExecutableObservation result; result.path = path;
+    if (S_ISLNK(entry.st_mode))
+    {
+      result.symbolicTarget = fs::read_symlink(path, error);
+      if (error) return reject("unmanaged executable symbolic target could not be observed");
+    }
+    result.resolvedExecutable = fs::canonical(path, error);
+    if (error || ::stat(result.resolvedExecutable.c_str(), &target) != 0 || !S_ISREG(target.st_mode) ||
+        target.st_uid != ::geteuid() || (target.st_mode & 0022) != 0 || (target.st_mode & 0100) == 0)
+      return reject("unmanaged executable target must be an executable, user-owned regular file");
+    auto root = result.resolvedExecutable.parent_path();
+    for (unsigned depth = 0; depth < 4 && !root.empty() && root != root.root_path(); ++depth, root = root.parent_path())
+    {
+      const auto receiptPath = root / "install.toml";
+      const auto status = fs::symlink_status(receiptPath, error);
+      if (error == std::errc::no_such_file_or_directory) { error.clear(); continue; }
+      if (error) return reject("existing installation ownership metadata could not be observed");
+      if (!fs::exists(status)) continue;
+      const auto bytes = read_install_receipt_bytes(receiptPath);
+      if (!bytes.valid()) return reject("existing installation ownership metadata is invalid");
+      const auto receipt = parse_install_receipt(*bytes.value);
+      if (!receipt.valid() || receipt.value->installKind != InstallKind::archive)
+        return reject("managed or externally owned installations must use their existing installation mechanism");
+    }
+    vix::engine::InputFingerprintSession inputs;
+    const auto sha = inputs.sha256_file_identity_bounded(result.resolvedExecutable, maximum_distribution_archive_bytes);
+    if (!sha) return reject("unmanaged executable content could not be observed within its budget");
+    result.sha256 = *sha; result.bytes = fs::file_size(result.resolvedExecutable, error);
+    if (error || result.bytes > maximum_distribution_archive_bytes) return reject("unmanaged executable size changed during observation");
+    result.permissions = fs::status(result.resolvedExecutable, error).permissions();
+    if (error) return reject("unmanaged executable permissions could not be observed");
+    return {std::move(result), {}};
+#endif
+  }
+  catch (const std::exception &)
+  { return {{}, fail(ErrorCode::unmanaged_install, "unmanaged executable observation failed")}; }
+
   Result<Unit> ManagedExecutableExposure::expose(const fs::path &installationRoot, const fs::path &activeExecutable)
   {
 #ifdef _WIN32
+    if (approvedReplacement_)
+      return {{}, fail(ErrorCode::unsupported_activation_platform, "unmanaged Windows PATH replacement is not authorized by the POSIX observation contract")};
     const auto expected = (installationRoot / "current" / "bin" / "vix.exe").lexically_normal();
     if (path_.empty() || !path_.is_absolute() || path_.filename() != L"vix.exe" ||
         !installationRoot.is_absolute() || activeExecutable.lexically_normal() != expected ||
@@ -590,6 +650,9 @@ namespace vix::cli::distribution
     if (activeExecutable.lexically_normal() != expectedTarget)
       return {{}, fail(ErrorCode::executable_exposure_failed, "PATH exposure must resolve through the managed current pointer")};
     std::error_code ec;
+    const auto produced = fs::status(activeExecutable, ec);
+    if (ec || !fs::is_regular_file(produced) || (produced.permissions() & fs::perms::owner_exec) == fs::perms::none)
+      return {{}, fail(ErrorCode::executable_exposure_failed, "managed executable must be published and executable before PATH exposure")};
     fs::create_directories(path_.parent_path(), ec);
     if (ec)
       return {{}, fail(ErrorCode::executable_exposure_failed, "user executable directory could not be created")};
@@ -599,12 +662,82 @@ namespace vix::cli::distribution
     const auto status = fs::symlink_status(path_, ec);
     if (!ec && fs::exists(status))
     {
-      if (!fs::is_symlink(status))
-        return {{}, fail(ErrorCode::executable_exposure_failed, "refusing to replace a non-symlink PATH entry")};
-      const auto existing = fs::read_symlink(path_, ec);
-      if (!ec && (path_.parent_path() / existing).lexically_normal() == desired.lexically_normal())
-        return {Unit{}, {}};
-      return {{}, fail(ErrorCode::executable_exposure_failed, "refusing to replace an unrelated vix PATH symlink")};
+      if (fs::is_symlink(status))
+      {
+        const auto existing = fs::read_symlink(path_, ec);
+        if (!ec && (path_.parent_path() / existing).lexically_normal() == desired.lexically_normal()) return {Unit{}, {}};
+      }
+      if (!approvedReplacement_ || approvedReplacement_->path != path_)
+        return {{}, fail(ErrorCode::executable_exposure_failed, "existing vix PATH entry requires explicit observed replacement approval")};
+      InstallationLock exposureLock{path_.parent_path(), ".vix-executable.lock"};
+      if (!exposureLock.valid()) return {{}, fail(ErrorCode::executable_exposure_failed, "executable replacement lock is unavailable")};
+      const auto current = inspect_unmanaged_executable(path_);
+      if (!current.valid() || *current.value != *approvedReplacement_)
+        return {{}, fail(ErrorCode::executable_exposure_failed, "unmanaged executable changed after replacement approval")};
+      static std::atomic<unsigned long long> sequence{0};
+      fs::path stage;
+      for (unsigned attempt = 0; attempt < 64; ++attempt)
+      {
+        stage = path_.parent_path() / (".vix-exposure-" + std::to_string(::getpid()) + "-" + std::to_string(sequence.fetch_add(1)));
+        if (fs::create_directory(stage, ec)) break;
+        if (ec && ec != std::errc::file_exists) return {{}, fail(ErrorCode::executable_exposure_failed, "executable exposure could not be staged")};
+        stage.clear(); ec.clear();
+      }
+      if (stage.empty()) return {{}, fail(ErrorCode::executable_exposure_failed, "exclusive executable exposure staging is unavailable")};
+      detail::OwnedDistributionStage cleanup{stage};
+      fs::permissions(stage, fs::perms::owner_all, ec);
+      if (ec) return {{}, fail(ErrorCode::executable_exposure_failed, "private executable recovery stage could not be protected")};
+      const auto backup = path_.parent_path() / (path_.filename().native() + ".before-vix-managed");
+      const auto backupStatus = fs::symlink_status(backup, ec);
+      if (ec && ec != std::errc::no_such_file_or_directory)
+        return {{}, fail(ErrorCode::executable_exposure_failed, "unmanaged executable recovery path could not be inspected")};
+      ec.clear();
+      if (!fs::exists(backupStatus))
+      {
+        if (current.value->symbolicTarget) fs::create_symlink(*current.value->symbolicTarget, backup, ec);
+        else
+        {
+          const auto bytes = detail::read_archive_input(path_, current.value->bytes);
+          if (!bytes.valid()) return {{}, fail(ErrorCode::executable_exposure_failed, "unmanaged executable changed while preparing its recovery copy")};
+          const auto preparedBackup = stage / "original";
+          std::ofstream output(preparedBackup, std::ios::binary); output.write(bytes.value->data(), static_cast<std::streamsize>(bytes.value->size()));
+          output.close();
+          if (!output.good()) return {{}, fail(ErrorCode::executable_exposure_failed, "unmanaged executable recovery content could not be staged")};
+          fs::permissions(preparedBackup, current.value->permissions, ec);
+          if (!ec)
+          {
+            const auto prepared = inspect_unmanaged_executable(preparedBackup);
+            if (!prepared.valid() || prepared.value->sha256 != current.value->sha256 || prepared.value->bytes != current.value->bytes)
+              return {{}, fail(ErrorCode::executable_exposure_failed, "staged unmanaged recovery content is invalid")};
+            fs::create_hard_link(preparedBackup, backup, ec);
+          }
+        }
+        if (ec) return {{}, fail(ErrorCode::executable_exposure_failed, "unmanaged executable recovery copy could not be created")};
+      }
+      auto saved = inspect_unmanaged_executable(backup);
+      if (!saved.valid()) return {{}, fail(ErrorCode::executable_exposure_failed, "unmanaged recovery copy is incomplete or unsafe")};
+      saved.value->path = current.value->path;
+      if (!current.value->symbolicTarget) saved.value->resolvedExecutable = current.value->resolvedExecutable;
+      if (*saved.value != *current.value)
+        return {{}, fail(ErrorCode::executable_exposure_failed, "unmanaged recovery copy differs from the approved executable")};
+      if (!current.value->symbolicTarget)
+      {
+        const int file = ::open(backup.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        const bool flushed = file >= 0 && ::fsync(file) == 0;
+        if (file >= 0) ::close(file);
+        if (!flushed) return {{}, fail(ErrorCode::executable_exposure_failed, "unmanaged recovery content could not be flushed")};
+      }
+      const int parent = ::open(path_.parent_path().c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+      const bool durable = parent >= 0 && ::fsync(parent) == 0;
+      if (parent >= 0) ::close(parent);
+      if (!durable) return {{}, fail(ErrorCode::executable_exposure_failed, "unmanaged recovery directory could not be flushed")};
+      fs::create_symlink(desired, stage / "vix", ec);
+      const auto unchanged = inspect_unmanaged_executable(path_);
+      if (ec || !unchanged.valid() || *unchanged.value != *current.value)
+        return {{}, fail(ErrorCode::executable_exposure_failed, "unmanaged executable changed before atomic PATH replacement")};
+      fs::rename(stage / "vix", path_, ec);
+      if (ec) return {{}, fail(ErrorCode::executable_exposure_failed, "atomic executable PATH replacement failed; original recovery copy is preserved")};
+      return {Unit{}, {}};
     }
     if (ec != std::errc::no_such_file_or_directory && ec)
       return {{}, fail(ErrorCode::executable_exposure_failed, "PATH entry could not be inspected")};

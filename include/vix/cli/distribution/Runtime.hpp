@@ -97,15 +97,34 @@ namespace vix::cli::distribution
   Result<std::filesystem::path> default_managed_vix_home();
   Result<std::filesystem::path> default_vix_executable_path();
 
+  struct UnmanagedExecutableObservation
+  {
+    std::filesystem::path path;
+    std::filesystem::path resolvedExecutable;
+    std::optional<std::filesystem::path> symbolicTarget;
+    std::string sha256;
+    std::uintmax_t bytes{0};
+    std::filesystem::perms permissions{std::filesystem::perms::unknown};
+    bool operator==(const UnmanagedExecutableObservation &) const = default;
+  };
+  // Read-only observation of a user-owned POSIX PATH entry. No execution,
+  // acquisition, replacement or approval. Managed/external receipts are refused.
+  // The observation certifies content correspondence, not release authenticity.
+  [[nodiscard]] Result<UnmanagedExecutableObservation> inspect_unmanaged_executable(
+      const std::filesystem::path &path);
+
   class ManagedExecutableExposure final : public ExecutableExposure
   {
   public:
-    explicit ManagedExecutableExposure(std::filesystem::path path) : path_(std::move(path)) {}
+    explicit ManagedExecutableExposure(std::filesystem::path path,
+        std::optional<UnmanagedExecutableObservation> approvedReplacement = {})
+        : path_(std::move(path)), approvedReplacement_(std::move(approvedReplacement)) {}
     Result<Unit> expose(const std::filesystem::path &installationRoot,
                         const std::filesystem::path &activeExecutable) override;
 
   private:
     std::filesystem::path path_;
+    std::optional<UnmanagedExecutableObservation> approvedReplacement_;
   };
   using PosixExecutableExposure = ManagedExecutableExposure;
 

@@ -1613,6 +1613,14 @@ visibility = "private"
 name = "distribution-runtime-tests"
 target = "distribution-runtime-tests"
 
+[[tests]]
+name = "distribution-unmanaged-exposure-tests"
+target = "distribution-runtime-tests"
+arguments = ["--unmanaged-exposure"]
+when = { os = ["linux", "macos"] }
+timeout-ms = 30000
+run-serial = true
+
 [[targets.local-uses]]
 member = "env"
 target = "env-native"

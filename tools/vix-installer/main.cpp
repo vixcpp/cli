@@ -7,6 +7,7 @@
 #include <vix_installer_provisioned.hpp>
 
 #include <iostream>
+#include <array>
 #include <vix/cli/diagnostics/IssueAdapters.hpp>
 #include <vix/cli/Style.hpp>
 #include <vector>
@@ -158,7 +159,46 @@ int main(int argc, char **argv)
     HttpsDistributionArtifactFetcher fetcher;
     SafeDistributionArchiveExtractor extractor;
     ManagedInstallationActivator activator{*home.value};
-    ManagedExecutableExposure pathExposure{*exposed.value};
+    std::optional<UnmanagedExecutableObservation> replacement;
+#ifndef _WIN32
+    std::error_code exposureError;
+    const auto entryStatus = std::filesystem::symlink_status(*exposed.value, exposureError);
+    if (!exposureError && std::filesystem::exists(entryStatus))
+    {
+      const auto current = *home.value / "current/bin/vix";
+      const auto previous = std::filesystem::is_symlink(entryStatus) ?
+          std::filesystem::read_symlink(*exposed.value, exposureError) : std::filesystem::path{};
+      const bool alreadyManaged = !exposureError && !previous.empty() &&
+          (exposed.value->parent_path() / previous).lexically_normal() == current.lexically_normal();
+      if (!alreadyManaged)
+      {
+        const auto observed = inspect_unmanaged_executable(*exposed.value);
+        if (!observed.valid())
+        {
+          vix::cli::diagnostics::present_diagnostic(vix::cli::diagnostics::from_distribution_error(*observed.error),
+              vix::cli::diagnostics::Category::toolchain, std::cerr);
+          return 1;
+        }
+        if (::isatty(STDIN_FILENO) == 0 || ::isatty(STDOUT_FILENO) == 0)
+        {
+          std::cerr << "Existing unmanaged Vix is preserved; interactive replacement approval is required.\n";
+          return 1;
+        }
+        std::cout << "Existing unmanaged PATH entry: " << vix::cli::util::native_path_text(observed.value->path)
+                  << "\nObserved SHA-256: " << observed.value->sha256
+                  << "\nPreserve it at the adjacent .before-vix-managed backup and replace the PATH entry with managed Vix? [y/N] " << std::flush;
+        std::array<char, 32> answer{};
+        if (!std::cin.getline(answer.data(), static_cast<std::streamsize>(answer.size())) ||
+            (std::string_view{answer.data()} != "y" && std::string_view{answer.data()} != "Y" &&
+             std::string_view{answer.data()} != "yes" && std::string_view{answer.data()} != "YES"))
+        { std::cout << "Existing Vix installation preserved.\n"; return 1; }
+        replacement = *observed.value;
+      }
+    }
+    else if (exposureError && exposureError != std::errc::no_such_file_or_directory)
+    { std::cerr << "Existing Vix executable entry could not be inspected safely.\n"; return 1; }
+#endif
+    ManagedExecutableExposure pathExposure{*exposed.value, std::move(replacement)};
     ManagedInstallerRuntime runtime{source, fetcher, extractor, activator, pathExposure};
     const auto result = runtime.install(*home.value, *trustStore.value, *exposed.value, *host.value, "stable");
     if (!result.valid())

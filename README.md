@@ -372,6 +372,15 @@ provider approval and leaves toolchain preparation deferred. This path never
 runs during an ordinary build. Provider cancellation preserves the installed
 Vix distribution; external vendor transaction recovery remains vendor-owned.
 
+The POSIX installer can replace an explicitly approved, user-owned unmanaged
+PATH entry. It observes the exact content and symbolic target without executing
+it, rejects managed/external ownership receipts and changed approvals, and
+preserves the original at the adjacent `vix.before-vix-managed` path before atomic
+replacement. Existing unrelated backups are never overwritten. Noninteractive
+installation refuses that replacement. The old distribution's files, SDK,
+projects, lockfiles and caches remain untouched; `vix upgrade` is not used.
+The corresponding Windows ownership/PATH migration remains a separate contract.
+
 Native qualification registrations preserve the existing compiler, package,
 publication and frontend fixtures. Python runners require Python 3.11 or newer
 selected on `PATH`; they run serially with assertions enabled. During the

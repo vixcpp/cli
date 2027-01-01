@@ -730,6 +730,77 @@ namespace
 #endif
 }
 
+#ifndef _WIN32
+int run_unmanaged_exposure_tests()
+{
+  const auto require = [](bool condition, const char *message) { if (!condition) throw std::runtime_error(message); };
+  vix::cli::tests::DistributionTestDirectory fixture{"unmanaged-executable"};
+  const auto root = fixture.root;
+  const auto oldRoot = root / vix::cli::util::native_path_from_text("old distribution é");
+  const auto bin = root / "user bin";
+  const auto managed = root / "managed";
+  fs::create_directories(oldRoot / "bin"); fs::create_directories(bin);
+  fs::create_directories(managed / "current/bin");
+  const auto write = [&](const fs::path &path, const std::string &bytes) {
+    std::ofstream file(path, std::ios::binary); file << bytes; file.close();
+    require(file.good(), "migration fixture could not be written");
+    fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write | fs::perms::owner_exec);
+  };
+  write(oldRoot / "bin/vix", "original41");
+  write(managed / "current/bin/vix", "managed candidate");
+  const auto entry = bin / "vix", backup = bin / "vix.before-vix-managed";
+  const auto relative = fs::relative(oldRoot / "bin/vix", bin);
+  fs::create_symlink(relative, entry);
+  fs::permissions(bin, fs::perms::group_write, fs::perm_options::add);
+  require(!inspect_unmanaged_executable(entry).valid(), "group-writable executable directory was admitted for migration");
+  fs::permissions(bin, fs::perms::owner_all);
+  const auto observed = inspect_unmanaged_executable(entry);
+  if (!observed.valid()) std::cerr << observed.error->message << '\n';
+  require(observed.valid() && observed.value->symbolicTarget == relative,
+      "unmanaged relative symbolic target was not retained");
+  require(!ManagedExecutableExposure{entry}.expose(managed, managed / "current/bin/vix").valid() &&
+      fs::read_symlink(entry) == relative && !fs::exists(backup), "unmanaged entry changed without explicit approval");
+  ManagedExecutableExposure approved{entry, *observed.value};
+  fs::remove(managed / "current/bin/vix");
+  require(!approved.expose(managed, managed / "current/bin/vix").valid() && fs::read_symlink(entry) == relative && !fs::exists(backup),
+      "missing new executable replaced a functional unmanaged entry");
+  write(managed / "current/bin/vix", "managed candidate");
+  write(oldRoot / "bin/vix", "modified42");
+  require(!approved.expose(managed, managed / "current/bin/vix").valid() && fs::read_symlink(entry) == relative,
+      "changed unmanaged content was overwritten after stale approval");
+  write(oldRoot / "bin/vix", "original41");
+  write(backup, "unrelated recovery file");
+  require(!approved.expose(managed, managed / "current/bin/vix").valid() && fs::read_symlink(entry) == relative,
+      "unrelated preexisting backup was overwritten");
+  fs::remove(backup); // Fixture-owned unrelated file only.
+  require(approved.expose(managed, managed / "current/bin/vix").valid() &&
+      fs::read_symlink(entry) == fs::absolute(managed / "current/bin/vix") && fs::read_symlink(backup) == relative,
+      "approved symbolic entry was not atomically exposed with an intact recovery copy");
+  const auto recoveredLink = inspect_unmanaged_executable(backup);
+  require(recoveredLink.valid() && recoveredLink.value->sha256 == observed.value->sha256 &&
+      approved.expose(managed, managed / "current/bin/vix").valid(), "unchanged replacement was not idempotent");
+  fs::remove(entry); fs::remove(backup);
+  write(entry, "regular executable41");
+  const auto regular = inspect_unmanaged_executable(entry);
+  require(regular.valid() && !regular.value->symbolicTarget, "regular unmanaged executable was not observed");
+  require(ManagedExecutableExposure{entry, *regular.value}.expose(managed, managed / "current/bin/vix").valid(),
+      "regular unmanaged executable replacement failed");
+  const auto saved = inspect_unmanaged_executable(backup);
+  require(saved.valid() && saved.value->sha256 == regular.value->sha256 && fs::is_symlink(entry),
+      "regular executable recovery bytes were not preserved");
+  fs::remove(entry); fs::create_symlink(relative, entry);
+  const auto host = parse_host_platform("x86_64-linux-gnu");
+  const auto receipt = serialize_install_receipt(InstallReceipt{1, "current", {3, 0, 2, {}}, *host.value,
+      "stable", InstallKind::external, "fixture-manager", vix::cli::util::native_path_text(oldRoot)});
+  require(receipt.valid(), "external receipt fixture could not be serialized");
+  write(oldRoot / "install.toml", *receipt.value);
+  require(!inspect_unmanaged_executable(entry).valid(), "externally managed executable was offered for unmanaged replacement");
+  require(!inspect_unmanaged_executable(fs::path{"relative/vix"}).valid(), "ambiguous relative replacement was accepted");
+  std::cout << "Approved user-owned executable exposure: refusal, changed content, backup collision, relative symlink, regular file, idempotence and external ownership PASS\n";
+  return 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
   if (argc == 2 && std::string_view{argv[1]} == "--installation-paths")
@@ -750,6 +821,8 @@ int main(int argc, char **argv)
   if (argc == 2 && std::string_view{argv[1]} == "--verified-byte-input")
     return run_verified_archive_input_tests();
 #if !defined(_WIN32)
+  if (argc == 2 && std::string_view{argv[1]} == "--unmanaged-exposure")
+    return run_unmanaged_exposure_tests();
   if (argc == 4 && std::string_view{argv[1]} == "--installation-interruption-worker")
     return run_interrupted_install_worker(argv[2], argv[3]);
   if (argc == 2 && std::string_view{argv[1]} == "--installer-transactions")

@@ -345,6 +345,16 @@ nor certifies an environment permanently. A failed validation leaves the
 installed distribution available and reports the environment as not ready;
 an interrupted validation returns status 130. Ordinary builds do not invoke it.
 
+Installation code can prepare data-only toolchain provider plans for supported
+Linux package-manager families, Microsoft Build Tools and Apple Command Line
+Tools. The caller supplies observed missing components; compiler availability,
+standard libraries and the host OS SDK are distinct inputs. Plans preserve
+literal arguments and explicit child environments, and identify required
+privileges or vendor interaction. Planning does not execute an installer,
+grant consent or prove development readiness. Microsoft plans request individual
+components from the [Build Tools catalog](https://learn.microsoft.com/en-us/visualstudio/install/workload-component-id-vs-build-tools?view=vs-2022)
+without selecting recommended CMake or full IDE workloads.
+
 Native qualification registrations preserve the existing compiler, package,
 publication and frontend fixtures. Python runners require Python 3.11 or newer
 selected on `PATH`; they run serially with assertions enabled. During the

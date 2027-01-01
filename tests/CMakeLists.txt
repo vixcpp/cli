@@ -1742,6 +1742,14 @@ add_test(NAME vix_cli_diagnostic_catalog_coverage
     -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../../engine
     -P ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticCatalogCoverage.cmake)
 
+add_executable(vix_cli_toolchain_provider_tests ToolchainProviderTests.cpp
+  ../src/distribution/ToolchainProvider.cpp ../src/distribution/Distribution.cpp
+  ../src/project/native/CanonicalHash.cpp ../src/project/native/Validation.cpp ../src/util/Semver.cpp)
+target_include_directories(vix_cli_toolchain_provider_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(vix_cli_toolchain_provider_tests PRIVATE vix::engine vix::crypto)
+add_test(NAME vix_cli_toolchain_provider_tests COMMAND vix_cli_toolchain_provider_tests)
+set_tests_properties(vix_cli_toolchain_provider_tests PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
+
 add_executable(vix_cli_development_readiness_tests DevelopmentReadinessTests.cpp ../src/distribution/DevelopmentReadiness.cpp)
 target_include_directories(vix_cli_development_readiness_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 target_link_libraries(vix_cli_development_readiness_tests PRIVATE vix::engine)

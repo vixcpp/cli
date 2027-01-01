@@ -94,6 +94,7 @@ endif()
 add_executable(vix_installer
   tools/vix-installer/main.cpp
   src/distribution/DevelopmentReadiness.cpp
+  src/distribution/ToolchainProvider.cpp
   src/project/native/SdkUsage.cpp
   src/diagnostics/Presentation.cpp
   src/distribution/Distribution.cpp

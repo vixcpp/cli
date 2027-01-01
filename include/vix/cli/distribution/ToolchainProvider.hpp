@@ -1,0 +1,38 @@
+#ifndef VIX_CLI_DISTRIBUTION_TOOLCHAIN_PROVIDER_HPP
+#define VIX_CLI_DISTRIBUTION_TOOLCHAIN_PROVIDER_HPP
+#include <vix/cli/distribution/Distribution.hpp>
+#include <vix/engine/NativeToolchainEnvironment.hpp>
+
+namespace vix::cli::distribution
+{
+  // The platform SDK is the host OS development SDK, never the Vix SDK.
+  enum class DevelopmentComponent { c_compiler, cxx_compiler, archiver, platform_sdk,
+    c_standard_library, cxx_standard_library };
+  enum class LinuxPackageFamily { debian, fedora, arch, suse };
+  struct ToolchainProviderRequest
+  {
+    HostPlatform host;
+    // Observed missing components, never inferred from arbitrary error text.
+    // A frontend must preserve explicit tool selections before making a plan.
+    std::vector<DevelopmentComponent> missing;
+    std::optional<LinuxPackageFamily> linuxFamily;
+    std::filesystem::path workingDirectory;
+    std::optional<vix::engine::native::NativeToolchainEnvironment> environment;
+  };
+  struct ToolchainProviderPlan
+  {
+    std::string catalog{"vix.native-toolchain-providers.v1"};
+    std::string provider;
+    HostPlatform host;
+    std::vector<DevelopmentComponent> components;
+    vix::engine::process::Command command;
+    bool requiresPrivileges{false};
+    bool vendorInteraction{false};
+  };
+  // Data-only preparation through the existing executable resolver. Never
+  // executes a provider, changes the environment, grants approval, downloads
+  // tools or certifies readiness. Provider licences, permissions and transaction
+  // behavior remain the vendor's responsibility. No foreign SDK is requested.
+  [[nodiscard]] Result<ToolchainProviderPlan> plan_toolchain_provider(const ToolchainProviderRequest &request);
+}
+#endif

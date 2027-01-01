@@ -43,6 +43,7 @@ sources = [
   "src/distribution/Archive.cpp",
   "src/diagnostics/Presentation.cpp",
   "src/distribution/DevelopmentReadiness.cpp",
+  "src/distribution/ToolchainProvider.cpp",
 ]
 includes = { private = ["include"] }
 compile = { private = { warnings = "strict", warnings-as-errors = true } }
@@ -1741,6 +1742,26 @@ visibility = "private"
 name = "native-sdk-target-metadata-tests"
 target = "native-sdk-target-metadata-tests"
 timeout-ms = 30000
+
+[[targets]]
+name = "toolchain-provider-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/ToolchainProviderTests.cpp", "src/distribution/ToolchainProvider.cpp"]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+uses = { private = ["distribution-model"] }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "toolchain-provider-tests"
+target = "toolchain-provider-tests"
+timeout-ms = 30000
+run-serial = true
 
 [[targets]]
 name = "development-readiness-tests"

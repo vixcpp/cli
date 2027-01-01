@@ -3113,3 +3113,21 @@ visibility = "private"
 name = "windows-user-path-tests"
 target = "windows-user-path-tests"
 timeout-ms = 30000
+
+[[targets]]
+name = "distribution-tree-observation-tests"
+kind = "executable"
+default-build = false
+sources = ["tests/DistributionTreeObservationTests.cpp"]
+includes = { private = ["include"] }
+compile = { private = { warnings = "strict", warnings-as-errors = true } }
+
+[[targets.local-uses]]
+member = "engine"
+target = "engine"
+visibility = "private"
+
+[[tests]]
+name = "distribution-tree-observation-tests"
+target = "distribution-tree-observation-tests"
+timeout-ms = 30000

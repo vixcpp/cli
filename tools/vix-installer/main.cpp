@@ -219,7 +219,9 @@ int main(int argc, char **argv)
         }
         if (::isatty(STDIN_FILENO) == 0 || ::isatty(STDOUT_FILENO) == 0)
         {
-          std::cerr << "Existing unmanaged Vix is preserved; interactive replacement approval is required.\n";
+          vix::cli::diagnostics::present_diagnostic(vix::cli::diagnostics::from_distribution_error(
+              {ErrorCode::unmanaged_install, "Existing unmanaged Vix is preserved; interactive replacement approval is required."}),
+              vix::cli::diagnostics::Category::toolchain, std::cerr);
           return 1;
         }
         std::cout << "Existing unmanaged PATH entry: " << vix::cli::util::native_path_text(observed.value->path)
@@ -234,7 +236,12 @@ int main(int argc, char **argv)
       }
     }
     else if (exposureError && exposureError != std::errc::no_such_file_or_directory)
-    { std::cerr << "Existing Vix executable entry could not be inspected safely.\n"; return 1; }
+    {
+      vix::cli::diagnostics::present_diagnostic(vix::cli::diagnostics::from_distribution_error(
+          {ErrorCode::executable_exposure_failed, "Existing Vix executable entry could not be inspected safely."}),
+          vix::cli::diagnostics::Category::toolchain, std::cerr);
+      return 1;
+    }
 #endif
     ManagedExecutableExposure pathExposure{*exposed.value, std::move(replacement)};
     ManagedInstallerRuntime runtime{source, fetcher, extractor, activator, pathExposure};

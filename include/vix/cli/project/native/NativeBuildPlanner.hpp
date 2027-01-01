@@ -62,7 +62,8 @@ namespace vix::cli::project::native
       const vix::engine::native::NativeGeneratedInputs *generated = nullptr,
       const vix::engine::native::NativeBuildControls *controls = nullptr,
       vix::engine::InputFingerprintSession *compilerInputs = nullptr,
-      const NativeToolchainIdentity *targetToolchain = nullptr);
+      const NativeToolchainIdentity *targetToolchain = nullptr,
+      const vix::engine::native::NativeToolchainEnvironment *environment = nullptr);
 
  } // namespace vix::cli::project::native
 #endif

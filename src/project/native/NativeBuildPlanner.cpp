@@ -79,7 +79,8 @@ namespace vix::cli::project::native
       const vix::engine::process::ObservationOptions *observation,
       const TestRegistration *compileTest, const vix::engine::native::NativeGeneratedInputs *generated,
       const vix::engine::native::NativeBuildControls *controls, vix::engine::InputFingerprintSession *compilerInputs,
-      const NativeToolchainIdentity *targetToolchain)
+      const NativeToolchainIdentity *targetToolchain,
+      const vix::engine::native::NativeToolchainEnvironment *environment)
   {
     if (!graph.valid()) { NativeBuildPlan failed; failed.issues.push_back(
         "verified native package graph is unavailable"); return failed; }
@@ -97,7 +98,7 @@ namespace vix::cli::project::native
     auto plan = vix::engine::native::plan_resolved_native_graph(project, graph.resolvedTargets,
         root, build, std::move(compiler), std::move(identity), profile, diagnostics,
         target, sdk, std::move(abi), usage, observation, cToolchain, defaultTargets, compileTest, generated,
-        nullptr, vix::engine::native::NativeBuildRole::target, controls, {}, compilerInputs, targetToolchain);
+        environment, vix::engine::native::NativeBuildRole::target, controls, {}, compilerInputs, targetToolchain);
     if (usage)
     {
       const auto inputs = native_sdk_configuration_inputs(*usage);

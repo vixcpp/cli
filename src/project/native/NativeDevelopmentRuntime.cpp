@@ -11,6 +11,7 @@
 #include <vix/engine/NativeLinkOptions.hpp>
 #include <vix/engine/NativeTestInvocation.hpp>
 #include <vix/engine/NativeRuntime.hpp>
+#include <vix/engine/NativeHostEnvironment.hpp>
 #include <vix/engine/ObjectCache.hpp>
 #include <vix/engine/CompileCommands.hpp>
 #include <vix/cli/project/native/CanonicalHash.hpp>
@@ -1223,6 +1224,20 @@ namespace vix::cli::project::native
     {
       const fs::path root = fs::absolute(inputRoot).lexically_normal();
       std::string diagnostic;
+      std::optional<vix::engine::native::NativeToolchainEnvironment> selectedEnvironment;
+#ifdef _WIN32
+      vix::engine::process::ObservationOptions discovery;
+      discovery.stopRequested = hooks ? hooks->stopRequested : nullptr; discovery.forwardInterrupts = true;
+      auto resolvedEnvironment = vix::engine::native::resolve_native_host_environment(root, {}, {}, &discovery);
+      if (!resolvedEnvironment.valid())
+      {
+        auto failed = failure(resolvedEnvironment.cancelled ? "native environment discovery cancelled" : resolvedEnvironment.issue,
+            resolvedEnvironment.cancelled ? 130 : 2, NativeDevelopmentErrorCode::build_failure);
+        failed.cancelled = resolvedEnvironment.cancelled; return failed;
+      }
+      selectedEnvironment = std::move(resolvedEnvironment.environment);
+#endif
+      const auto *environment = selectedEnvironment ? &*selectedEnvironment : nullptr;
       if (controls)
         if (const auto issue = vix::engine::native::native_build_controls_issue(*controls); !issue.empty())
           return failure(issue, 2, NativeDevelopmentErrorCode::build_failure);
@@ -1234,7 +1249,7 @@ namespace vix::cli::project::native
       // miss include-search changes. Require a manifest/toolchain declaration
       // until those inputs can be represented and validated in the plan.
       for (const char *name : {"CXXFLAGS", "CPPFLAGS"})
-        if (!vix::env::get_or(name).empty())
+        if (!vix::engine::native::native_environment_value(environment, name).value_or("").empty())
           return failure(std::string{name} +
                          " is not supported by the native Engine planner because its effects "
                          "cannot be validated", 2,
@@ -1252,6 +1267,7 @@ namespace vix::cli::project::native
         {
           vix::engine::NativeBuildRequest request;
           request.projectRoot = root; request.target = target; request.jobs = jobs;
+          request.environment = selectedEnvironment;
           request.profile = preset->buildType == "Release" ? "release" : "debug";
           request.diagnosticMode = diagnosticMode; request.sysroot = sysroot;
           if (controls) request.controls = *controls;
@@ -1381,15 +1397,15 @@ namespace vix::cli::project::native
       const bool runtimeFreeTarget = (sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::wasi ||
           sourcePlatform.operatingSystem == vix::engine::native::NativeOperatingSystem::macos) &&
           vix::engine::native::native_disables_default_libraries(controls ? *controls : defaultControls,
-              vix::engine::split_compile_command(vix::engine::native::native_environment_value(nullptr, "LDFLAGS").value_or("")));
+              vix::engine::split_compile_command(vix::engine::native::native_environment_value(environment, "LDFLAGS").value_or("")));
       const auto probeMode = vix::engine::native::native_toolchain_probe_mode(sourcePlatform, languages.linkRequired, runtimeFreeTarget);
       const auto primaryLanguage = languages.cxx ? NativeLanguage::cxx : NativeLanguage::c;
       vix::engine::InputFingerprintSession compilerInputs;
-      const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage, nullptr, {}, &compilerInputs, probeMode, sysroot);
+      const auto toolchain = native_toolchain_identity(root, {}, &observation, primaryLanguage, environment, {}, &compilerInputs, probeMode, sysroot);
       if (stopped()) return cancelled();
       if (toolchain.compilerPath.starts_with("unresolved-sha256:"))
       {
-        const auto configured = vix::env::get_or(languages.cxx ? "CXX" : "CC");
+        const auto configured = vix::engine::native::native_environment_value(environment, languages.cxx ? "CXX" : "CC").value_or("");
         return failure(std::string{languages.cxx ? "C++ compiler " : "C compiler "} +
                        (configured.empty() ? (languages.cxx ? "c++" : "cc") : configured) +
                        " was not found", 2, NativeDevelopmentErrorCode::build_failure);
@@ -1422,7 +1438,7 @@ namespace vix::cli::project::native
       std::optional<NativeToolchainIdentity> cTools;
       if (languages.c)
         cTools = primaryLanguage == NativeLanguage::c ? toolchain :
-            native_toolchain_identity(root, {}, &observation, NativeLanguage::c, nullptr, {}, &compilerInputs, probeMode, sysroot);
+            native_toolchain_identity(root, {}, &observation, NativeLanguage::c, environment, {}, &compilerInputs, probeMode, sysroot);
       if (stopped()) return cancelled();
       if (cTools)
         if (const auto finding = vix::engine::native::native_toolchain_observation_diagnostic(*cTools, NativeLanguage::c))
@@ -1435,7 +1451,7 @@ namespace vix::cli::project::native
       auto contextToolchain = toolchain;
       contextToolchain.buildEnvironmentIdentity =
           sha256_hex(vix::engine::native::native_compiler_environment_identity(
-              compiler, &observation, root, cTools ? &*cTools : nullptr, nullptr, &compilerInputs, nullptr, toolchain.compilerTarget, toolchain.sysroot, toolchain.compilerFamily));
+              compiler, &observation, root, cTools ? &*cTools : nullptr, environment, &compilerInputs, nullptr, toolchain.compilerTarget, toolchain.sysroot, toolchain.compilerFamily));
       if (stopped()) return cancelled();
       const auto context = make_native_build_state_context(
           root, profile, vix::engine::native::native_host_toolchain_compatible(toolchain)
@@ -1481,7 +1497,7 @@ namespace vix::cli::project::native
           root, context.backendDir,
           compiler, identity, profile, diagnosticMode, requestedTarget,
           sdk && !sdk->empty() ? fs::path{std::u8string{sdk->begin(), sdk->end()}} : fs::path{}, toolchain.libstdcxxAbi, cTools ? &*cTools : nullptr, defaultTargets, &observation,
-          mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr, controls, &compilerInputs, &toolchain);
+          mappedCompileTest ? &*mappedCompileTest : nullptr, needsPreparation ? &preparation.inputs : nullptr, controls, &compilerInputs, &toolchain, environment);
       if (compilerInputs.file_content_identity(toolchain.compilerPath) != toolchain.executableContentIdentity ||
           (cTools && compilerInputs.file_content_identity(cTools->compilerPath) != cTools->executableContentIdentity))
       {
@@ -1517,8 +1533,8 @@ namespace vix::cli::project::native
             : diagnosticMode == vix::engine::SanitizerMode::AddressUndefined
                 ? "Address + Undefined" : "none";
         std::string linker = "compiler default";
-        if (const char *flags = vix::env::legacy::getenv("LDFLAGS"); flags && *flags)
-          for (const auto &option : vix::engine::split_compile_command(flags))
+        if (const auto flags = vix::engine::native::native_environment_value(environment, "LDFLAGS"); flags && !flags->empty())
+          for (const auto &option : vix::engine::split_compile_command(*flags))
             if (option.rfind("-fuse-ld=", 0) == 0)
               linker = option.substr(sizeof("-fuse-ld=") - 1) + " (LDFLAGS)";
         std::ostringstream configuration;
@@ -1711,6 +1727,7 @@ namespace vix::cli::project::native
         if (!taskResult.stderrEvidence.empty()) output << taskResult.stderrEvidence;
       }
       auto result = success(output.str());
+      result.environment = std::move(selectedEnvironment);
       if (plan.tasks.empty() && executed.tasksRun == 0 && preparation.execution.tasksRun == 0 && std::none_of(plan.configuredHeaders.begin(), plan.configuredHeaders.end(),
           [](const auto &header) { return header.written; }) &&
           std::none_of(plan.configuredSources.begin(), plan.configuredSources.end(), [](const auto &source) { return source.written; }))
@@ -1926,9 +1943,11 @@ namespace vix::cli::project::native
         runtimeWorkingDirectory.empty() ? root : runtimeWorkingDirectory, diagnosticMode);
     const auto artifact = std::find_if(prepared.artifacts.begin(), prepared.artifacts.end(),
         [&](const auto &candidate) { return candidate.path == *prepared.artifactPath; });
-    const bool managedRuntime = artifact != prepared.artifacts.end() && !artifact->runtimeLibraryDirectories.empty();
+    if (prepared.environment) prepared.environment->apply(command);
+    const bool managedRuntime = prepared.environment.has_value() ||
+        (artifact != prepared.artifacts.end() && !artifact->runtimeLibraryDirectories.empty());
     std::string runtimeIssue;
-    if (managedRuntime && !vix::engine::native::prepare_native_runtime_environment(command,
+    if (artifact != prepared.artifacts.end() && !vix::engine::native::prepare_native_runtime_environment(command,
         vix::engine::native::native_host_source_platform().operatingSystem, artifact->runtimeLibraryDirectories, runtimeIssue))
       return failure(runtimeIssue, 1, NativeDevelopmentErrorCode::process_execution_failure);
     if (hooks && hooks->launch && !hooks->launchCommand && managedRuntime)
@@ -2104,6 +2123,7 @@ namespace vix::cli::project::native
 
     std::map<std::string, fs::path> artifacts;
     std::map<std::string, std::vector<fs::path>> runtimeDirectories;
+    std::optional<vix::engine::native::NativeToolchainEnvironment> testEnvironment;
     std::string compatibilityReason;
     auto backend = select_native_backend(root, mode, hooks, std::move(sources));
     if (backend.error) return *backend.error;
@@ -2161,6 +2181,7 @@ namespace vix::cli::project::native
           false, backend, hooks, roots);
       if (built.cancelled) { built.exitCode = 130; return built; }
       if (!built.success()) { built.exitCode = 2; return built; }
+      testEnvironment = std::move(built.environment);
       for (const auto &artifact : built.artifacts)
         if (roots.contains(artifact.target))
         {
@@ -2220,6 +2241,10 @@ namespace vix::cli::project::native
       auto command = execution_command(std::move(invocation.arguments),
                                        workingDirectories.at(selected[index]->target), diagnosticMode,
                                        selected[index]->environment);
+      if (testEnvironment) testEnvironment->apply(command);
+      if (testEnvironment && hooks && hooks->execute && !hooks->executeCommand)
+        return failure("native developer environment requires an environment-aware executeCommand hook", 2,
+            NativeDevelopmentErrorCode::process_execution_failure);
       if (const auto runtime = runtimeDirectories.find(selected[index]->target); runtime != runtimeDirectories.end())
       {
         std::string runtimeIssue;

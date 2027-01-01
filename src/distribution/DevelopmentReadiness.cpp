@@ -75,7 +75,7 @@ namespace vix::cli::distribution
         result.issue = built.diagnostic.empty() ? "development probe compilation, archiving or linkage failed" : built.diagnostic;
         if (!result.cancelled)
         {
-          const auto *environment = request.environment ? &*request.environment : nullptr;
+          const auto *environment = built.environment ? &*built.environment : nullptr;
           const auto missingCompiler = std::any_of(result.build.diagnostics.begin(), result.build.diagnostics.end(),
               [](const auto &finding) { return finding.domainCode == "compiler_missing"; });
           // The original build supplies the failure classification. Additional
@@ -135,7 +135,7 @@ namespace vix::cli::distribution
       vix::engine::process::Command command;
       command.argv = {util::native_path_text(executable)}; command.workingDirectory = root;
       command.mergeStdErr = false;
-      if (request.environment) request.environment->apply(command);
+      if (built.environment) built.environment->apply(command);
       vix::engine::process::ObservationOptions options;
       options.retainedBytes = 64 * 1024; options.timeout = std::chrono::seconds{15};
       options.ownProcessGroup = true; options.retireDescendantsOnExit = true; options.stopRequested = request.stopRequested;

@@ -69,6 +69,8 @@ namespace vix::cli::project::native
   struct NativeDevelopmentResult
   {
     int exitCode{1};
+    // Owned effective child environment, supplied by the common Engine resolver.
+    std::optional<vix::engine::native::NativeToolchainEnvironment> environment{};
     std::string diagnostic{};
     std::string output{};
     NativeDevelopmentErrorCode code{NativeDevelopmentErrorCode::project_error};

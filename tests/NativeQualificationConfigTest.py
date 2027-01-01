@@ -142,5 +142,55 @@ class Configuration(unittest.TestCase):
                 self.assertIn(reason, self.invoke(*arguments, expected=1).stderr)
 
 
+    def test_inventory_uses_common_platform_eligibility_without_executing_tools(self):
+        path = self.root / "member/vix.toml"
+        with path.open("a") as stream:
+            stream.write('[[targets]]\nname="program"\nkind="executable"\ndefault-build=false\nsources=["program.cpp"]\n'
+                         '[[tests]]\nname="native-run"\ntarget="program"\nwhen={os=["linux"]}\n'
+                         '[[tests]]\nname="wasi-run"\ntarget="program"\nwhen={os=["wasi"]}\n'
+                         '[[tests]]\nname="accept"\ntarget="program"\nkind="compile-pass"\n')
+        (path.parent / "program.cpp").write_text("int main(){return 0;}\n")
+        self.originals = {file: file.read_bytes() for file in self.root.rglob("*") if file.is_file()}
+        value = json.loads(self.invoke("--test-inventory=member::", "--platform=wasm32-wasip2").stdout)
+        self.assertEqual(value["format"], 1)
+        self.assertEqual([test["name"] for test in value["tests"]],
+                         ["member::host-check", "member::wasi-run", "member::accept"])
+        self.assertEqual(value["tests"][-1], dict(name="member::accept", target="member::program", kind="compile-pass"))
+        self.assertEqual(value["tests"][0]["target"], "")
+        for arguments in (("--test-inventory=member::",), ("--platform=wasm32-wasip2",),
+                          ("--test-inventory=member::", "--platform=unknown-platform"),
+                          ("--test-inventory=member::", "--platform=wasm32-wasip2", "--documents")):
+            self.invoke(*arguments, expected=1)
+
+
+    def test_explicit_release_identity_and_installer_bytes_use_native_declarations(self):
+        cli = self.root / "cli"
+        cli.mkdir()
+        (cli / "vix.toml").write_text('format=2\n[project]\nname="vix-cli"\n'
+            '[[targets]]\nname="cli"\nkind="executable"\nsources=["main.cpp"]\n'
+            '[[targets.configured-headers]]\ninput="version.in"\noutput="vix_cli_version.hpp"\n'
+            'visibility="private"\nvalues={VIX_CLI_VERSION="dev"}\n'
+            '[[targets]]\nname="installer"\nkind="executable"\nsources=["main.cpp"]\n'
+            '[[targets.configured-headers]]\ninput="template.in"\noutput="vix_installer_provisioned.hpp"\n'
+            'visibility="private"\nvalues={VIX_INSTALLER_TRUST_HEX="",VIX_INSTALLER_SOURCE_HEX=""}\n')
+        with self.manifest.open("a") as stream:
+            stream.write('[[workspace.members]]\nname="cli"\npath="cli"\n')
+        self.originals = {path: path.read_bytes() for path in self.root.rglob("*") if path.is_file()}
+        trust, source = self.root.parent / "public trust Ω.toml", self.root.parent / "public source Ω.toml"
+        trust.write_bytes(b"explicit public trust\n"); source.write_bytes(b"explicit public source\n")
+        arguments = ("--documents", "--release-version=1.2.3-dev.fixture", "--installer-trust=" + str(trust),
+                     "--installer-source=" + str(source))
+        output = json.loads(self.invoke(*arguments).stdout)
+        value = next(tomllib.loads(document["manifest"]) for document in output["documents"] if document["path"] == "cli/vix.toml")
+        self.assertEqual(value["targets"][0]["configured-headers"][0]["values"], {"VIX_CLI_VERSION": "1.2.3-dev.fixture"})
+        self.assertEqual(value["targets"][1]["configured-headers"][0]["values"],
+            dict(VIX_INSTALLER_TRUST_HEX=trust.read_bytes().hex(), VIX_INSTALLER_SOURCE_HEX=source.read_bytes().hex()))
+        for invalid in (("--documents", "--release-version=1.2"), ("--documents", "--installer-trust=" + str(trust)),
+                        ("--documents", "--release-version="), ("--documents", "--release-version=1.2.3", "--release-version=1.2.4")):
+            self.invoke(*invalid, expected=1)
+        trust.write_bytes(b"x" * 65537)
+        self.assertIn("64 KiB", self.invoke(*arguments, expected=1).stderr)
+
+
 if __name__ == "__main__":
     unittest.main(argv=[__file__, *remaining])

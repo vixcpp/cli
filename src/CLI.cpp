@@ -13,6 +13,9 @@
  */
 
 #include <vix/cli/CLI.hpp>
+#if __has_include("vix_cli_version.hpp")
+#include "vix_cli_version.hpp"
+#endif
 #include <vix/cli/plugins/Managed.hpp>
 #include <vix/cli/diagnostics/Diagnostic.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>

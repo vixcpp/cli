@@ -119,16 +119,16 @@ if [[ -n "$CLI" ]]; then
   grep -Fq 'https://vixcpp.com/docs' <<<"$help_output" || {
     echo "Canonical documentation URL is missing from CLI help" >&2; exit 1; }
 
-  build_help="$($CLI build --help)"
-  run_help="$($CLI run --help)"
-  dev_help="$($CLI dev --help)"
-  test_help="$($CLI test --help)"
-  new_help="$($CLI new --help)"
+  build_help="$("$CLI" build --help)"
+  run_help="$("$CLI" run --help)"
+  dev_help="$("$CLI" dev --help)"
+  test_help="$("$CLI" test --help)"
+  new_help="$("$CLI" new --help)"
   grep -Fq 'vix new <path>' <<<"$new_help" || { echo 'New help omits the canonical path syntax' >&2; exit 1; }
   if grep -Eq -- '--force|--dir|template|application|CMakeLists' <<<"$new_help"; then
     echo 'New help exposes retired project-creation concepts' >&2; exit 1
   fi
-  for option in '--dir' '--jobs' '--clean' '--platform' '--out' '--release' '--preset' '--verbose' '--quiet' '--san' '--asan' '--ubsan' '--tsan' '--cmake' '--compiler' '--linker'; do
+  for option in '--dir' '--jobs' '--clean' '--platform' '--sysroot' '--backend' '--emit' '--out' '--release' '--preset' '--verbose' '--quiet' '--san' '--asan' '--ubsan' '--tsan' '--cmake' '--compiler' '--linker'; do
     grep -Fq -- "$option" <<<"$build_help" || { echo "Build help omits $option" >&2; exit 1; }
   done
   for option in '--dir' '--release' '--preset' '--cwd' '--env' '--verbose' '--quiet' '--' '--san' '--asan' '--ubsan' '--tsan' '--diagnostics=off' '--cmake' '--compiler' '--linker'; do
@@ -144,7 +144,7 @@ if [[ -n "$CLI" ]]; then
   for term in sqlite mysql cloud heartbeat graph-executor managed-sdk cmake-verbose; do
     if grep -Eiq -- "$term" <<<"$build_help"; then echo "Build help exposes internal term: $term" >&2; exit 1; fi
   done
-  for option in --launcher --sysroot --targets --warning-check; do
+  for option in --launcher --targets --warning-check; do
     if grep -Eiq -- "(^|[[:space:]])${option}([[:space:]]|$|=)" <<<"$build_help"; then
       echo "Build help exposes retired option: $option" >&2; exit 1
     fi
@@ -205,7 +205,7 @@ if [[ -n "$CLI" ]]; then
     'test --watch --ctest -L integration' \
     'test --fail-fast --ctest -L integration' \
     'test -- filter'; do
-    if output="$($CLI $args 2>&1)"; then echo "Retired syntax was accepted: $args" >&2; exit 1; fi
+    if output="$("$CLI" $args 2>&1)"; then echo "Retired syntax was accepted: $args" >&2; exit 1; fi
   done
 
   for args in \
@@ -240,7 +240,7 @@ if [[ -n "$CLI" ]]; then
     done
   done
   for command in run test; do
-    output="$($CLI "$command" --dir "$diagnostic_fixture" 2>&1 || true)"
+    output="$("$CLI" "$command" --dir "$diagnostic_fixture" 2>&1 || true)"
     if grep -Fq 'Vix diagnostic modes are not available for arbitrary external CMake projects.' <<<"$output"; then
       echo "Automatic Vix diagnostics incorrectly rejected external CMake $command" >&2
       exit 1
@@ -253,7 +253,7 @@ if [[ -n "$CLI" ]]; then
   grep -Eiq 'unknown|unrecognized' <<<"$output" || {
     echo 'Removed REPL command did not fail as an unknown command' >&2; exit 1; }
   for args in 'install package-name' 'publish --dry-run' 'upgrade --check' 'update acme/json'; do
-    if output="$($CLI $args 2>&1)"; then echo "Unsupported command option/argument was accepted: $args" >&2; exit 1; fi
+    if output="$("$CLI" $args 2>&1)"; then echo "Unsupported command option/argument was accepted: $args" >&2; exit 1; fi
   done
 fi
 

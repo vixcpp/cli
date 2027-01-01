@@ -3,10 +3,14 @@
 #include <vix/cli/project/native/TomlParser.hpp>
 #include <vix/engine/NativeFeatures.hpp>
 #include <vix/engine/NativeWorkspace.hpp>
+#include <vix/engine/NativeSourceSelection.hpp>
+#include <vix/engine/NativeTestInvocation.hpp>
+#include <vix/engine/NativeToolchain.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -36,6 +40,24 @@ namespace
     return result;
   }
 
+  std::string public_input_hex(std::string_view locator)
+  {
+    if (locator.empty() || locator.size() > 65536 || locator.find('\0') != locator.npos)
+      throw std::runtime_error("invalid explicit installer public-input locator");
+    std::ifstream input(fs::path{std::u8string{locator.begin(), locator.end()}}, std::ios::binary);
+    if (!input) throw std::runtime_error("cannot read explicit installer public input");
+    std::string result;
+    constexpr char hex[]{"0123456789abcdef"};
+    for (char byte; input.get(byte);)
+    {
+      if (result.size() >= 131072) throw std::runtime_error("installer public input exceeds 64 KiB");
+      const auto value = static_cast<unsigned char>(byte);
+      result.push_back(hex[value >> 4]); result.push_back(hex[value & 15]);
+    }
+    if (!input.eof() || input.bad() || result.empty()) throw std::runtime_error("installer public input is empty or incomplete");
+    return result;
+  }
+
   int run(int argc, char **argv)
   {
     if (argc == 2 && std::string_view{argv[1]} == "--help")
@@ -46,7 +68,10 @@ namespace
                    "Use .=FEATURE for root features. No input files are modified.\n"
                    "--documents emits all validated manifests as JSON for an isolated copy.\n"
                    "--tests=all|compiled|commands partitions execution without changing registrations.\n"
-                   "--ipo=on|off explicitly selects IPO for that qualification copy.\n";
+                   "--ipo=on|off explicitly selects IPO for that qualification copy.\n"
+                   "--test-inventory=FILTER --platform=TRIPLE projects Engine's eligible test identities.\n"
+                   "--release-version=VERSION selects the candidate's native configured version header.\n"
+                   "--installer-trust=FILE --installer-source=FILE embed explicit public provisioning inputs.\n";
       return 0;
     }
     if (argc < 3 || argc > 261)
@@ -54,12 +79,33 @@ namespace
     bool allDocuments = false;
     std::string testPolicy{"all"};
     std::optional<bool> ipo;
+    std::optional<std::string> testInventory;
+    std::optional<std::string> inventoryPlatform;
+    std::optional<std::string> releaseVersion, installerTrust, installerSource;
     bool testPolicySeen = false;
     std::vector<std::string_view> selections;
     for (int index = 2; index < argc; ++index)
     {
       const std::string_view argument{argv[index]};
-      if (argument == "--documents")
+      const auto explicitValue = [&](std::string_view prefix, std::optional<std::string> &destination) {
+        if (destination || argument.size() <= prefix.size() || argument.size() > 65536)
+          throw std::runtime_error("duplicate, empty or excessive explicit release projection input");
+        destination = argument.substr(prefix.size());
+      };
+      if (argument.starts_with("--release-version=")) explicitValue("--release-version=", releaseVersion);
+      else if (argument.starts_with("--installer-trust=")) explicitValue("--installer-trust=", installerTrust);
+      else if (argument.starts_with("--installer-source=")) explicitValue("--installer-source=", installerSource);
+      else if (argument.starts_with("--test-inventory="))
+      {
+        if (testInventory || argument.size() > 65536) throw std::runtime_error("duplicate or excessive test inventory filter");
+        testInventory = argument.substr(17);
+      }
+      else if (argument.starts_with("--platform="))
+      {
+        if (inventoryPlatform || argument.size() > 4096) throw std::runtime_error("duplicate or excessive inventory platform");
+        inventoryPlatform = argument.substr(11);
+      }
+      else if (argument == "--documents")
       {
         if (allDocuments) throw std::runtime_error("duplicate --documents selection");
         allDocuments = true;
@@ -81,14 +127,56 @@ namespace
       }
       else selections.push_back(argument);
     }
-    if (selections.size() > 256 || (!allDocuments && selections.empty()))
-      throw std::runtime_error("provide between 1 and 256 explicit feature selections or --documents");
-    if (!allDocuments && (testPolicySeen || ipo))
-      throw std::runtime_error("test and IPO policies require --documents");
     const std::string_view rootText{argv[1]};
     if (rootText.empty() || rootText.size() > 65536)
       throw std::runtime_error("invalid qualification workspace path");
     const auto root = fs::path{std::u8string{rootText.begin(), rootText.end()}};
+    if (testInventory)
+    {
+      if (!inventoryPlatform || allDocuments || ipo || testPolicySeen || !selections.empty() || releaseVersion || installerTrust || installerSource)
+        throw std::runtime_error("test inventory requires only an explicit --platform and literal filter");
+      const auto platform = native::native_source_platform_from_compiler_target(*inventoryPlatform);
+      if (!platform.operatingSystem || !platform.architecture)
+        throw std::runtime_error("test inventory requires a known target platform and architecture");
+      const auto workspace = native::load_native_workspace(root, nullptr, &platform,
+          native::ConditionalInputAvailability::deferred_to_native_plan);
+      if (!workspace.valid()) throw std::runtime_error(workspace.issues.empty() ? "invalid native workspace" : workspace.issues.front().message);
+      nlohmann::json tests = nlohmann::json::array();
+      for (const auto &project : workspace.value->projects)
+      {
+        std::vector<const native::TestRegistration *> registrations;
+        for (const auto &test : project.project.tests) registrations.push_back(&test);
+        const auto eligible = native::select_native_tests(registrations, platform);
+        if (!eligible.valid()) throw std::runtime_error(eligible.issue);
+        for (const auto index : eligible.selected)
+        {
+          const auto &test = *registrations[index];
+          const auto name = native::workspace_qualified_name(project.member, test.name);
+          if (name.find(*testInventory) == name.npos) continue;
+          const auto target = test.target.empty() ? std::string{} : native::workspace_qualified_name(project.member, test.target);
+          tests.push_back({{"name", name}, {"target", target}, {"kind", test.kind == native::NativeTestKind::compile_fail ?
+              "compile-fail" : test.kind == native::NativeTestKind::compile_pass ? "compile-pass" : "run"}});
+        }
+      }
+      const auto output = nlohmann::json{{"format", 1}, {"tests", std::move(tests)}}.dump();
+      if (output.size() > 128u * 1024u * 1024u) throw std::runtime_error("test inventory exceeds its metadata budget");
+      std::cout << output << '\n';
+      if (!std::cout) throw std::runtime_error("unable to write native test inventory");
+      return 0;
+    }
+    if (inventoryPlatform) throw std::runtime_error("inventory platform requires --test-inventory");
+    if ((releaseVersion || installerTrust || installerSource) && !allDocuments)
+      throw std::runtime_error("release projection requires --documents");
+    if (installerTrust.has_value() != installerSource.has_value())
+      throw std::runtime_error("installer projection requires both explicit public inputs");
+    if (releaseVersion && !frontend::parse_version_requirement_constraint("exact=" + *releaseVersion).valid())
+      throw std::runtime_error("release projection requires an exact semantic version");
+    const auto trustHex = installerTrust ? public_input_hex(*installerTrust) : std::string{};
+    const auto sourceHex = installerSource ? public_input_hex(*installerSource) : std::string{};
+    if (selections.size() > 256 || (!allDocuments && selections.empty()))
+      throw std::runtime_error("provide between 1 and 256 explicit feature selections or --documents");
+    if (!allDocuments && (testPolicySeen || ipo))
+      throw std::runtime_error("test and IPO policies require --documents");
     const auto documents = native::read_native_project_documents(root);
     if (!documents.valid())
       throw std::runtime_error(documents.issues.empty() ? "unable to read native workspace" :
@@ -136,9 +224,32 @@ namespace
     {
       nlohmann::json output{{"format", 1}, {"documents", nlohmann::json::array()}};
       std::size_t bytes = 0;
+      bool versionApplied = false, installerApplied = false;
       for (const auto &document : *documents.value)
       {
         frontend::NativeProject value{document.member == "." ? project : document.project};
+        if (value.name == "vix-cli")
+        {
+          for (auto &target : value.targets)
+          {
+            if (target.name == "cli" && releaseVersion)
+            {
+              for (auto &header : target.configuredHeaders)
+                if (header.output == "vix_cli_version.hpp")
+                {
+                  header.values = {{"VIX_CLI_VERSION", *releaseVersion}};
+                  versionApplied = true;
+                }
+            }
+            if (target.name == "installer" && installerTrust)
+              for (auto &header : target.configuredHeaders)
+                if (header.output == "vix_installer_provisioned.hpp")
+                {
+                  header.values = {{"VIX_INSTALLER_TRUST_HEX", trustHex}, {"VIX_INSTALLER_SOURCE_HEX", sourceHex}};
+                  installerApplied = true;
+                }
+          }
+        }
         if (testPolicy != "all")
           std::erase_if(value.tests, [&](const auto &test) {
             const bool command = !test.command.empty() || !test.runner.empty();
@@ -162,6 +273,8 @@ namespace
         const auto path = relative.generic_u8string();
         output["documents"].push_back({{"path", std::string{path.begin(), path.end()}}, {"manifest", std::move(text)}});
       }
+      if ((releaseVersion && !versionApplied) || (installerTrust && !installerApplied))
+        throw std::runtime_error("release projection requires the canonical CLI/installer targets");
       const auto text = output.dump();
       if (text.size() > 128u * 1024u * 1024u) throw std::runtime_error("encoded qualification documents exceed their byte budget");
       std::cout << text << '\n';

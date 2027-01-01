@@ -250,6 +250,12 @@ visibility = "private"
 when = { os = ["windows"] }
 system = { private = ["advapi32"] }
 
+[[targets.configured-headers]]
+input = "src/vix_cli_version.hpp.in"
+output = "vix_cli_version.hpp"
+visibility = "private"
+values = { VIX_CLI_VERSION = "dev" }
+
 [[targets]]
 name = "installer"
 kind = "executable"
@@ -1769,6 +1775,12 @@ visibility = "private"
 
 [[tests]]
 name = "native-sdk-target-metadata-tests"
+target = "native-sdk-target-metadata-tests"
+timeout-ms = 30000
+
+# Historical SDK requirement classification now exercises the native producer.
+[[tests]]
+name = "legacy-sdk-link-classification"
 target = "native-sdk-target-metadata-tests"
 timeout-ms = 30000
 

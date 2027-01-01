@@ -1157,9 +1157,10 @@ add_test(
   COMMAND vix_cli_runtime_diagnostics_tests
 )
 
+find_package(Python3 3.11 COMPONENTS Interpreter REQUIRED)
 add_test(NAME vix_cli_argument_diagnostics
-  COMMAND ${CMAKE_COMMAND} -DVIX_BIN=$<TARGET_FILE:vix_cli>
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/ArgumentDiagnosticsTest.cmake)
+  COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/ArgumentDiagnosticsTest.py
+    $<TARGET_FILE:vix_cli>)
 
 add_executable(vix_cli_package_hash_tests
   PackageHashTests.cpp
@@ -1630,9 +1631,8 @@ endif()
 
 if (TARGET vix_release_tool)
   add_test(NAME vix_cli_release_spec_signing_tests
-    COMMAND ${CMAKE_COMMAND}
-      -DVIX_RELEASE_TOOL=$<TARGET_FILE:vix_release_tool>
-      -P ${CMAKE_CURRENT_SOURCE_DIR}/ReleaseSpecSigningTest.cmake)
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/ReleaseSpecSigningTest.py
+      $<TARGET_FILE:vix_release_tool>)
 endif()
 
 add_test(
@@ -1699,10 +1699,9 @@ set_tests_properties(vix_cli_run_cache_contract vix_cli_build_passthrough_contra
 
 
 add_test(NAME vix_cli_diagnostic_presentation_boundary
-  COMMAND ${CMAKE_COMMAND}
-    -DCLI_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
-    -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../../engine
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticPresentationBoundary.cmake)
+  COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticArchitectureTest.py
+    --section boundary --cli-source ${CMAKE_CURRENT_SOURCE_DIR}/..
+    --engine-source ${CMAKE_CURRENT_SOURCE_DIR}/../../engine)
 
 if(WIN32)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
@@ -1753,9 +1752,9 @@ target_include_directories(vix_cli_diagnostic_catalog_examples_tests PRIVATE ../
 target_compile_features(vix_cli_diagnostic_catalog_examples_tests PRIVATE cxx_std_20)
 add_test(NAME vix_cli_diagnostic_catalog_examples_tests COMMAND vix_cli_diagnostic_catalog_examples_tests)
 add_test(NAME vix_cli_diagnostic_catalog_coverage
-  COMMAND ${CMAKE_COMMAND} -DCLI_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/..
-    -DENGINE_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/../../engine
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticCatalogCoverage.cmake)
+  COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/DiagnosticArchitectureTest.py
+    --section catalog --cli-source ${CMAKE_CURRENT_SOURCE_DIR}/..
+    --engine-source ${CMAKE_CURRENT_SOURCE_DIR}/../../engine)
 
 add_executable(vix_cli_toolchain_provider_tests ToolchainProviderTests.cpp
   ../src/distribution/ToolchainProvider.cpp ../src/distribution/Distribution.cpp

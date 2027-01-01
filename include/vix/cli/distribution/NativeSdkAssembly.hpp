@@ -4,6 +4,11 @@
 #include <atomic>
 namespace vix::cli::distribution
 {
+  // Pure target-distribution identity projection from retained toolchain facts.
+  // Empty for a host SDK. This does not certify target runtime execution.
+  [[nodiscard]] Result<std::string> project_native_target_sdk_identity(
+      const vix::engine::native::NativeToolchainIdentity &toolchain,
+      const vix::engine::native::Version &version);
   struct NativeSdkAssembly
   {
     std::filesystem::path prefix;

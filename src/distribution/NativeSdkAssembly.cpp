@@ -24,6 +24,42 @@ namespace vix::cli::distribution
   namespace fs = std::filesystem;
   namespace n = vix::engine::native;
   namespace p = vix::cli::project::native;
+  Result<std::string> project_native_target_sdk_identity(const n::NativeToolchainIdentity &toolchain,
+      const n::Version &version)
+  {
+    const auto platform = n::native_source_platform_from_compiler_target(toolchain.compilerTarget);
+    const auto error = [](std::string message) -> Result<std::string> {
+      return {{}, Error{ErrorCode::invalid_distribution, "native target SDK identity: " + std::move(message)}};
+    };
+    if (!p::valid_semver(version) || !platform.operatingSystem || !platform.architecture ||
+        toolchain.compilerVersion.size() > 8192 || toolchain.compilerTarget.size() > 4096)
+      return error("version or observed target facts are invalid");
+    std::string target;
+    if (*platform.operatingSystem == n::NativeOperatingSystem::android)
+    {
+      if (!platform.androidApi || *platform.androidApi < 1) return error("observed Android API is missing");
+      const auto architecture = *platform.architecture;
+      const auto abi = architecture == n::NativeArchitecture::aarch64 ? "arm64-v8a" :
+          architecture == n::NativeArchitecture::x86_64 ? "x86_64" :
+          architecture == n::NativeArchitecture::arm32 ? "armeabi-v7a" :
+          architecture == n::NativeArchitecture::x86_32 ? "x86" : "";
+      if (std::string_view{abi}.empty()) return error("Android architecture has no supported ABI identity");
+      target = "android-" + std::string{abi} + "-api" + std::to_string(*platform.androidApi);
+    }
+    else if (*platform.operatingSystem == n::NativeOperatingSystem::wasi)
+    {
+      if (!n::native_compiler_targets_equivalent("wasm32-wasip2", toolchain.compilerTarget))
+        return error("target distribution requires the supported wasm32-wasip2 environment");
+      target = "wasm32-wasip2";
+    }
+    else return {std::string{}, {}};
+    const auto versionText = std::to_string(version.major) + '.' + std::to_string(version.minor) + '.' +
+        std::to_string(version.patch) + (version.prerelease ? '-' + *version.prerelease : "");
+    using Json = nlohmann::json;
+    return {"format = 1\nversion = " + Json(versionText).dump() + "\ntarget = " + Json(target).dump() +
+        "\ntoolchain = " + Json(toolchain.compilerFamily + " " + toolchain.compilerVersion + " " +
+            toolchain.compilerTarget).dump() + "\n", {}};
+  }
   namespace
   {
     struct Cancelled {};
@@ -127,6 +163,12 @@ namespace vix::cli::distribution
     };
     write("vix.toml", *manifest.text);
     for (const auto &[path, bytes] : compatibility) write(path, bytes);
+    if (version)
+    {
+      const auto identity = project_native_target_sdk_identity(exported.value->toolchain, *version);
+      if (!identity.valid()) return {{}, identity.error};
+      if (!identity.value->empty()) write("share/vix/target-sdk.toml", *identity.value);
+    }
     using Json = nlohmann::json;
     const auto &toolchain = exported.value->toolchain;
     const auto platform = n::native_source_platform_from_compiler_target(toolchain.compilerTarget);

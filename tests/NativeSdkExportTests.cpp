@@ -81,6 +81,28 @@ try
   (void)argc; (void)argv;
 #endif
   vix::cli::tests::DistributionTestDirectory fixture{"native-sdk-export"};
+  {
+    n::NativeToolchainIdentity facts;
+    facts.compilerFamily = "clang"; facts.compilerVersion = "fixture-version";
+    for (const auto &[triple, label] : std::map<std::string, std::string>{{"aarch64-linux-android21", "android-arm64-v8a-api21"},
+        {"x86_64-linux-android21", "android-x86_64-api21"}, {"wasm32-wasip2", "wasm32-wasip2"}})
+    {
+      facts.compilerTarget = triple;
+      const auto identity = d::project_native_target_sdk_identity(facts, {1, 2, 3, {}});
+      require(identity.valid() && identity.value->find("target = \"" + label + "\"") != identity.value->npos &&
+          identity.value->find("version = \"1.2.3\"") != identity.value->npos,
+          "native target SDK identity lost its actual architecture/API/environment facts");
+    }
+    for (const auto triple : {"unknown-platform", "aarch64-linux-android", "wasm32-wasip1"})
+    {
+      facts.compilerTarget = triple;
+      require(!d::project_native_target_sdk_identity(facts, {1, 2, 3, {}}).valid(),
+          "incomplete target SDK facts invented a distribution identity");
+    }
+    facts.compilerTarget = "x86_64-linux-gnu";
+    const auto host = d::project_native_target_sdk_identity(facts, {1, 2, 3, {}});
+    require(host.valid() && host.value->empty(), "host SDK invented a cross-target identity");
+  }
   const auto root = fs::canonical(fixture.root) / fs::path{u8"source space é"};
   write(root / "vix.toml", R"(format=2
 [project]

@@ -231,7 +231,7 @@ endif()
 target_link_libraries(vix_cli PRIVATE vix::diagnostics)
 target_link_libraries(vix_installer PRIVATE vix::diagnostics)
 target_link_libraries(vix_installer PRIVATE vix::engine vix::env)
-target_link_libraries(vix_release_tool PRIVATE vix::engine)
+target_link_libraries(vix_release_tool PRIVATE vix::engine vix::env)
 
 # Maintainer-only metadata preparation. This target is not installed with Vix.
 add_executable(vix_package_source_tool EXCLUDE_FROM_ALL

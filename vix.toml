@@ -323,6 +323,11 @@ compile = { private = { warnings = "strict", warnings-as-errors = true } }
 uses = { private = ["distribution-model"] }
 
 [[targets.local-uses]]
+member = "env"
+target = "env-native"
+visibility = "private"
+
+[[targets.local-uses]]
 member = "engine"
 target = "engine"
 visibility = "private"
@@ -2920,7 +2925,7 @@ environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 [[tests]]
 name = "release-spec-signing-workflow"
 target = "release-tool"
-runner = ["python3", "-B", "tests/CMakeFixtureRunner.py", "--script", "tests/ReleaseSpecSigningTest.cmake", "--executable-variable", "VIX_RELEASE_TOOL"]
+runner = ["python3", "-B", "tests/ReleaseSpecSigningTest.py"]
 arguments = []
 run-serial = true
 environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }

@@ -1,6 +1,7 @@
 #include <vix/cli/distribution/Distribution.hpp>
 #include <vix/engine/detail/tomlplusplus/toml.hpp>
 #include <vix/cli/util/NativePathText.hpp>
+#include <vix/env/GetNative.hpp>
 #include "SdkPreparation.hpp"
 
 #include <cstdlib>
@@ -324,8 +325,8 @@ static int release_main(int argc, char **argv)
   const auto keyId = copied_environment_value("VIX_RELEASE_KEY_ID");
   SigningKeyEnvironmentValue mutableEnvironmentKey{signing_key_environment_value()};
   const char *keyHex = mutableEnvironmentKey.value;
-  const auto trustPath = copied_environment_value("VIX_RELEASE_TRUST_FILE");
-  if (!keyId || !keyHex || !*keyHex || !trustPath)
+  const auto trustPath = vix::env::get_native("VIX_RELEASE_TRUST_FILE");
+  if (!keyId || !keyHex || !*keyHex || !trustPath || trustPath.value().empty())
   {
     std::cerr << "vix-release-tool: release signing inputs or public trust verification input are not provisioned.\n";
     return 1;
@@ -391,7 +392,7 @@ static int release_main(int argc, char **argv)
     }
     const auto manifestText = serialize_release_manifest(*manifestResult.value);
     const auto signatureText = serialize_signature_envelope(*signature.value);
-    const auto trust = load_release_trust_store(*trustPath);
+    const auto trust = load_release_trust_store(std::filesystem::path{trustPath.value()});
     const auto verified = manifestText.valid() && trust.valid()
                               ? verify_release_manifest(*manifestText.value, *signature.value, *trust.value, "current")
                               : Result<VerifiedReleaseManifest>{};

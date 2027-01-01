@@ -212,7 +212,13 @@ namespace vix::cli::distribution
           const auto destination = systemRoot ? "include/system/" +
               vix::engine::sha256_hex(sourceOwner->second + ':' + inventory.root) : "include";
           includeRoots.emplace(inventory.root, destination);
-          for (const auto &name : inventory.files) file(headerFiles.at(name)->source, destination + '/' + name, false);
+          for (const auto &name : inventory.files)
+          {
+            const auto key = folded(name);
+            if (key.starts_with("vix/engine/") || key.starts_with("vix/diagnostics/"))
+              reject("independent Engine or Diagnostics APIs cannot enter the official SDK");
+            file(headerFiles.at(name)->source, destination + '/' + name, false);
+          }
           target.publicHeaders.push_back({destination, inventory.files});
         }
         for (const auto &group : declared.includes)

@@ -126,6 +126,33 @@ int main()
       require(usage && issue.empty() && usage->targetPlatform.operatingSystem == target.operatingSystem &&
           usage->targetPlatform.architecture == target.architecture && usage->compilerTarget == test.triple,
           "SDK provider lost explicit target facts or retained a stale error");
+      // Preserve the retired export-classifier cases at the real metadata
+      // boundary. These are data-only provider fixtures, not ABI or runtime
+      // qualifications of the named platforms or third-party libraries.
+      auto dependencies = document;
+      auto files = component;
+      files["cmake_target"] = "vix::vix_files"; files["cmake_component"] = "Files";
+      files["requires"] = Json::array({"Standard"});
+      dependencies["components"]["Files"] = files;
+      write(metadata, dependencies.dump());
+      const auto dependent = vix::cli::project::native::load_native_sdk_usage(prefix, {"Files"}, issue, false, target);
+      require(dependent && dependent->components.contains("Standard") &&
+          dependent->components.at("Files").requiresComponents == std::vector<std::string>{"Standard"},
+          "SDK component requirements lost their transitive semantic classification");
+      const auto managedPath = prefix / "managed-library-fixture.a";
+      write(managedPath, "nonexecuted managed library content identity fixture\n");
+      const auto managedDigest = vix::engine::sha256_file(managedPath);
+      require(managedDigest.has_value(), "managed provider fixture digest is unavailable");
+      for (const auto provider : {"OpenSSL::SSL", "OpenSSL::Crypto"})
+      {
+        auto provided = document;
+        provided["components"]["Standard"]["managed"] = Json::array({provider});
+        provided["managed"][provider] = {{"library", "managed-library-fixture.a"},
+            {"sha256", *managedDigest}};
+        write(metadata, provided.dump());
+        const auto managed = vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false, target);
+        require(managed && managed->managedLibraries.contains(provider), "SDK managed provider classification lost verified bytes");
+      }
       n::NativeToolchainIdentity tool; tool.compilerTarget = test.triple; tool.cxxStandardLibrary = std::string_view{test.library} == "msvc" ? "msvc-stl" : test.library;
       require(n::native_sdk_target_issue(*usage, target, &tool).empty(), "SDK provider and Engine disagree on the shared target contract");
       auto capabilities = document;
@@ -134,13 +161,22 @@ int main()
       if (std::string_view{test.platform} != "WASI")
       { systems.push_back("threads"); systems.push_back("Threads::Threads"); }
       if (std::string_view{test.platform} == "Windows")
-      { systems.push_back("user32"); systems.push_back("gdi32"); }
+      { systems.push_back("user32"); systems.push_back("gdi32"); systems.push_back("ws2_32"); systems.push_back("crypt32"); }
       else if (std::string_view{test.platform} != "WASI") systems.push_back("dynamic-loader");
       if (std::string_view{test.platform} == "Darwin") systems.push_back("framework:CoreFoundation");
       write(metadata, capabilities.dump());
       const auto systemUsage = vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false, target);
       require(systemUsage && systemUsage->components.at("Standard").systemRequirements.size() == systems.size(),
           "SDK provider rejected native system requirements or changed their ordered spelling: " + issue);
+      for (const auto requirement : {"unknown_system_library", "ws2_32", "crypt32"})
+      {
+        if (std::string_view{test.platform} == "Windows" && std::string_view{requirement} != "unknown_system_library") continue;
+        auto unqualified = document;
+        unqualified["components"]["Standard"]["system"] = Json::array({requirement});
+        write(metadata, unqualified.dump());
+        require(!vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false, target) &&
+            issue.find("system requirement") != issue.npos, "unqualified legacy system requirement reached native planning");
+      }
       systems.push_back(std::string_view{test.platform} == "Windows" ? "dynamic-loader" : "user32");
       write(metadata, capabilities.dump());
       require(!vix::cli::project::native::load_native_sdk_usage(prefix, {"Standard"}, issue, false, target) &&

@@ -736,7 +736,7 @@ namespace vix::cli::project::native
     }
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
-    { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
+    { style::error("Cannot add a package: vix.toml was not found. Run vix init in the project directory first.", diagnostics::Category::manifest); return 1; }
     const auto project = parse_native_manifest_file(manifest);
     if (!project.valid())
     { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }
@@ -837,7 +837,7 @@ namespace vix::cli::project::native
     }
     const auto manifest = workingDirectory / "vix.toml";
     if (!fs::is_regular_file(manifest))
-    { style::error("native-project-required (vix.toml not found)", diagnostics::Category::manifest); return 1; }
+    { style::error("Cannot add a package: vix.toml was not found. Run vix init in the project directory first.", diagnostics::Category::manifest); return 1; }
     const auto project = parse_native_manifest_file(manifest);
     if (!project.valid())
     { diagnostics::present_diagnostic(diagnostics::from_parse_issue(project.issues.front()), diagnostics::Category::manifest, std::cerr); return 1; }

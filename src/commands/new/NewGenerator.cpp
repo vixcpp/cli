@@ -37,7 +37,17 @@ namespace vix::commands::new_cmd::generator
       if (!serialized.valid())
         throw std::runtime_error(serialized.issues.empty() ? "Invalid project identity"
                                                            : serialized.issues.front().message);
-      return *serialized.text;
+      std::string text = "# Native Vix project.\n"
+                         "# Documentation: https://vixcpp.com/docs/toolchain/\n\n" + *serialized.text;
+      if (!executable)
+        text += "\n# Declare targets explicitly; existing files are left unchanged.\n"
+                "# Replace targets = [] above with the adapted example below:\n"
+                "#\n"
+                "# [[targets]]\n"
+                "# name = \"app\"\n"
+                "# kind = \"executable\"\n"
+                "# sources = [\"path/to/main.cpp\"]\n";
+      return text;
     }
   } // namespace
   bool generate_native_project(const fs::path &projectDir, const std::string &projectName,
@@ -48,7 +58,7 @@ namespace vix::commands::new_cmd::generator
       const auto text = manifest(projectName, true);
       Creation creation(projectDir, true);
       if (!creation.empty())
-        throw std::runtime_error("Destination is not empty");
+        throw std::runtime_error("Destination is not empty; use vix init inside the existing directory to adopt it without moving files");
       creation.write("vix.toml", text);
       creation.directory("src");
       creation.write("main.cpp", "#include <vix/Print.hpp>\n\nint main()\n{\n  vix::print(\"Hello, "

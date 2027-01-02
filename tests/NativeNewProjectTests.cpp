@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -78,6 +79,30 @@ int main()
   assert(!fs::exists(neutral / "src"));
   const auto initialized = parse_native_manifest_file(neutral / "vix.toml");
   assert(initialized.valid() && initialized.value->targets.empty());
+  {
+    std::ifstream input(neutral / "vix.toml", std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(input)), {});
+    assert(bytes.find("https://vixcpp.com/docs/toolchain/") != bytes.npos);
+    assert(bytes.find("existing files are left unchanged") != bytes.npos);
+    assert(bytes.find("Replace targets = [] above") != bytes.npos);
+    const auto begin = bytes.find("# [[targets]]");
+    assert(begin != bytes.npos);
+    std::string example = bytes.substr(0, begin);
+    const auto emptyTargets = example.find("targets = []\n");
+    assert(emptyTargets != example.npos);
+    example.erase(emptyTargets, std::string{"targets = []\n"}.size());
+    std::istringstream commented(bytes.substr(begin));
+    for (std::string line; std::getline(commented, line); )
+    {
+      assert(line.starts_with("# "));
+      example += line.substr(2) + '\n';
+    }
+    const auto adapted = parse_native_manifest_text(example, "init-example.toml");
+    assert(adapted.valid() && adapted.value->targets.size() == 1);
+    assert(adapted.value->targets.front().name == "app");
+    assert(adapted.value->targets.front().kind == TargetKind::executable);
+    assert(adapted.value->targets.front().sources == std::vector<std::string>{"path/to/main.cpp"});
+  }
   const auto initializedDiscovery = vix::cli::project::discover_project(neutral);
   assert(initializedDiscovery.success());
   assert(initializedDiscovery.location->system == vix::cli::project::ProjectSystem::native_vix);

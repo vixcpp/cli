@@ -1816,12 +1816,12 @@ namespace vix::cli::project::native
           rootExecutables.push_back(candidate.name);
       if (rootExecutables.empty() && backend.verified && backend.verified->workspace)
         rootExecutables = runnable_names(*backend.verified);
-      if (rootExecutables.size() != 1)
-        return failure(backend.verified && backend.verified->workspace ?
-            "native Run requires one unambiguous workspace executable target" :
-            "native Run requires one unambiguous root executable target", 2,
-            rootExecutables.empty() ? NativeDevelopmentErrorCode::target_not_runnable :
-                                      NativeDevelopmentErrorCode::target_ambiguous);
+      if (rootExecutables.empty())
+        return failure("native project has no executable target; declare an executable in vix.toml", 2,
+                       NativeDevelopmentErrorCode::target_not_runnable);
+      if (rootExecutables.size() > 1)
+        return failure("multiple native executable targets are available; select one with vix run <target>", 2,
+                       NativeDevelopmentErrorCode::target_ambiguous);
       selectedName = rootExecutables.front();
     }
     if (backend.engine)

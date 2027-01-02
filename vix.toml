@@ -254,7 +254,7 @@ system = { private = ["advapi32"] }
 input = "src/vix_cli_version.hpp.in"
 output = "vix_cli_version.hpp"
 visibility = "private"
-values = { VIX_CLI_VERSION = "dev" }
+values = { VIX_CLI_VERSION = "3.1.0" }
 
 [[targets]]
 name = "installer"
@@ -2494,6 +2494,14 @@ runner = ["python3", "-B", "tests/NewInitCliTest.py"]
 run-serial = true
 environment = { PYTHONOPTIMIZE = "0", CMAKE_BUILD_PARALLEL_LEVEL = "1" }
 timeout-ms = 120000
+
+[[tests]]
+name = "native-creation-guidance"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeCreationGuidanceTest.py"]
+run-serial = true
+environment = { PYTHONOPTIMIZE = "0" }
+timeout-ms = 180000
 
 [[tests]]
 name = "upgrade-command-ownership-workflow"

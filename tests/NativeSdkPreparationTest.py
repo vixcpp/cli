@@ -19,6 +19,8 @@ def main():
     parser.add_argument("--tool", required=True, type=Path)
     parser.add_argument("--compiler", default=os.environ.get("CXX", ""))
     parser.add_argument("--c-compiler", default=os.environ.get("CC", ""))
+    parser.add_argument("--target-triple")
+    parser.add_argument("--sysroot", type=Path)
     args = parser.parse_args()
     tool = args.tool.resolve()
     with tempfile.TemporaryDirectory(prefix="vix sdk preparation ") as directory:
@@ -67,6 +69,10 @@ uses={interface=['core']}
             fields["compiler"] = args.compiler
         if args.c_compiler:
             fields["c-compiler"] = args.c_compiler
+        if args.target_triple:
+            fields["target-triple"] = args.target_triple
+        if args.sysroot:
+            fields["sysroot"] = str(args.sysroot.resolve(strict=True))
         spec = base / "SDK préparation.toml"
 
         def invoke(changed=None, component="Standard", target="core", suffix=""):
@@ -103,6 +109,16 @@ uses={interface=['core']}
         require(result.returncode == 0, "actual SDK preparation failed: " + result.stderr)
         require("Candidate unchanged: no" in result.stdout, "first SDK transaction was not published")
         require((prefix / "share/vix/native-sdk-usage.json").is_file(), "native metadata was omitted")
+        metadata = json.loads((prefix / "share/vix/native-sdk-usage.json").read_text())
+        require(metadata["cxx_standard_library"] in ("libstdc++", "libc++", "msvc-stl"),
+                "SDK export did not retain observed standard-library facts")
+        if args.target_triple:
+            # Engine validates equivalent target spellings. The SDK must retain
+            # the compiler's observed spelling rather than copy our assertion.
+            require(metadata["compiler_target"] not in ("", "unknown"),
+                    "cross SDK export lost its observed compiler target")
+            require((prefix / "share/vix/target-sdk.toml").is_file(),
+                    "cross SDK export omitted its validated target identity")
         require((prefix / "lib/cmake/Vix/VixConfig.cmake").is_file(), "CMake compatibility projection was omitted")
         require(not (root / ".vix").exists(), "release frontend ignored its separate build state")
         inventory = {str(path.relative_to(prefix)): hashlib.sha256(path.read_bytes()).hexdigest()

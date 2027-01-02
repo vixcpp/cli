@@ -120,6 +120,7 @@ try
   request.jobs = jobs ? static_cast<int>(*jobs) : 2;
   request.forwardInterrupts = true;
   request.controls.retainInputSnapshots = true;
+  request.requireStandardLibraryObservation = true;
   const auto workspace = n::load_native_workspace(request.projectRoot, nullptr, nullptr,
       n::ConditionalInputAvailability::deferred_to_native_plan);
   if (!workspace.valid())

@@ -6,6 +6,7 @@
 #include <vix/cli/diagnostics/IssueAdapters.hpp>
 #include <vix/cli/project/native/NativeDevelopmentRuntime.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
+#include <vix/cli/util/NativePathText.hpp>
 #include "../src/project/native/ManifestComments.hpp"
 
 #include <algorithm>
@@ -221,6 +222,12 @@ alias='second' # keep-second-alias
   void command_parser_tests()
   {
     CHECK(valid_git_repository_identity("ssh://git@example.invalid/repo.git"));
+    const auto local = vix::cli::util::native_path_text(std::filesystem::temp_directory_path() /
+        std::filesystem::path{u8"repository with spaces Ω.git"});
+    CHECK(valid_git_repository_identity(local));
+    CHECK(!valid_git_repository_identity(local + "\n"));
+    CHECK(!valid_git_repository_identity("relative repository with spaces"));
+    CHECK(!valid_git_repository_identity("https://example.invalid/repository with spaces.git"));
     CHECK(!valid_git_repository_identity("--upload-pack=bad@host:repo"));
     CHECK(parse_native_add_arguments({"ssh://git@example.invalid/repo.git", "--branch", "main"})
               .valid());

@@ -2,6 +2,8 @@
 #include <vix/engine/NativeFeatures.hpp>
 #include <vix/cli/project/native/Validation.hpp>
 #include <vix/cli/project/native/SdkComponentContract.hpp>
+#include <vix/cli/util/NativePathText.hpp>
+#include <vix/cli/util/Utf8.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -434,10 +436,18 @@ namespace vix::cli::project::native
   bool valid_git_repository_identity(std::string_view repository) noexcept
   {
     if (repository.empty() || repository.front() == '-' ||
-        repository.find_first_of(" \t\r\n\f\v?#") != repository.npos ||
-        repository.find('\0') != repository.npos)
+        std::any_of(repository.begin(), repository.end(), [](unsigned char byte) { return byte < 32 || byte == 127; }))
       return false;
     const auto separator = repository.find("://");
+    // A declared absolute filesystem locator is passed literally to Git. It
+    // is not URI syntax: spaces and Unicode must not invalidate its lock ID.
+    // URI userinfo/query restrictions below remain unchanged. No I/O occurs.
+    if (separator == repository.npos && util::valid_utf8(repository))
+    {
+      try { if (util::native_path_from_text(repository).is_absolute()) return true; }
+      catch (...) { return false; }
+    }
+    if (repository.find_first_of(" ?#") != repository.npos) return false;
     if (separator == repository.npos)
     {
       const auto at = repository.find('@');

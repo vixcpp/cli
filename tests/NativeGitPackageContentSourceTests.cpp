@@ -3,6 +3,7 @@
 #include <vix/cli/project/native/FilesystemPackageContentStore.hpp>
 #include <vix/cli/project/native/PackageContentAcquisition.hpp>
 #include <vix/cli/project/native/PackageContentDigest.hpp>
+#include <vix/cli/util/NativePathText.hpp>
 
 #include <cassert>
 #include <algorithm>
@@ -29,8 +30,9 @@ namespace
   public:
     TempRoot()
     {
-      path_ = fs::temp_directory_path() / ("vix-p10qb-" +
-        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+      auto name = fs::path{u8"vix-p10qb root Ω-"};
+      name += std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+      path_ = fs::temp_directory_path() / name;
       fs::create_directories(path_);
     }
     ~TempRoot() { std::error_code ec; fs::remove_all(path_, ec); }
@@ -56,8 +58,9 @@ namespace
       {
         constexpr char hex[] = "0123456789ABCDEF";
         std::cerr << "stdin byte count: " << command.standardInput.size() << "\nstdin: \"";
-        for (const unsigned char byte : command.standardInput)
+        for (const char raw : command.standardInput)
         {
+          const auto byte = static_cast<unsigned char>(raw);
           switch (byte)
           {
             case '\n': std::cerr << "\\n"; break;
@@ -90,7 +93,7 @@ namespace
     entry.path = std::move(path);
     entry.kind = CanonicalPackageEntryKind::file;
     entry.executable = executable;
-    for (const unsigned char byte : bytes) entry.content.push_back(static_cast<std::byte>(byte));
+    for (const char byte : bytes) entry.content.push_back(static_cast<std::byte>(static_cast<unsigned char>(byte)));
     return entry;
   }
 
@@ -498,7 +501,7 @@ namespace
   {
     TempRoot root;
     NativeGitCommandRunner runner;
-    const auto remote = (root.path() / "remote.git").string();
+    const auto remote = vix::cli::util::native_path_text(root.path() / "remote.git");
     run(runner, {"git", "init", "--bare", "--quiet", remote});
 
     const std::string contractA = "format = 1\nname = \"demo\"\n";
@@ -700,7 +703,7 @@ int main(int argc, char **argv)
     return 0;
   }
   NativeGitCommandRunner boundedRunner;
-  const auto oversized = boundedRunner.run({{std::filesystem::absolute(argv[0]).string()}, {}});
+  const auto oversized = boundedRunner.run({{vix::cli::util::native_path_text(std::filesystem::absolute(argv[0]))}, {}});
   assert(oversized.started && oversized.exitCode != 0 && oversized.standardOutput.empty());
   assert(oversized.standardError.size() < 1024);
 

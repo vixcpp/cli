@@ -3528,3 +3528,12 @@ name = "native-registration-gate-contract"
 command = ["python3", "-B", "tests/contracts/NativeRegistrationGateTest.py"]
 environment = { PYTHONOPTIMIZE = "0" }
 timeout-ms = 30000
+
+[[tests]]
+name = "native-cross-compile-checks-workflow"
+target = "cli"
+runner = ["python3", "-B", "tests/NativeCrossCompileChecksCliTest.py"]
+environment = { PYTHONOPTIMIZE = "0" }
+when = { os = ["linux"] }
+timeout-ms = 240000
+run-serial = true

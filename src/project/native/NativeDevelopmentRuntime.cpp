@@ -1395,7 +1395,8 @@ namespace vix::cli::project::native
         return failure("non-Linux native emission requires an explicit -p/--platform assertion", 2, NativeDevelopmentErrorCode::build_failure);
       auto languages = vix::engine::native::native_source_languages(backend.verified->project,
           backend.verified->graph.resolvedTargets, requestedTarget, defaultTargets,
-          controls && controls->emit && !vix::engine::native::native_emission_requires_final_artifact(*controls), &sourcePlatform);
+          compileTest != nullptr || (controls && controls->emit && !vix::engine::native::native_emission_requires_final_artifact(*controls)),
+          &sourcePlatform);
       if (!languages.valid()) return failure(languages.issues.front(), 2);
       if (backend.verified->project.format == 1 && !std::any_of(backend.verified->graph.resolvedTargets.begin(),
           backend.verified->graph.resolvedTargets.end(), [](const auto &entry) { return entry.projectFormat >= 2; }))
@@ -2106,7 +2107,7 @@ namespace vix::cli::project::native
     if (selected.empty())
       return success("No tests matched the selected filter.\n");
 
-    const auto eligible = vix::engine::native::select_native_tests(selected, vix::engine::native::native_host_source_platform());
+    const auto eligible = vix::engine::native::select_native_tests(selected, targetPlatform);
     if (!eligible.valid()) return failure(eligible.issue, 2, NativeDevelopmentErrorCode::invalid_test_registration);
     std::vector<std::string> excludedTests;
     for (const auto index : eligible.excluded) excludedTests.push_back(selected[index]->name);

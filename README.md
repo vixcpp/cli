@@ -190,7 +190,9 @@ native graph. Manifests are revalidated before artifact publication.
 Native tests accept the build options `-p/--platform <triple>` and
 `--sysroot <path>`. SDK paths are relative to the invocation directory, including
 when a workspace member owns the test. The selected compiler must report the
-requested target. Run registrations for an explicit foreign target require a
+requested target. Test `when` conditions use that explicit target platform;
+without a cross target they use the host. Compile-pass and compile-fail checks
+observe compiler results without executing foreign objects. Run registrations for an explicit foreign target require a
 declared host runner or a host command with artifact arguments; Vix does not
 execute target binaries directly or add target libraries to the host loader
 environment. Automatic sanitizer instrumentation is disabled for those runners;

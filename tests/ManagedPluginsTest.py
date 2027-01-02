@@ -1,6 +1,5 @@
 """Actual-command managed plugin regression. No production Registry or credentials."""
 import argparse
-import concurrent.futures
 import hashlib
 import json
 import os

@@ -6,6 +6,7 @@
 #include <vix/cli/diagnostics/IssueAdapters.hpp>
 #include <vix/cli/project/native/NativeDevelopmentRuntime.hpp>
 #include <vix/cli/diagnostics/Presentation.hpp>
+#include "../src/project/native/ManifestComments.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -35,6 +36,81 @@ using namespace vix::cli::project::native;
 
 namespace
 {
+  void comment_projection_tests()
+  {
+    const auto canonical = [](std::string_view text)
+    {
+      std::ostringstream output;
+      output << toml::parse(text) << '\n';
+      return output.str();
+    };
+    const auto check = [&](const std::string &original, const std::string &candidate,
+                           const std::vector<std::string> &comments)
+    {
+      const auto result = manifest_comments::preserve(original, candidate);
+      CHECK(toml::parse(result) == toml::parse(candidate));
+      for (const auto &comment : comments)
+      {
+        const auto found = result.find(comment);
+        CHECK(found != result.npos);
+        CHECK(result.find(comment, found + comment.size()) == result.npos);
+      }
+      CHECK(manifest_comments::preserve(result, candidate) == result);
+      return result;
+    };
+    const std::string original = R"toml(# keep-documentation
+format = 1 # keep-format
+[project]
+name = "Ω # literal" # keep-name
+[[targets]] # keep-target
+name = 'app'
+sources = [
+  'C:\folder # literal\Ω.cpp', # keep-source
+  'second.cpp',
+]
+metadata = { 'key#literal' = 'value#literal' } # keep-inline-table
+notes = """first # literal
+second # literal""" # keep-multiline
+
+# keep-trailing-example
+# [[targets]]
+# name = "another"
+)toml";
+    const auto result = check(original, canonical(original), {"# keep-documentation", "# keep-format", "# keep-name",
+        "# keep-target", "# keep-source", "# keep-inline-table", "# keep-multiline", "# keep-trailing-example", "# [[targets]]"});
+    CHECK(result.find("# keep-documentation") < result.find("format ="));
+    CHECK(result.find("# keep-trailing-example") > result.find("[[targets]]\n"));
+    const std::string windows = "\xEF\xBB\xBF# keep-windows-header\r\nformat=1\r\n[project]\r\nname='Ω project' # keep-windows-name\r\n";
+    check(windows, canonical(windows), {"# keep-windows-header", "# keep-windows-name"});
+    const std::string dotted = "format=1\nproject.name='Ω project' # keep-dotted-name\n";
+    check(dotted, canonical(dotted), {"# keep-dotted-name"});
+    const std::string repeated = "[[items]]\nname='same' # keep-duplicate-first\n"
+                                 "[[items]]\nname='same' # keep-duplicate-second\n";
+    check(repeated, canonical(repeated), {"# keep-duplicate-first", "# keep-duplicate-second"});
+    const std::string packages = R"toml(format=1
+[[packages]] # keep-first-package
+alias='first' # keep-first-alias
+[[packages]] # keep-second-package
+alias='second' # keep-second-alias
+)toml";
+    auto reduced = toml::parse(packages);
+    auto *array = reduced["packages"].as_array();
+    CHECK(array && array->size() == 2);
+    array->erase(array->begin());
+    std::ostringstream formatted;
+    formatted << reduced << '\n';
+    check(packages, formatted.str(), {"# keep-first-package", "# keep-first-alias", "# keep-second-package", "# keep-second-alias"});
+    CHECK(manifest_comments::preserve("name='hash # data'", "name='other'\n") == "name='other'\n");
+    bool rejected = false;
+    try { (void)manifest_comments::preserve("format=[\n# incomplete\n", "format=1\n"); }
+    catch (const std::exception &) { rejected = true; }
+    CHECK(rejected);
+    rejected = false;
+    try { (void)manifest_comments::preserve(std::string(manifest_comments::maximum_bytes + 1, '#'), "format=1\n"); }
+    catch (const std::exception &) { rejected = true; }
+    CHECK(rejected);
+  }
+
   std::optional<std::string> read_environment(const char *name)
   {
 #ifdef _WIN32
@@ -358,7 +434,8 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     CHECK(manifest.valid());
     {
       std::ofstream output(root / "vix.toml", std::ios::binary);
-      output << *manifest.text;
+      output << "# retained command-flow header\n" << *manifest.text
+             << "\n# retained command-flow tail\n";
       std::ofstream legacy(root / "vix.json", std::ios::binary);
       legacy << "ignored";
       std::ofstream legacyApp(root / "vix.app", std::ios::binary);
@@ -375,6 +452,8 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     auto resolvedLock = read_file(root / "vix.lock");
     CHECK(!resolvedLock.empty() && source.registryCalls == 1);
     const auto manifestAfterRegistryAdd = read_file(root / "vix.toml");
+    CHECK(manifestAfterRegistryAdd.find("# retained command-flow header") != manifestAfterRegistryAdd.npos);
+    CHECK(manifestAfterRegistryAdd.find("# retained command-flow tail") != manifestAfterRegistryAdd.npos);
     std::ostringstream missingOutput;
     auto *previousError = std::cerr.rdbuf(missingOutput.rdbuf());
     const auto failedAdd = run_native_add_command_with_source(
@@ -588,12 +667,20 @@ public-key = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     remaining = parse_native_manifest_file(root / "vix.toml");
     CHECK(remaining.valid() && remaining.value->packages.empty());
     CHECK(!fs::exists(root / "vix.lock"));
+    const auto finalManifest = read_file(root / "vix.toml");
+    for (const auto comment : {"# retained command-flow header", "# retained command-flow tail"})
+    {
+      const auto first = finalManifest.find(comment);
+      CHECK(first != finalManifest.npos);
+      CHECK(finalManifest.find(comment, first + std::string_view{comment}.size()) == finalManifest.npos);
+    }
     fs::remove_all(root);
   }
 }
 
 int main()
 {
+  comment_projection_tests();
   namespace d = vix::cli::diagnostics;
   const ParseIssue malformed{ParseErrorCode::toml_syntax_error, "project.name",
     "missing closing bracket", ValidationLocation{"vix.toml", 3, 7}};

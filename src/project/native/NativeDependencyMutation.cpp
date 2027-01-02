@@ -4,6 +4,7 @@
 #include <vix/cli/project/native/ProjectLockState.hpp>
 #include <vix/cli/util/ProjectMutation.hpp>
 #include <vix/cli/project/native/Validation.hpp>
+#include "ManifestComments.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -732,6 +733,8 @@ namespace vix::cli::project::native
     }
     try
     {
+      if (serializedManifest && originalManifest)
+        serializedManifest = manifest_comments::preserve(*originalManifest, std::move(*serializedManifest));
       if (snapshot_project_file(root_ / "vix.toml") != originalManifest ||
           snapshot_project_file(root_ / "vix.lock") != originalLock)
         return mutation_failure(
@@ -843,13 +846,14 @@ namespace vix::cli::project::native
     if (evaluate_project_lock_state(candidate, pruned).state != ProjectLockState::current)
       return mutation_failure(NativeDependencyMutationCode::lock_failure, "vix.lock",
         "pruned locked dependency graph failed validation");
-    const auto manifestText = serialize_native_manifest(candidate);
+    auto manifestText = serialize_native_manifest(candidate);
     const auto lockText = serialize_lockfile(pruned);
     if (!manifestText.valid() || !lockText.valid())
       return mutation_failure(NativeDependencyMutationCode::lock_failure, "project state",
         "could not serialize the verified dependency removal");
     try
     {
+      manifestText.text = manifest_comments::preserve(*manifestBytes, std::move(*manifestText.text));
       if (snapshot_project_file(root_ / "vix.toml") != manifestBytes ||
           snapshot_project_file(root_ / "vix.lock") != lockBytes)
         return mutation_failure(NativeDependencyMutationCode::persistence_failure, "project state",
@@ -877,7 +881,7 @@ namespace vix::cli::project::native
     if (!validation.valid())
       return mutation_failure(NativeDependencyMutationCode::invalid_project,
         validation.issues.front().subject, validation.issues.front().message);
-    const auto serialized = serialize_native_manifest(candidate);
+    auto serialized = serialize_native_manifest(candidate);
     if (!serialized.valid())
       return mutation_failure(NativeDependencyMutationCode::invalid_project, "vix.toml",
         serialized.issues.empty() ? "could not serialize project manifest" : serialized.issues.front().message);
@@ -891,8 +895,11 @@ namespace vix::cli::project::native
       const auto old = serialize_native_manifest(original);
       const auto current = persistedProject.valid()
         ? serialize_native_manifest(*persistedProject.value) : NativeManifestSerializationResult{};
-      if (!old.valid() || !current.valid() || old.text != current.text ||
-          snapshot_project_file(root_ / "vix.toml") != originalManifest ||
+      if (!old.valid() || !current.valid() || old.text != current.text)
+        return mutation_failure(NativeDependencyMutationCode::persistence_failure, "project state",
+          "project state changed during package removal; no state published");
+      serialized.text = manifest_comments::preserve(*originalManifest, std::move(*serialized.text));
+      if (snapshot_project_file(root_ / "vix.toml") != originalManifest ||
           snapshot_project_file(root_ / "vix.lock") != originalLock)
         return mutation_failure(NativeDependencyMutationCode::persistence_failure, "project state",
           "project state changed during package removal; no state published");

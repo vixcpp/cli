@@ -15,6 +15,14 @@ For an existing C++ project, initialize Vix in its current directory:
 
 ```sh
 vix init
+```
+
+`init` preserves existing files and creates a neutral manifest with a commented
+target example and a documentation link. Declare the targets and their source
+files explicitly before building; Vix does not infer them from the directory.
+For an occupied destination, use `init` inside that directory rather than `new`.
+
+```sh
 vix build
 vix run
 ```
@@ -54,6 +62,10 @@ the source. This observation does not establish a hermetic closure of arbitrary
 files or services used by a wrapper.
 
 ## Native manifests
+
+Package mutations retain existing manifest comments while applying canonical
+formatting. Inline comments may move before their field; comments belonging to
+removed fields remain at the end. Commented examples remain comments.
 
 Project discovery rejects a directory containing both `vix.toml` and
 `CMakeLists.txt` unless the build authority is selected explicitly:
